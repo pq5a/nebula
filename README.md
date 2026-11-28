@@ -37,10 +37,10 @@ run this in PowerShell from the folder with the download:
 Get-FileHash .\Nebula.exe -Algorithm SHA256
 ```
 
-The hash must match the one listed for that release. v0.5.0 `Nebula.exe`:
+The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
 
 ```
-3c8c1ca22f1ffd00705894b98268eb409be469ff7a9653a1032ab2e72192d9a9
+762f4e7f5b4f677bddac4b94bebd48ae635b15f129ef5320511dad847d188926
 ```
 
 ## Behaviour
@@ -61,6 +61,12 @@ The hash must match the one listed for that release. v0.5.0 `Nebula.exe`:
   `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
   publishes for it, replaces the running copy and restarts Nebula. **No** keeps the
   current version. Debug builds never check.
+- Press **F12** in Discord to split the window in half, like a tiling window manager.
+  The window becomes two Discord clients side by side, each with its own title bar,
+  settings and account list. The right client has its own profile folder
+  (`%APPDATA%\Nebula\right-pane`), so it starts signed out and can be logged in to a
+  second account. The split works once per launch: further F12 presses do nothing.
+  It is not saved, so the next launch starts with one client.
 - Button hover/press transitions are disabled in the injected stylesheet.
 - The window has no native title bar. Nebula draws its own (`src/chrome.js`), 32px
   tall to match Windows 11's caption buttons, with minimize, maximize and close
