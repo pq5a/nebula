@@ -863,6 +863,13 @@
       }
     }).observe(document.head, { childList: true });
     window.addEventListener("load", function () { reapply(true); });
+    // F12 splits the window into two Discord clients side by side. Rust only
+    // acts on the first split, so later presses are ignored there.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "F12") return;
+      e.preventDefault();
+      if (!e.repeat) send("split");
+    }, true);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build, { once: true });

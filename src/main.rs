@@ -12,11 +12,14 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Icon, WindowBuilder},
+    window::{Icon, Window, WindowBuilder},
 };
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
-use wry::{WebContext, WebView, WebViewBuilder};
+use wry::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    Rect, WebContext, WebView, WebViewBuilder,
+};
 
 use serde_json::json;
 
@@ -43,6 +46,13 @@ const LOGIN_URL: &str = "https://discord.com/login";
 const LOGIN_CONTINUE: &str = "internal:account-continue";
 // Sent by the update thread once the new executable is staged and the user said yes.
 const UPDATE_READY: &str = "internal:update-ready";
+// F12 in Discord sends this. The first one splits the window; later ones do nothing.
+const SPLIT_REQUEST: &str = "split";
+// Gap between the two panes after a split, in physical pixels. It shows the theme's background.
+const SPLIT_GAP: u32 = 2;
+// Profile folder (under the data folder) for the right pane. Its own folder means
+// its own Discord login, so the two panes can be signed in to different accounts.
+const RIGHT_PANE_PROFILE: &str = "right-pane";
 
 // Hosts that stay inside the Nebula window. Everything else opens in Firefox.
 const IN_APP_HOSTS: [&str; 2] = ["discord.com", "discordapp.com"];
@@ -160,44 +170,57 @@ fn saved_cursor(data_dir: &Path) -> &'static str {
     parse_cursor(&text).unwrap_or("system")
 }
 
-fn main() -> wry::Result<()> {
-    // Messages from the page (window commands, theme and account requests) are
-    // handled on the event loop, which owns the window and webview.
-    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
+// Page messages reach the event loop as "pane<N>|<message>", so a reply (such as
+// the account list) goes back to the pane that asked.
+fn pane_message(pane: usize, body: &str) -> String {
+    format!("pane{pane}|{body}")
+}
 
-    #[cfg(target_os = "windows")]
-    let icon = Icon::from_resource(APP_ICON_RESOURCE, None).ok();
-    #[cfg(not(target_os = "windows"))]
-    let icon: Option<Icon> = None;
+fn split_pane_message(msg: &str) -> Option<(usize, &str)> {
+    let (index, body) = msg.strip_prefix("pane")?.split_once('|')?;
+    Some((index.parse().ok()?, body))
+}
 
-    let data_dir = data_dir();
-    let theme = themes::saved_theme(&data_dir);
-    let custom = themes::saved_custom(&data_dir);
-    // Painted until Discord renders, so startup shows the theme, not white.
-    let background = themes::window_background(&theme, custom.as_ref());
+// Bounds for `count` panes in a window of the given physical size. One pane fills
+// the window. Two panes are side by side, each half the width, with a gap between.
+fn pane_bounds(width: u32, height: u32, count: usize) -> Vec<Rect> {
+    let rect = |x: u32, w: u32| Rect {
+        position: PhysicalPosition::new(x as i32, 0).into(),
+        size: PhysicalSize::new(w, height).into(),
+    };
+    if count < 2 {
+        return vec![rect(0, width)];
+    }
+    let left = width.saturating_sub(SPLIT_GAP) / 2;
+    let right_x = left + SPLIT_GAP;
+    vec![rect(0, left), rect(right_x, width.saturating_sub(right_x))]
+}
 
-    let window = WindowBuilder::new()
-        .with_title(APP_NAME)
-        .with_decorations(false)
-        .with_window_icon(icon)
-        .with_background_color(background)
-        .with_inner_size(LogicalSize::new(1280.0, 800.0))
-        .with_min_inner_size(LogicalSize::new(640.0, 480.0))
-        .build(&event_loop)
-        .expect("failed to create window");
+// Puts every pane in its place. Called at startup, after a split and on resize.
+fn layout(window: &Window, panes: &[WebView]) {
+    let size = window.inner_size();
+    for (pane, bounds) in panes
+        .iter()
+        .zip(pane_bounds(size.width, size.height, panes.len()))
+    {
+        let _ = pane.set_bounds(bounds);
+    }
+}
 
-    let mut web_context = WebContext::new(Some(data_dir.clone()));
-    let throttle = saved_throttle(&data_dir);
-    // The id is one of CURSORS, so it is safe to put in a JavaScript string.
-    let cursor = saved_cursor(&data_dir);
-    let chrome_script = format!(
-        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\n{CHROME_SCRIPT}",
-        themes::custom_json(custom.as_ref())
-    );
-
-    let mut builder = WebViewBuilder::with_web_context(&mut web_context)
+// Builds one Discord pane as a child of the window, covering `bounds`. Each pane
+// gets the same scripts, and its page messages are tagged with `pane`.
+fn build_pane(
+    window: &Window,
+    context: &mut WebContext,
+    scripts: &[String],
+    background: wry::RGBA,
+    pane: usize,
+    proxy: EventLoopProxy<String>,
+    bounds: Rect,
+) -> wry::Result<WebView> {
+    let mut builder = WebViewBuilder::with_web_context(context)
         .with_url(DISCORD_URL)
+        .with_bounds(bounds)
         .with_background_color(background)
         // Replaces wry's default args, so its three default disabled features
         // are repeated here. The rest turn off background services Nebula
@@ -226,28 +249,82 @@ fn main() -> wry::Result<()> {
             let from_discord = is_in_app(&req.uri().to_string());
             let body = req.into_body();
             if from_discord && !body.starts_with("internal:") {
-                let _ = proxy.send_event(body);
+                let _ = proxy.send_event(pane_message(pane, &body));
             }
-        })
-        .with_initialization_script(&chrome_script);
+        });
 
     #[cfg(debug_assertions)]
     {
         builder = builder.with_devtools(true);
     }
 
+    for script in scripts {
+        builder = builder.with_initialization_script(script);
+    }
+    builder.build_as_child(window)
+}
+
+fn main() -> wry::Result<()> {
+    // Messages from the page (window commands, theme and account requests) are
+    // handled on the event loop, which owns the window and webviews.
+    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    #[cfg(target_os = "windows")]
+    let icon = Icon::from_resource(APP_ICON_RESOURCE, None).ok();
+    #[cfg(not(target_os = "windows"))]
+    let icon: Option<Icon> = None;
+
+    let data_dir = data_dir();
+    let theme = themes::saved_theme(&data_dir);
+    let custom = themes::saved_custom(&data_dir);
+    // Painted until Discord renders, so startup shows the theme, not white.
+    let background = themes::window_background(&theme, custom.as_ref());
+
+    let window = WindowBuilder::new()
+        .with_title(APP_NAME)
+        .with_decorations(false)
+        .with_window_icon(icon)
+        .with_background_color(background)
+        .with_inner_size(LogicalSize::new(1280.0, 800.0))
+        .with_min_inner_size(LogicalSize::new(640.0, 480.0))
+        .build(&event_loop)
+        .expect("failed to create window");
+
+    let throttle = saved_throttle(&data_dir);
+    // The id is one of CURSORS, so it is safe to put in a JavaScript string.
+    let cursor = saved_cursor(&data_dir);
+    let chrome_script = format!(
+        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\n{CHROME_SCRIPT}",
+        themes::custom_json(custom.as_ref())
+    );
+
+    // Every pane gets the same scripts: Nebula's chrome first, then Vencord.
+    let mut scripts = vec![chrome_script];
     if vencord_enabled(&data_dir) {
         // Use the last verified download if there is one, otherwise the copy
         // compiled into the executable. A new download applies on next launch.
         let bundle = vencord::load_cached(&data_dir).unwrap_or_else(vencord::embedded);
         match vencord::init_script(&bundle) {
-            Ok(script) => builder = builder.with_initialization_script(&script),
+            Ok(script) => scripts.push(script),
             Err(e) => eprintln!("Vencord disabled: {e}"),
         }
         vencord::spawn_update(data_dir.clone());
     }
 
-    let webview = builder.build(&window)?;
+    // The first pane starts as the whole window. F12 later splits it (see SPLIT_REQUEST).
+    let mut contexts = vec![WebContext::new(Some(data_dir.clone()))];
+    let size = window.inner_size();
+    let full = pane_bounds(size.width, size.height, 1).remove(0);
+    let mut panes = vec![build_pane(
+        &window,
+        &mut contexts[0],
+        &scripts,
+        background,
+        0,
+        proxy,
+        full,
+    )?];
 
     // The update check starts only after everything is loaded, so it never delays startup.
     updater::remove_leftover();
@@ -256,8 +333,9 @@ fn main() -> wry::Result<()> {
     let throttle_file = throttle_path(&data_dir);
     let accounts_file = data_dir.join(accounts::FILE_NAME);
     let mut saved_accounts = accounts::load(&accounts_file);
-    // The account being switched to. It is filled in once Discord's login page loads.
-    let mut pending_login: Option<accounts::Account> = None;
+    // The account being switched to, and the pane that is switching. It is filled
+    // in once that pane's Discord login page loads.
+    let mut pending_login: Option<(usize, accounts::Account)> = None;
     let later_proxy = event_loop.create_proxy();
 
     event_loop.run(move |event, _, control_flow| {
@@ -268,19 +346,27 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *control_flow = ControlFlow::Exit,
-            // Keeps the title bar's maximize/restore button in step with the window.
+            // Keeps the panes in step with the window size, and keeps each title
+            // bar's maximize/restore button in step with the window.
             Event::WindowEvent {
                 event: WindowEvent::Resized(_),
                 ..
             } => {
-                let _ = webview.evaluate_script(&format!(
-                    "window.__nebulaMaximized && window.__nebulaMaximized({});",
-                    window.is_maximized()
-                ));
+                layout(&window, &panes);
+                for pane in &panes {
+                    let _ = pane.evaluate_script(&format!(
+                        "window.__nebulaMaximized && window.__nebulaMaximized({});",
+                        window.is_maximized()
+                    ));
+                }
             }
             Event::UserEvent(msg) => {
                 if msg == LOGIN_CONTINUE {
-                    let _ = webview.load_url(LOGIN_URL);
+                    if let Some((pane, _)) = &pending_login {
+                        if let Some(webview) = panes.get(*pane) {
+                            let _ = webview.load_url(LOGIN_URL);
+                        }
+                    }
                 } else if msg == UPDATE_READY {
                     match updater::install(&data_dir) {
                         Ok(exe) => {
@@ -289,69 +375,100 @@ fn main() -> wry::Result<()> {
                         }
                         Err(e) => updater::show_error(&format!("Nebula could not be updated: {e}")),
                     }
-                } else if let Some(id) = msg.strip_prefix("theme:") {
-                    if themes::can_select(id, &data_dir) {
-                        if let Err(e) = themes::save_theme(&data_dir, id) {
-                            eprintln!("could not save theme: {e}");
+                } else if let Some((pane, msg)) = split_pane_message(&msg) {
+                    if let Some(id) = msg.strip_prefix("theme:") {
+                        if themes::can_select(id, &data_dir) {
+                            if let Err(e) = themes::save_theme(&data_dir, id) {
+                                eprintln!("could not save theme: {e}");
+                            }
                         }
-                    }
-                } else if let Some(json) = msg.strip_prefix("custom:") {
-                    // The page sends "theme:custom" right after this, so the saved colors exist by then.
-                    if let Some(custom) = themes::parse_custom(json) {
-                        if let Err(e) = themes::save_custom(&data_dir, &custom) {
-                            eprintln!("could not save custom theme: {e}");
+                    } else if let Some(json) = msg.strip_prefix("custom:") {
+                        // The page sends "theme:custom" right after this, so the saved colors exist by then.
+                        if let Some(custom) = themes::parse_custom(json) {
+                            if let Err(e) = themes::save_custom(&data_dir, &custom) {
+                                eprintln!("could not save custom theme: {e}");
+                            }
                         }
-                    }
-                } else if let Some(value) = msg.strip_prefix("throttle:") {
-                    match value {
-                        "on" => {
-                            let _ = fs::write(&throttle_file, "on");
+                    } else if let Some(value) = msg.strip_prefix("throttle:") {
+                        match value {
+                            "on" => {
+                                let _ = fs::write(&throttle_file, "on");
+                            }
+                            "off" => {
+                                let _ = fs::write(&throttle_file, "off");
+                            }
+                            _ => {}
                         }
-                        "off" => {
-                            let _ = fs::write(&throttle_file, "off");
+                    } else if let Some(id) = msg.strip_prefix("cursor:") {
+                        if let Some(id) = parse_cursor(id) {
+                            if let Err(e) = fs::write(cursor_path(&data_dir), id) {
+                                eprintln!("could not save cursor: {e}");
+                            }
                         }
-                        _ => {}
-                    }
-                } else if let Some(id) = msg.strip_prefix("cursor:") {
-                    if let Some(id) = parse_cursor(id) {
-                        if let Err(e) = fs::write(cursor_path(&data_dir), id) {
-                            eprintln!("could not save cursor: {e}");
+                    } else if msg == SPLIT_REQUEST {
+                        // Only one split: once there are two panes, F12 does nothing.
+                        if panes.len() == 1 {
+                            let size = window.inner_size();
+                            let right = pane_bounds(size.width, size.height, 2).remove(1);
+                            let mut context = WebContext::new(Some(data_dir.join(RIGHT_PANE_PROFILE)));
+                            match build_pane(
+                                &window,
+                                &mut context,
+                                &scripts,
+                                background,
+                                1,
+                                later_proxy.clone(),
+                                right,
+                            ) {
+                                Ok(webview) => {
+                                    contexts.push(context);
+                                    panes.push(webview);
+                                    layout(&window, &panes);
+                                    let _ = panes[1].focus();
+                                }
+                                Err(e) => eprintln!("could not split the window: {e}"),
+                            }
                         }
-                    }
-                } else if let Some(request) = accounts::parse_request(&msg) {
-                    handle_account(
-                        request,
-                        &mut saved_accounts,
-                        &accounts_file,
-                        &mut pending_login,
-                        &later_proxy,
-                        &webview,
-                    );
-                } else if let Some(cmd) = parse_command(&msg) {
-                    match cmd {
-                        WindowCommand::Drag => {
-                            let _ = window.drag_window();
+                    } else if let Some(request) = accounts::parse_request(msg) {
+                        if let Some(webview) = panes.get(pane) {
+                            handle_account(
+                                request,
+                                pane,
+                                &mut saved_accounts,
+                                &accounts_file,
+                                &mut pending_login,
+                                &later_proxy,
+                                webview,
+                            );
                         }
-                        WindowCommand::Minimize => window.set_minimized(true),
-                        WindowCommand::Maximize => window.set_maximized(!window.is_maximized()),
-                        WindowCommand::Close => *control_flow = ControlFlow::Exit,
+                    } else if let Some(cmd) = parse_command(msg) {
+                        match cmd {
+                            WindowCommand::Drag => {
+                                let _ = window.drag_window();
+                            }
+                            WindowCommand::Minimize => window.set_minimized(true),
+                            WindowCommand::Maximize => window.set_maximized(!window.is_maximized()),
+                            WindowCommand::Close => *control_flow = ControlFlow::Exit,
+                        }
                     }
                 }
             }
             _ => {}
         }
 
-        // Keep the window, webview and web context alive for the loop's lifetime.
-        let _ = (&window, &webview, &web_context);
+        // Keep the window, panes and web contexts alive for the loop's lifetime.
+        let _ = (&window, &panes, &contexts);
     });
 }
 
 // Runs an account request from the page, then sends the page the new list.
+// `pane` is the pane that sent the request, and `webview` is that pane.
 fn handle_account(
     request: accounts::Request,
+    pane: usize,
     saved: &mut Vec<accounts::Account>,
     file: &Path,
-    pending: &mut Option<accounts::Account>,
+    pending: &mut Option<(usize, accounts::Account)>,
     later: &EventLoopProxy<String>,
     webview: &WebView,
 ) {
@@ -360,8 +477,8 @@ fn handle_account(
     match request {
         accounts::Request::List => {}
         accounts::Request::LoginPage => {
-            // Discord's login form is showing. Fill it in, then submit it.
-            if let Some(account) = pending.take() {
+            // The login form is showing in the pane that is switching. Fill it in, then submit it.
+            if let Some((_, account)) = pending.take_if(|(switching, _)| *switching == pane) {
                 let creds = json!({ "email": account.email, "password": account.password });
                 let _ = webview.evaluate_script(&format!("window.__nebulaFill({creds});"));
             }
@@ -396,7 +513,7 @@ fn handle_account(
             // data. WebView2 does that asynchronously, so the login page opens after
             // a short wait (see "internal:account-continue" in the event loop).
             if let Some(account) = saved.iter().find(|a| a.id == id) {
-                *pending = Some(account.clone());
+                *pending = Some((pane, account.clone()));
                 if let Err(e) = webview.clear_all_browsing_data() {
                     eprintln!("could not clear browsing data: {e}");
                 }
@@ -476,6 +593,40 @@ mod tests {
         assert_eq!(http_host("https://a.b:8080/c?d#e"), Some("a.b"));
         assert_eq!(http_host("http://u:p@host/"), Some("host"));
         assert_eq!(http_host("mailto:x@y"), None);
+    }
+
+    #[test]
+    fn pane_messages_round_trip() {
+        assert_eq!(super::split_pane_message("pane0|drag"), Some((0, "drag")));
+        assert_eq!(super::split_pane_message("pane1|theme:rose"), Some((1, "theme:rose")));
+        assert_eq!(super::split_pane_message("pane1|a|b"), Some((1, "a|b")));
+        assert_eq!(super::split_pane_message("internal:update-ready"), None);
+        assert_eq!(super::split_pane_message("paneX|drag"), None);
+        assert_eq!(super::split_pane_message("drag"), None);
+    }
+
+    #[test]
+    fn split_panes_share_the_window_with_a_gap() {
+        let width_of = |r: &wry::Rect| match r.size.to_physical::<u32>(1.0) {
+            wry::dpi::PhysicalSize { width, .. } => width,
+        };
+        let x_of = |r: &wry::Rect| match r.position.to_physical::<i32>(1.0) {
+            wry::dpi::PhysicalPosition { x, .. } => x,
+        };
+
+        let one = super::pane_bounds(1281, 800, 1);
+        assert_eq!(one.len(), 1);
+        assert_eq!((x_of(&one[0]), width_of(&one[0])), (0, 1281));
+
+        let two = super::pane_bounds(1281, 800, 2);
+        assert_eq!(two.len(), 2);
+        let (left, right) = (&two[0], &two[1]);
+        assert_eq!(x_of(left), 0);
+        assert_eq!(x_of(right), width_of(left) as i32 + super::SPLIT_GAP as i32);
+        // Nothing is lost: both panes and the gap cover the whole width.
+        assert_eq!(width_of(left) + super::SPLIT_GAP + width_of(right), 1281);
+        // The two halves differ by at most one pixel.
+        assert!(width_of(left).abs_diff(width_of(right)) <= 1);
     }
 
     #[test]
