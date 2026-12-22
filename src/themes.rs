@@ -78,6 +78,17 @@ fn normalize_hex(text: &str) -> Option<String> {
     }
 }
 
+/// Reads the palette the page sends for the dock, such as
+/// {"accent":"#a78bfa","bg":"#0d0a1f","glass":true}. Both colors must be valid hex.
+/// Returns the clean JSON to pass on, or None.
+pub fn parse_palette(text: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let accent = normalize_hex(v.get("accent")?.as_str()?)?;
+    let bg = normalize_hex(v.get("bg")?.as_str()?)?;
+    let glass = v.get("glass")?.as_bool()?;
+    Some(json!({ "accent": accent, "bg": bg, "glass": glass }).to_string())
+}
+
 fn hex_to_rgba(hex: &str) -> Option<RGBA> {
     let n = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
     Some((((n >> 16) & 0xff) as u8, ((n >> 8) & 0xff) as u8, (n & 0xff) as u8, 255))
@@ -156,6 +167,17 @@ mod tests {
         assert_eq!(custom_json(None), "null");
         let c = Custom { bg: "#000000".into(), accent: "#ffffff".into() };
         assert_eq!(custom_json(Some(&c)), r##"{"accent":"#ffffff","bg":"#000000"}"##);
+    }
+
+    #[test]
+    fn palette_needs_two_hex_colors_and_a_glass_flag() {
+        assert_eq!(
+            parse_palette(r##"{"accent":"#A78BFA","bg":"#0d0a1f","glass":true}"##),
+            Some(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":true}"##.to_owned())
+        );
+        assert_eq!(parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f"}"##), None);
+        assert_eq!(parse_palette(r##"{"accent":"red","bg":"#0d0a1f","glass":false}"##), None);
+        assert_eq!(parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":"yes"}"##), None);
     }
 
     #[test]

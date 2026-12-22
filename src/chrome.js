@@ -65,12 +65,12 @@
     "#nb-cursor svg { display:block; width:32px; height:32px; overflow:visible; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:square; }",
     "#nb-menu, #nb-accounts { position:fixed; top:36px; z-index:2147483646; display:none; flex-direction:column; background:var(--nb-panel); color:var(--nb-text); border-radius:12px; border:1px solid var(--nb-glow); box-shadow:0 12px 32px rgba(0,0,0,.5); font:13px/1.4 'Segoe UI Variable','Segoe UI',sans-serif; overflow:hidden; }",
     "#nb-menu { left:8px; width:264px; max-height:calc(100vh - 56px); overflow-y:auto; scrollbar-width:thin; }",
-    "#nb-menu .nb-m-custom { display:flex; align-items:center; gap:8px; padding:4px 14px 2px; }",
+    "#nb-menu .nb-m-custom { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:4px 14px 2px; }",
     "#nb-menu .nb-pick { display:flex; align-items:center; gap:6px; color:var(--nb-muted); font-size:12px; }",
     "#nb-menu .nb-color { appearance:none; -webkit-appearance:none; width:30px; height:24px; padding:0; margin:0; border:1px solid rgba(255,255,255,.16); border-radius:7px; background:none; cursor:pointer; }",
     "#nb-menu .nb-color::-webkit-color-swatch-wrapper { padding:2px; }",
     "#nb-menu .nb-color::-webkit-color-swatch { border:0; border-radius:5px; }",
-    "#nb-menu .nb-save { all:unset; cursor:pointer; margin-left:auto; padding:6px 12px; border-radius:8px; background:var(--nb-accent); color:#0b0716; font-weight:700; font-size:12px; }",
+    "#nb-menu .nb-save { all:unset; box-sizing:border-box; cursor:pointer; flex:1 0 100%; text-align:center; padding:7px 12px; border-radius:8px; background:var(--nb-accent); color:#0b0716; font-weight:700; font-size:12px; }",
     "#nb-menu .nb-save:hover { filter:brightness(1.1); }",
     "#nb-accounts { right:8px; width:280px; }",
     "#nb-menu.open, #nb-accounts.open { display:flex; animation:nb-in .12s ease-out; }",
@@ -80,8 +80,8 @@
     "#nb-menu .nb-opt:hover { background:rgba(255,255,255,.08); }",
     "#nb-menu .nb-swatch { width:22px; height:22px; flex:none; border-radius:7px; background:var(--sw-bg); box-shadow:inset 0 0 0 2px var(--sw-accent); }",
     "#nb-menu .nb-opt-text { flex:1; min-width:0; }",
-    "#nb-menu .nb-opt-name { font-weight:600; }",
-    "#nb-menu .nb-opt-blurb { color:var(--nb-muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }",
+    "#nb-menu .nb-opt-name { display:block; font-weight:600; }",
+    "#nb-menu .nb-opt-blurb { display:block; color:var(--nb-muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }",
     "#nb-menu .nb-tick { width:16px; color:var(--sw-accent); font-weight:800; text-align:center; visibility:hidden; }",
     "#nb-menu .nb-opt.active .nb-tick { visibility:visible; }",
     "#nb-menu .nb-m-sep { height:1px; background:rgba(255,255,255,.07); margin:2px 0 0; }",
@@ -113,7 +113,29 @@
     "#nb-accounts input:focus { border-color:var(--nb-accent); }",
     "#nb-accounts .nb-acc-save { all:unset; cursor:pointer; padding:7px 12px; border-radius:8px; background:var(--nb-accent); color:#0b0716; font-weight:700; }",
     "#nb-accounts .nb-acc-save:hover { filter:brightness(1.1); }",
-    "#nb-accounts .nb-acc-error { color:#fca5a5; font-size:12px; min-height:0; }"
+    "#nb-accounts .nb-acc-error { color:#fca5a5; font-size:12px; min-height:0; }",
+    // ---- Liquid glass (html.nb-glass). Off, none of these rules apply. ----
+    "html.nb-glass { --nb-fill:rgba(255,255,255,.13); --nb-fill-2:rgba(255,255,255,.035); --nb-edge:rgba(255,255,255,.24); }",
+    // Ambient layer: soft blobs in the theme's colours, behind Discord. Only shows
+    // through the translucent surfaces below.
+    "#nb-ambient { position:fixed; inset:0; z-index:-1; pointer-events:none; display:none; overflow:hidden; }",
+    "html.nb-glass #nb-ambient { display:block; }",
+    "#nb-ambient i { position:absolute; width:52vw; height:52vw; border-radius:50%; filter:blur(80px); opacity:.75; background:var(--nb-accent); animation:nb-drift 24s ease-in-out infinite alternate; }",
+    "#nb-ambient i:nth-child(2) { width:42vw; height:42vw; right:-10vw; top:28vh; background:var(--nb-glow); opacity:.6; animation-duration:30s; }",
+    "#nb-ambient i:nth-child(3) { left:18vw; bottom:-22vw; opacity:.5; animation-duration:36s; }",
+    "@keyframes nb-drift { from { transform:translate(0,0) scale(1); } to { transform:translate(6vw,5vh) scale(1.12); } }",
+    // Discord's main panels frost what is behind them.
+    "html.nb-glass [class*=\"guilds_\"], html.nb-glass [class*=\"sidebar_\"], html.nb-glass [class*=\"panels_\"] { -webkit-backdrop-filter:blur(22px) saturate(170%); backdrop-filter:blur(22px) saturate(170%); }",
+    // Title bar: a frosted strip with a light lower edge.
+    "html.nb-glass #nb-titlebar { background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0)), color-mix(in srgb, var(--nb-panel) 60%, transparent); -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%); border-bottom:1px solid var(--nb-edge); box-shadow:0 1px 0 rgba(255,255,255,.05), 0 6px 18px rgba(0,0,0,.18); }",
+    "html.nb-glass #nb-titlebar button:hover { background:rgba(255,255,255,.12); }",
+    // Menus and dropdowns: large radius, specular top edge, frosted body.
+    "html.nb-glass #nb-menu, html.nb-glass #nb-accounts { border-radius:22px; background:linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) 72%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid var(--nb-edge); box-shadow:0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(255,255,255,.06); }",
+    "html.nb-glass #nb-menu .nb-opt:hover, html.nb-glass #nb-accounts .nb-acc-switch:hover { background:rgba(255,255,255,.12); box-shadow:inset 0 1px 0 rgba(255,255,255,.2); border-radius:12px; }",
+    "html.nb-glass #nb-menu .nb-cur { border-radius:12px; }",
+    "html.nb-glass #nb-menu .nb-cur.active { background:rgba(255,255,255,.08); }",
+    "html.nb-glass #nb-menu .nb-toggle, html.nb-glass #nb-menu .nb-toggle:checked { box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }",
+    "html.nb-glass #nb-menu .nb-save, html.nb-glass #nb-accounts .nb-acc-save { box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px color-mix(in srgb, var(--nb-accent) 45%, transparent); }"
   ]).join("\n");
 
   // Window controls are drawn on a 10x10 grid with 1px strokes, as on Windows 11.
@@ -137,6 +159,107 @@
   // Set by Rust from the saved choice; on by default.
   var throttleOn = window.__nebulaThrottle !== false;
   var SLOW_MS = 100;
+
+  // ---- Right dock -----------------------------------------------------------
+  // A panel on the right of the window (clock, weather, Discord profile). Rust
+  // creates it when the menu turns it on and keeps the saved choice. While it is
+  // on, this page reports the signed-in user's name and avatar to Rust.
+  var dockOn = window.__nebulaDock === true;
+  var lastProfile = "";
+
+  // ---- Liquid glass ---------------------------------------------------------
+  // A frosted, see-through look over the theme colours: translucent Discord
+  // surfaces, blurred panels with a light edge. Set by Rust from the saved choice
+  // and switched from the Look section of the menu. Off gives the classic look.
+  var glassOn = window.__nebulaGlass === true;
+  // Discord's main surfaces. They are made translucent in glass mode so the
+  // ambient colour layer shows through them.
+  // Both naming schemes Discord has used for its surface colours.
+  var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
+  // The current user comes from Discord's own user store, found through its
+  // webpack chunk. It is looked up once. Null means it could not be found.
+  var cachedUser = null;
+  function currentUser() {
+    if (cachedUser) return cachedUser;
+    try {
+      var chunk = window.webpackChunkdiscord_app;
+      if (!chunk) return null;
+      var req = null;
+      chunk.push([[Math.random()], {}, function (r) { req = r; }]);
+      var mods = req.c;
+      for (var k in mods) {
+        try {
+          var ex = mods[k] && mods[k].exports;
+          if (!ex) continue;
+          var store = ex.default && ex.default.getCurrentUser ? ex.default : ex.getCurrentUser ? ex : null;
+          if (!store) continue;
+          var user = store.getCurrentUser();
+          if (user && user.id) {
+            cachedUser = user;
+            return user;
+          }
+        } catch (e) { /* skip modules that throw on access */ }
+      }
+    } catch (e) { /* no store: the panel fallback is used */ }
+    return null;
+  }
+  // Discord IDs are snowflakes: the top bits hold the creation time in milliseconds
+  // since 1 Jan 2015. So the date an account was made can be read from its ID.
+  function accountCreated(id) {
+    try {
+      return new Date(Number((BigInt(id) >> 22n) + 1420070400000n)).toISOString();
+    } catch (e) {
+      return "";
+    }
+  }
+  // Reads the signed-in user for the dock card. The name and ID come from the user
+  // store. If that is missing, the user panel (bottom left) is read instead.
+  function readProfile() {
+    var panel = document.querySelector('section[class*="panels_"]') || document.querySelector('[class*="panels_"]');
+    var user = currentUser();
+    var name = "", username = "", id = "", avatar = "";
+    if (user) {
+      name = user.globalName || user.username || "";
+      username = user.username || "";
+      id = user.id;
+    }
+    if (panel) {
+      var img = panel.querySelector('img[class*="avatar"]') || panel.querySelector("img");
+      avatar = img ? img.src : "";
+      if (!name) {
+        // First text node of the name tag only, so a status label is not included.
+        var tag = panel.querySelector('[class*="nameTag"]');
+        var node = tag ? tag.querySelector("div, span") : null;
+        var text = node ? node.textContent.trim() : "";
+        name = text;
+      }
+      if (!id) {
+        var match = /avatars\/(\d{15,})\//.exec(avatar);
+        if (match) id = match[1];
+      }
+    }
+    if (!name) return null;
+    return {
+      name: name,
+      username: username,
+      id: id,
+      joined: id ? accountCreated(id) : "",
+      avatar: avatar,
+      status: "Signed in",
+      // Colours of the current Nebula theme, so the dock can match it.
+      accent: current.accent,
+      bg: current.bg
+    };
+  }
+  function reportProfile() {
+    if (!dockOn) return;
+    var profile = readProfile();
+    if (!profile) return;
+    var json = JSON.stringify(profile);
+    if (json === lastProfile) return;
+    lastProfile = json;
+    send("profile:" + json);
+  }
   var nativeRaf = window.requestAnimationFrame.bind(window);
   var nativeCaf = window.cancelAnimationFrame.bind(window);
   var slowTimers = {};
@@ -317,7 +440,10 @@
       else if (s <= 30) { h = theme.hue; s = theme.tint; }
       else return;
       if (l > 50) while (l < 100 && contrast(hslLum(h, s, l), surface) < 4.5) l += 0.5;
-      var value = "hsl(" + h + " " + s + "% " + l + "% / " + c[3] + ")";
+      // Glass: Discord's main surfaces become slightly see-through. Overlays that are
+      // already translucent keep their own alpha.
+      var alpha = glassOn && c[3] >= 0.99 && GLASS_SURFACE.test(name) ? 0.72 : c[3];
+      var value = "hsl(" + h + " " + s + "% " + l + "% / " + alpha + ")";
       var prev = applied[name];
       // Rewrite if the wanted value changed, or if something replaced our
       // override (the browser stores the value in its own form, so compare that).
@@ -476,6 +602,21 @@
     }
     reapply(false);
     markActive();
+    sendPalette();
+  }
+
+  // Tells Rust the current colors and glass choice, so the right dock matches Nebula.
+  function sendPalette() {
+    send("palette:" + JSON.stringify({ accent: current.accent, bg: current.bg, glass: glassOn }));
+  }
+
+  // Turns liquid glass on or off. The palette is rebuilt, since glass changes Discord's surfaces.
+  function setGlass(on) {
+    glassOn = on;
+    root.classList.toggle("nb-glass", glassOn);
+    send("glass:" + (glassOn ? "on" : "off"));
+    reapply(true);
+    sendPalette();
   }
 
   // Rebuilds the theme list. The custom entry is listed once a custom theme is saved.
@@ -551,11 +692,19 @@
       '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
       '<button class="nb-save" type="button">Save theme</button></div>' +
       '<p class="nb-m-hint">Pick two colours to preview them. Save keeps them.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Look</div>' +
+      '<label class="nb-m-row"><span>Liquid glass</span>' +
+      '<input class="nb-toggle nb-glass-toggle" type="checkbox" role="switch"' + (glassOn ? " checked" : "") + "></label>" +
+      '<p class="nb-m-hint">Frosted, see-through panels in your theme colours.</p>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Cursor</div><div class="nb-m-cursors"></div>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Power</div>' +
       '<label class="nb-m-row"><span>Slow to 10 FPS when tabbed out</span>' +
-      '<input class="nb-toggle" type="checkbox" role="switch"' + (throttleOn ? " checked" : "") + "></label>" +
-      '<p class="nb-m-hint">Saves CPU and GPU while Nebula is in the background.</p>';
+      '<input class="nb-toggle nb-throttle-toggle" type="checkbox" role="switch"' + (throttleOn ? " checked" : "") + "></label>" +
+      '<p class="nb-m-hint">Saves CPU and GPU while Nebula is in the background.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Right dock</div>' +
+      '<label class="nb-m-row"><span>Show clock, weather and profile</span>' +
+      '<input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"' + (dockOn ? " checked" : "") + "></label>" +
+      '<p class="nb-m-hint">A panel on the right side of the window.</p>';
     document.body.appendChild(panel);
 
     listBox = panel.querySelector(".nb-m-list");
@@ -580,9 +729,17 @@
     pickBg.addEventListener("input", previewPicks);
     pickAccent.addEventListener("input", previewPicks);
     panel.querySelector(".nb-save").addEventListener("click", saveCustom);
-    panel.querySelector(".nb-toggle").addEventListener("change", function (e) {
+    panel.querySelector(".nb-glass-toggle").addEventListener("change", function (e) {
+      setGlass(e.target.checked);
+    });
+    panel.querySelector(".nb-throttle-toggle").addEventListener("change", function (e) {
       throttleOn = e.target.checked;
       send("throttle:" + (throttleOn ? "on" : "off"));
+    });
+    panel.querySelector(".nb-dock-toggle").addEventListener("change", function (e) {
+      dockOn = e.target.checked;
+      send("dock:" + (dockOn ? "on" : "off"));
+      reportProfile();
     });
     return panel;
   }
@@ -827,9 +984,20 @@
     applyCursor(currentCursor, false);
     wireDismiss();
     root.setAttribute("data-nb-theme", current.id);
+    // The ambient colour layer sits behind Discord. It is shown only in glass mode.
+    var ambient = el("div", "");
+    ambient.id = "nb-ambient";
+    ambient.setAttribute("aria-hidden", "true");
+    ambient.innerHTML = "<i></i><i></i><i></i>";
+    document.body.appendChild(ambient);
+    root.classList.toggle("nb-glass", glassOn);
     reapply(true);
+    sendPalette();
     // Ask Rust for the saved accounts. It answers through __nebulaSetAccounts.
     send(JSON.stringify({ op: "list" }));
+    // The user panel loads after the page, so it is read on a timer. Only
+    // changes are sent, and nothing is read while the dock is off.
+    setInterval(reportProfile, 3000);
     // On Discord's login page, ask Rust for a pending account to fill in.
     if (location.pathname.indexOf("/login") === 0) send(JSON.stringify({ op: "login-page" }));
 

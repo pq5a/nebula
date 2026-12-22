@@ -67,6 +67,22 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
   (`%APPDATA%\Nebula\right-pane`), so it starts signed out and can be logged in to a
   second account. The split works once per launch: further F12 presses do nothing.
   It is not saved, so the next launch starts with one client.
+- Right dock (off by default): turn on **Right dock** in the settings menu to show a
+  panel along the right edge of the window. It has three glass-style cards that lean
+  toward the pointer: the time and date, the current temperature and conditions, and
+  the signed-in Discord user's name and avatar. The Discord panes share the rest of the
+  window. Weather comes from [Open-Meteo](https://open-meteo.com) and the approximate
+  location from [ipapi.co](https://ipapi.co) (looked up from your IP address, refreshed
+  every 30 minutes). Nebula does not read or send anything else for the dock. The choice
+  is saved to `%APPDATA%\Nebula\dock.txt`.
+- **Liquid glass** (Look section of the settings menu, off by default): frosted,
+  see-through panels in the current theme's colours. The title bar, settings and
+  accounts menus and the right dock get a blurred body, a light top edge and larger
+  corners. Discord's main surfaces become slightly translucent over a slowly moving
+  colour layer. Turning it off restores the solid look. The choice is saved to
+  `%APPDATA%\Nebula\glass.txt`.
+- The theme also reaches the right dock, signed in or not: the page sends the theme's
+  colours and the glass choice to Nebula on every change, and the dock follows them.
 - Button hover/press transitions are disabled in the injected stylesheet.
 - The window has no native title bar. Nebula draws its own (`src/chrome.js`), 32px
   tall to match Windows 11's caption buttons, with minimize, maximize and close
@@ -131,7 +147,10 @@ The build does not download anything.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
 - `src/accounts.rs` — saved accounts, DPAPI encryption, and account requests from the page.
 - `src/themes.rs` — saved theme and custom colors, validation, and the window background color.
-- `src/chrome.js` — title bar, settings menu (themes, custom theme, cursor and low-power mode), account dropdown, custom cursor overlay, theme recoloring and the 10 FPS background throttle (injected).
+- `src/chrome.js` — title bar, settings menu (themes, custom theme, liquid glass, cursor, low-power mode and right dock), account dropdown, custom cursor overlay, theme recoloring, liquid-glass styling and the 10 FPS background throttle (injected). It also reads the signed-in user for the dock.
+- `src/glass.rs` — the saved liquid-glass choice.
+- `src/dock.rs` — right dock: saved setting, profile checks, weather lookup and refresh.
+- `src/dock.html` — the right dock page (clock, weather and profile cards).
 - `build.rs` — embeds the Windows icon.
 - `vendor/` — third-party Vencord files (fallback copy).
 - `assets/icon.ico`, `Logo.png` — application icon and logo.

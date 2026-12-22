@@ -24,6 +24,8 @@ use wry::{
 use serde_json::json;
 
 mod accounts;
+mod dock;
+mod glass;
 mod themes;
 mod updater;
 mod vencord;
@@ -46,6 +48,10 @@ const LOGIN_URL: &str = "https://discord.com/login";
 const LOGIN_CONTINUE: &str = "internal:account-continue";
 // Sent by the update thread once the new executable is staged and the user said yes.
 const UPDATE_READY: &str = "internal:update-ready";
+// Sent by the dock page once its script runs. Rust then sends the latest weather and profile.
+const DOCK_READY: &str = "internal:dock-ready";
+// Profile data for the dock. Its webview has its own data folder, so it cannot read Discord's.
+const DOCK_PROFILE: &str = "dock";
 // F12 in Discord sends this. The first one splits the window; later ones do nothing.
 const SPLIT_REQUEST: &str = "split";
 // Gap between the two panes after a split, in physical pixels. It shows the theme's background.
@@ -196,15 +202,85 @@ fn pane_bounds(width: u32, height: u32, count: usize) -> Vec<Rect> {
     vec![rect(0, left), rect(right_x, width.saturating_sub(right_x))]
 }
 
-// Puts every pane in its place. Called at startup, after a split and on resize.
-fn layout(window: &Window, panes: &[WebView]) {
+// Width of the window left for the Discord panes: the whole window, less the dock when it is on.
+fn content_width(window: &Window, dock_on: bool) -> u32 {
+    let width = window.inner_size().width;
+    let dock_px = if dock_on { dock_width_px(window) } else { 0 };
+    width.saturating_sub(dock_px)
+}
+
+fn dock_width_px(window: &Window) -> u32 {
+    (dock::WIDTH * window.scale_factor()).round() as u32
+}
+
+// The dock sits along the right edge, the full height of the window.
+fn dock_rect(window: &Window) -> Rect {
     let size = window.inner_size();
+    let px = dock_width_px(window).min(size.width);
+    Rect {
+        position: PhysicalPosition::new((size.width - px) as i32, 0).into(),
+        size: PhysicalSize::new(px, size.height).into(),
+    }
+}
+
+// Puts every pane and the dock (when it is open) in place. Called at startup,
+// after a split, when the dock opens or closes, and on resize.
+fn layout(window: &Window, panes: &[WebView], dock: Option<&WebView>) {
+    let size = window.inner_size();
+    let content = content_width(window, dock.is_some());
     for (pane, bounds) in panes
         .iter()
-        .zip(pane_bounds(size.width, size.height, panes.len()))
+        .zip(pane_bounds(content, size.height, panes.len()))
     {
         let _ = pane.set_bounds(bounds);
     }
+    if let Some(dock) = dock {
+        let _ = dock.set_bounds(dock_rect(window));
+    }
+}
+
+// Builds the right-side dock. It is a page of its own (src/dock.html) with its own
+// data folder, and it reports when it is ready so Rust can send the latest data.
+fn open_dock(
+    window: &Window,
+    data_dir: &Path,
+    background: wry::RGBA,
+    proxy: EventLoopProxy<String>,
+) -> wry::Result<(WebContext, WebView)> {
+    let mut context = WebContext::new(Some(data_dir.join(DOCK_PROFILE)));
+    let webview = WebViewBuilder::with_web_context(&mut context)
+        .with_html(dock::HTML)
+        .with_bounds(dock_rect(window))
+        .with_background_color(background)
+        .with_ipc_handler(move |req| {
+            if req.body().as_str() == DOCK_READY {
+                let _ = proxy.send_event(DOCK_READY.to_string());
+            }
+        })
+        .build_as_child(window)?;
+    Ok((context, webview))
+}
+
+// Pushes the dock's latest data. The page ignores a call made before it has loaded,
+// so the same data is sent again when it reports ready.
+fn show_weather(dock: &WebView, json: &str) {
+    let _ = dock.evaluate_script(&format!(
+        "window.__nebulaWeather && window.__nebulaWeather({json});"
+    ));
+}
+
+fn show_profile(dock: &WebView, json: &str) {
+    let _ = dock.evaluate_script(&format!(
+        "window.__nebulaProfile && window.__nebulaProfile({json});"
+    ));
+}
+
+// The theme colors and glass choice from the page, so the dock matches the rest of Nebula
+// even when nobody is signed in.
+fn show_palette(dock: &WebView, json: &str) {
+    let _ = dock.evaluate_script(&format!(
+        "window.__nebulaPalette && window.__nebulaPalette({json});"
+    ));
 }
 
 // Builds one Discord pane as a child of the window, covering `bounds`. Each pane
@@ -294,8 +370,10 @@ fn main() -> wry::Result<()> {
     let throttle = saved_throttle(&data_dir);
     // The id is one of CURSORS, so it is safe to put in a JavaScript string.
     let cursor = saved_cursor(&data_dir);
+    let dock_on = dock::saved(&data_dir);
+    let glass_on = glass::saved(&data_dir);
     let chrome_script = format!(
-        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\n{CHROME_SCRIPT}",
+        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\nwindow.__nebulaDock = {dock_on};\nwindow.__nebulaGlass = {glass_on};\n{CHROME_SCRIPT}",
         themes::custom_json(custom.as_ref())
     );
 
@@ -312,10 +390,10 @@ fn main() -> wry::Result<()> {
         vencord::spawn_update(data_dir.clone());
     }
 
-    // The first pane starts as the whole window. F12 later splits it (see SPLIT_REQUEST).
+    // The first pane starts as the whole window, less the dock if it is on. F12 later splits it (see SPLIT_REQUEST).
     let mut contexts = vec![WebContext::new(Some(data_dir.clone()))];
     let size = window.inner_size();
-    let full = pane_bounds(size.width, size.height, 1).remove(0);
+    let full = pane_bounds(content_width(&window, dock_on), size.height, 1).remove(0);
     let mut panes = vec![build_pane(
         &window,
         &mut contexts[0],
@@ -325,6 +403,26 @@ fn main() -> wry::Result<()> {
         proxy,
         full,
     )?];
+
+    // The dock is a separate page, created only while it is on. Its data is
+    // kept here so it can be sent again whenever the dock reports ready.
+    let dock_file = dock::path(&data_dir);
+    let mut dock_context: Option<WebContext> = None;
+    let mut dock_view: Option<WebView> = None;
+    let mut dock_profile: Option<String> = None;
+    let mut dock_weather: Option<String> = None;
+    let mut dock_palette: Option<String> = None;
+    if dock_on {
+        match open_dock(&window, &data_dir, background, event_loop.create_proxy()) {
+            Ok((context, view)) => {
+                dock_context = Some(context);
+                dock_view = Some(view);
+                dock::spawn_weather(event_loop.create_proxy());
+            }
+            Err(e) => eprintln!("could not open the dock: {e}"),
+        }
+        layout(&window, &panes, dock_view.as_ref());
+    }
 
     // The update check starts only after everything is loaded, so it never delays startup.
     updater::remove_leftover();
@@ -352,7 +450,7 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::Resized(_),
                 ..
             } => {
-                layout(&window, &panes);
+                layout(&window, &panes, dock_view.as_ref());
                 for pane in &panes {
                     let _ = pane.evaluate_script(&format!(
                         "window.__nebulaMaximized && window.__nebulaMaximized({});",
@@ -375,6 +473,23 @@ fn main() -> wry::Result<()> {
                         }
                         Err(e) => updater::show_error(&format!("Nebula could not be updated: {e}")),
                     }
+                } else if msg == DOCK_READY {
+                    if let Some(view) = &dock_view {
+                        if let Some(json) = &dock_palette {
+                            show_palette(view, json);
+                        }
+                        if let Some(json) = &dock_weather {
+                            show_weather(view, json);
+                        }
+                        if let Some(json) = &dock_profile {
+                            show_profile(view, json);
+                        }
+                    }
+                } else if let Some(json) = msg.strip_prefix("internal:weather:") {
+                    dock_weather = Some(json.to_string());
+                    if let Some(view) = &dock_view {
+                        show_weather(view, json);
+                    }
                 } else if let Some((pane, msg)) = split_pane_message(&msg) {
                     if let Some(id) = msg.strip_prefix("theme:") {
                         if themes::can_select(id, &data_dir) {
@@ -387,6 +502,19 @@ fn main() -> wry::Result<()> {
                         if let Some(custom) = themes::parse_custom(json) {
                             if let Err(e) = themes::save_custom(&data_dir, &custom) {
                                 eprintln!("could not save custom theme: {e}");
+                            }
+                        }
+                    } else if let Some(json) = msg.strip_prefix("palette:") {
+                        if let Some(clean) = themes::parse_palette(json) {
+                            if let Some(view) = &dock_view {
+                                show_palette(view, &clean);
+                            }
+                            dock_palette = Some(clean);
+                        }
+                    } else if let Some(value) = msg.strip_prefix("glass:") {
+                        if value == "on" || value == "off" {
+                            if let Err(e) = glass::save(&data_dir, value == "on") {
+                                eprintln!("could not save the glass setting: {e}");
                             }
                         }
                     } else if let Some(value) = msg.strip_prefix("throttle:") {
@@ -405,11 +533,51 @@ fn main() -> wry::Result<()> {
                                 eprintln!("could not save cursor: {e}");
                             }
                         }
+                    } else if let Some(value) = msg.strip_prefix("dock:") {
+                        match value {
+                            "on" => {
+                                if dock_view.is_none() {
+                                    match open_dock(&window, &data_dir, background, later_proxy.clone()) {
+                                        Ok((context, view)) => {
+                                            dock_context = Some(context);
+                                            dock_view = Some(view);
+                                        }
+                                        Err(e) => eprintln!("could not open the dock: {e}"),
+                                    }
+                                }
+                                dock::spawn_weather(later_proxy.clone());
+                                if let Err(e) = fs::write(&dock_file, "on") {
+                                    eprintln!("could not save the dock setting: {e}");
+                                }
+                                layout(&window, &panes, dock_view.as_ref());
+                            }
+                            "off" => {
+                                // Dropping the webview closes it; the panes take the space back.
+                                dock_view = None;
+                                dock_context = None;
+                                if let Err(e) = fs::write(&dock_file, "off") {
+                                    eprintln!("could not save the dock setting: {e}");
+                                }
+                                layout(&window, &panes, None);
+                            }
+                            _ => {}
+                        }
+                    } else if let Some(json) = msg.strip_prefix("profile:") {
+                        // Only the first pane's signed-in user is shown in the dock.
+                        if pane == 0 {
+                            if let Some(clean) = dock::clean_profile(json) {
+                                if let Some(view) = &dock_view {
+                                    show_profile(view, &clean);
+                                }
+                                dock_profile = Some(clean);
+                            }
+                        }
                     } else if msg == SPLIT_REQUEST {
                         // Only one split: once there are two panes, F12 does nothing.
                         if panes.len() == 1 {
                             let size = window.inner_size();
-                            let right = pane_bounds(size.width, size.height, 2).remove(1);
+                            let content = content_width(&window, dock_view.is_some());
+                            let right = pane_bounds(content, size.height, 2).remove(1);
                             let mut context = WebContext::new(Some(data_dir.join(RIGHT_PANE_PROFILE)));
                             match build_pane(
                                 &window,
@@ -423,7 +591,7 @@ fn main() -> wry::Result<()> {
                                 Ok(webview) => {
                                     contexts.push(context);
                                     panes.push(webview);
-                                    layout(&window, &panes);
+                                    layout(&window, &panes, dock_view.as_ref());
                                     let _ = panes[1].focus();
                                 }
                                 Err(e) => eprintln!("could not split the window: {e}"),
@@ -457,7 +625,7 @@ fn main() -> wry::Result<()> {
         }
 
         // Keep the window, panes and web contexts alive for the loop's lifetime.
-        let _ = (&window, &panes, &contexts);
+        let _ = (&window, &panes, &contexts, &dock_view, &dock_context);
     });
 }
 

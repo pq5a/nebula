@@ -36,7 +36,7 @@ pub struct Release {
     pub sha256: String,
 }
 
-fn agent() -> Result<ureq::Agent, String> {
+pub fn agent() -> Result<ureq::Agent, String> {
     let tls = native_tls::TlsConnector::new().map_err(|e| format!("TLS unavailable: {e}"))?;
     Ok(ureq::AgentBuilder::new()
         .timeout(TIMEOUT)
