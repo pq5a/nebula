@@ -236,6 +236,15 @@
   <div id="err"></div>
 </section>
 
+<!-- Screen 4: installed. Close opens the installed copy and closes this one. -->
+<section class="screen" id="s4">
+  <div class="orb" style="width:150px;height:150px" aria-hidden="true"></div>
+  <div class="done-title">Nebula is installed</div>
+  <p class="done-text">You can now close this window and delete the installer.</p>
+  <p class="done-text" id="installedAt" style="font-size:12px;margin-top:-16px"></p>
+  <button class="btn primary begin" id="closeSetup">Close</button>
+</section>
+
 <script>
 (function () {
   var THEMES = [
@@ -251,7 +260,7 @@
   var HOLD_MS = 2000;
   var send = function (msg) { if (window.ipc) window.ipc.postMessage(msg); };
   var $ = function (id) { return document.getElementById(id); };
-  var screens = { 1: $("s1"), 2: $("s2"), 3: $("s3") };
+  var screens = { 1: $("s1"), 2: $("s2"), 3: $("s3"), 4: $("s4") };
   var current = 1;
 
   function show(n, pop) {
@@ -342,6 +351,16 @@
       customDir: $("customDir").value
     };
     send("setup:finish:" + JSON.stringify(payload));
+  });
+
+  // Called by Rust once Nebula is copied, the shortcuts are made and the old copies are removed.
+  window.__nebulaSetupDone = function (dir) {
+    $("installedAt").textContent = "Installed to " + dir;
+    show(4, true);
+  };
+  $("closeSetup").addEventListener("click", function () {
+    this.disabled = true;
+    send("setup:close");
   });
 
   // Called by Rust if installing failed. The user can fix the choice and try again.

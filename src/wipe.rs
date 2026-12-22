@@ -11,7 +11,7 @@ use std::{
     process::Command,
 };
 
-use crate::setup;
+use crate::{accounts, setup};
 
 /// What the wipe removes: `paths` are deleted whole (files, or folders with
 /// everything in them); `dirs` are removed only when they are empty afterwards.
@@ -27,6 +27,9 @@ pub fn plan(data_dir: &Path) -> Result<Plan, String> {
     let scan = setup::scan_installs(&setup::known_exes(&me))?;
 
     let mut plan = Plan::default();
+    // The saved accounts are named first, so they are deleted even if the folder
+    // below cannot be removed in full (for example while WebView2 still holds a file).
+    plan.paths.push(data_dir.join(accounts::FILE_NAME));
     plan.paths.push(data_dir.to_path_buf());
     plan.paths.push(setup::documents_dir());
     for link in &scan.links {

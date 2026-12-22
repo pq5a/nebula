@@ -313,15 +313,29 @@ fn remove_old_install(exe: &Path) {
     }
 }
 
+/// Starts the installed nebula.exe from its own folder. The Close button on the
+/// last setup screen uses this, and the caller closes the installer copy after it.
+pub fn launch(exe: &Path) -> Result<(), String> {
+    let mut command = Command::new(exe);
+    if let Some(dir) = exe.parent() {
+        command.current_dir(dir);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start {}: {e}", exe.display()))
+}
+
 /// Installs the app, removes other Nebula installs and their shortcuts, creates
-/// the new shortcuts, saves every setting and marks setup done. If another
-/// Nebula newer than this one is installed, nothing is changed and an error is
-/// returned. The sidebar is saved as on, but the caller only opens it once setup is done.
+/// the new shortcuts, saves every setting and marks setup done. Returns the path
+/// of the installed nebula.exe. If another Nebula newer than this one is
+/// installed, nothing is changed and an error is returned. The sidebar is saved
+/// as on, but the caller only opens it once the user starts the installed copy.
 pub fn finish(
     choices: &Choices,
     data_dir: &Path,
     save_theme: impl Fn(&Path, &str) -> io::Result<()>,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
     let mut known = known_exes(&choices.dir.join(EXE_NAME));
     known.push(me.clone());
@@ -367,7 +381,8 @@ pub fn finish(
     } else {
         fs::write(&no_vencord, "").map_err(err)?;
     }
-    mark_done(data_dir).map_err(err)
+    mark_done(data_dir).map_err(err)?;
+    Ok(exe)
 }
 
 #[cfg(test)]

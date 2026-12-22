@@ -423,8 +423,10 @@ fn main() -> wry::Result<()> {
     // First run: show the setup page instead of Discord. The sidebar stays off
     // during setup, even if it was on before.
     let mut in_setup = !setup::is_done(&data_dir);
+    // Set when the installer finishes: the path of the installed nebula.exe.
+    let mut installed_exe: Option<PathBuf> = None;
     let dock_on = !in_setup && dock::saved(&data_dir);
-    let mut scripts = page_scripts(&data_dir, dock_on);
+    let scripts = page_scripts(&data_dir, dock_on);
     if vencord_enabled(&data_dir) {
         vencord::spawn_update(data_dir.clone());
     }
@@ -533,7 +535,14 @@ fn main() -> wry::Result<()> {
                     if msg == "setup:ready" {
                         eprintln!("setup page loaded");
                     } else if msg == "wipe:all" {
-                        // The helper waits for this process to close, then deletes everything.
+                        // Sign every pane out of Discord, then the helper waits for this process
+                        // to close and deletes everything, including the saved accounts.
+                        for view in &panes {
+                            let _ = view.clear_all_browsing_data();
+                        }
+                        if let Some(view) = &dock_view {
+                            let _ = view.clear_all_browsing_data();
+                        }
                         match wipe::start(&data_dir) {
                             Ok(()) => *control_flow = ControlFlow::Exit,
                             Err(e) => updater::show_error(&format!("Nebula could not wipe its data: {e}")),
@@ -561,37 +570,26 @@ fn main() -> wry::Result<()> {
                             }
                             Err(e) => eprintln!("could not restart setup: {e}"),
                         }
+                    } else if msg == "setup:close" && in_setup {
+                        // The last setup screen's Close button: open the installed copy, then close this one.
+                        match installed_exe.as_deref().map(setup::launch) {
+                            Some(Ok(())) => *control_flow = ControlFlow::Exit,
+                            Some(Err(e)) => updater::show_error(&format!("Nebula is installed, but could not be opened: {e}")),
+                            None => {}
+                        }
                     } else if let Some(json) = msg.strip_prefix("setup:finish:").filter(|_| in_setup) {
                         let result = setup::parse_choices(json, themes::known_theme)
-                            .and_then(|choices| {
-                                setup::finish(&choices, &data_dir, themes::save_theme).map(|_| choices)
-                            });
+                            .and_then(|choices| setup::finish(&choices, &data_dir, themes::save_theme));
                         match result {
-                            Ok(choices) => {
-                                // Setup is done: load Discord with the new settings. The sidebar opens now, not during setup.
-                                in_setup = false;
-                                scripts = page_scripts(&data_dir, choices.sidebar);
-                                let bg = themes::window_background(
-                                    &themes::saved_theme(&data_dir),
-                                    themes::saved_custom(&data_dir).as_ref(),
-                                );
-                                let size = window.inner_size();
-                                let bounds = pane_bounds(content_width(&window, choices.sidebar), size.height, 1).remove(0);
-                                match build_pane(&window, &mut contexts[0], &scripts, bg, 0, later_proxy.clone(), bounds) {
-                                    Ok(view) => panes[0] = view,
-                                    Err(e) => eprintln!("could not open Discord: {e}"),
+                            Ok(exe) => {
+                                // Installed. This copy stays open on the last setup screen; Close starts
+                                // the installed copy (see "setup:close"). Discord is not loaded here.
+                                let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                                installed_exe = Some(exe);
+                                let dir = serde_json::to_string(&dir).unwrap_or_else(|_| "\"\"".into());
+                                if let Some(webview) = panes.get(0) {
+                                    let _ = webview.evaluate_script(&format!("window.__nebulaSetupDone({dir});"));
                                 }
-                                if choices.sidebar {
-                                    match open_dock(&window, &data_dir, bg, later_proxy.clone()) {
-                                        Ok((context, view)) => {
-                                            dock_context = Some(context);
-                                            dock_view = Some(view);
-                                            dock::spawn_weather(later_proxy.clone());
-                                        }
-                                        Err(e) => eprintln!("could not open the dock: {e}"),
-                                    }
-                                }
-                                layout(&window, &panes, dock_view.as_ref());
                             }
                             Err(message) => {
                                 // Show the problem on the setup page so the user can fix the choice.
