@@ -96,6 +96,14 @@
     "#nb-menu .nb-cur svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:square; }",
     "#nb-menu .nb-cur:hover { background:rgba(255,255,255,.08); color:var(--nb-text); }",
     "#nb-menu .nb-cur.active { color:var(--nb-accent); box-shadow:inset 0 0 0 1px var(--nb-accent); }",
+    "#nb-menu .nb-restart { all:unset; box-sizing:border-box; cursor:pointer; display:block; margin:0 14px 12px; padding:7px 12px; border-radius:8px; text-align:center; background:rgba(255,255,255,.08); font-weight:600; font-size:12px; }",
+    "#nb-menu .nb-restart:hover { background:rgba(255,255,255,.14); }",
+    "#nb-menu .nb-confirm { display:flex; flex-direction:column; gap:8px; margin:0 14px 12px; font-size:12px; }",
+    "#nb-menu .nb-confirm[hidden] { display:none; }",
+    "#nb-menu .nb-confirm-btns { display:flex; gap:8px; }",
+    "#nb-menu .nb-confirm-btns button { all:unset; box-sizing:border-box; cursor:pointer; flex:1; text-align:center; padding:7px 12px; border-radius:8px; font-weight:700; font-size:12px; }",
+    "#nb-menu .nb-yes { background:var(--nb-accent); color:#0b0716; }",
+    "#nb-menu .nb-no { background:rgba(255,255,255,.08); color:var(--nb-text); }",
     "#nb-titlebar .nb-avatar { width:22px; height:22px; border-radius:50%; display:grid; place-items:center; background:var(--nb-glow); color:var(--nb-text); }",
     "#nb-titlebar .nb-avatar svg { width:13px; height:13px; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }",
     "#nb-accounts .nb-acc-empty { padding:4px 14px 12px; color:var(--nb-muted); font-size:12px; }",
@@ -704,7 +712,11 @@
       '<div class="nb-m-sep"></div><div class="nb-m-head">Right dock</div>' +
       '<label class="nb-m-row"><span>Show clock, weather and profile</span>' +
       '<input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"' + (dockOn ? " checked" : "") + "></label>" +
-      '<p class="nb-m-hint">A panel on the right side of the window.</p>';
+      '<p class="nb-m-hint">A panel on the right side of the window.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Setup</div>' +
+      '<button class="nb-restart" type="button">Restart set up</button>' +
+      '<div class="nb-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
+      '<div class="nb-confirm-btns"><button class="nb-yes" type="button">Yes</button><button class="nb-no" type="button">No</button></div></div>';
     document.body.appendChild(panel);
 
     listBox = panel.querySelector(".nb-m-list");
@@ -716,6 +728,21 @@
     renderCursors();
 
     panel.addEventListener("click", function (e) {
+      if (e.target.closest(".nb-restart")) {
+        panel.querySelector(".nb-restart").hidden = true;
+        panel.querySelector(".nb-confirm").hidden = false;
+        return;
+      }
+      if (e.target.closest(".nb-no")) {
+        panel.querySelector(".nb-confirm").hidden = true;
+        panel.querySelector(".nb-restart").hidden = false;
+        return;
+      }
+      if (e.target.closest(".nb-yes")) {
+        closeMenu();
+        send("setup:restart");
+        return;
+      }
       var cur = e.target.closest(".nb-cur");
       if (cur) {
         applyCursor(cursorById(cur.dataset.id), true);

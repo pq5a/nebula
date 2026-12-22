@@ -42,6 +42,15 @@ fn mark_done(data_dir: &Path) -> io::Result<()> {
     fs::write(data_dir.join(DONE_FILE), "done")
 }
 
+/// Sends the user back through setup. Only the "setup done" marker is removed;
+/// accounts, saved settings and the Discord login data stay as they are.
+pub fn reopen(data_dir: &Path) -> io::Result<()> {
+    match fs::remove_file(data_dir.join(DONE_FILE)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// The choices from the setup page, checked before anything is written.
 #[derive(Debug, PartialEq)]
 pub struct Choices {

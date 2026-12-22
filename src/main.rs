@@ -531,6 +531,29 @@ fn main() -> wry::Result<()> {
                 } else if let Some((pane, msg)) = split_pane_message(&msg) {
                     if msg == "setup:ready" {
                         eprintln!("setup page loaded");
+                    } else if msg == "setup:restart" && !in_setup {
+                        // The menu's "Restart set up". Accounts and saved settings are not
+                        // touched; the setup page replaces Discord in pane 0 until Begin is pressed.
+                        match setup::reopen(&data_dir) {
+                            Ok(()) => {
+                                in_setup = true;
+                                pending_login = None;
+                                dock_view = None;
+                                dock_context = None;
+                                let bg = themes::window_background(
+                                    &themes::saved_theme(&data_dir),
+                                    themes::saved_custom(&data_dir).as_ref(),
+                                );
+                                let size = window.inner_size();
+                                let bounds = pane_bounds(content_width(&window, false), size.height, 1).remove(0);
+                                match build_setup_pane(&window, &mut contexts[0], bg, later_proxy.clone(), bounds) {
+                                    Ok(view) => panes[0] = view,
+                                    Err(e) => eprintln!("could not open setup: {e}"),
+                                }
+                                layout(&window, &panes, dock_view.as_ref());
+                            }
+                            Err(e) => eprintln!("could not restart setup: {e}"),
+                        }
                     } else if let Some(json) = msg.strip_prefix("setup:finish:").filter(|_| in_setup) {
                         let result = setup::parse_choices(json, themes::known_theme)
                             .and_then(|choices| {
