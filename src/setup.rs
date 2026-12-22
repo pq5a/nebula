@@ -18,14 +18,33 @@ const DONE_FILE: &str = "setup-done.txt";
 const EXE_NAME: &str = "Nebula.exe";
 const SELF_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Where nebula.exe goes by default: the per-user "Programs" folder, which
+/// Where nebula.exe goes by default: the per-user AppData\Local folder, which
 /// needs no administrator rights.
 pub fn default_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
+}
+
+/// The folder earlier versions installed into by default. Still searched, so
+/// those installs are found and removed.
+fn legacy_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
         .join("Programs")
         .join("Nebula")
+}
+
+/// Every place a Nebula.exe may be installed, plus `extra` (the folder chosen
+/// in setup) and the running copy.
+pub fn known_exes(extra: &Path) -> Vec<PathBuf> {
+    vec![
+        default_dir().join(EXE_NAME),
+        legacy_dir().join(EXE_NAME),
+        documents_dir().join(EXE_NAME),
+        extra.to_path_buf(),
+    ]
 }
 
 pub fn documents_dir() -> PathBuf {
@@ -153,7 +172,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// version of each known Nebula.exe. PowerShell reads the shortcut files (.lnk),
 /// and the known paths come in through an environment variable.
 #[cfg(target_os = "windows")]
-fn scan_installs(known_exes: &[PathBuf]) -> Result<Scan, String> {
+pub fn scan_installs(known_exes: &[PathBuf]) -> Result<Scan, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let script = r#"
@@ -219,7 +238,7 @@ foreach ($e in $exes) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn scan_installs(_known_exes: &[PathBuf]) -> Result<Scan, String> {
+pub fn scan_installs(_known_exes: &[PathBuf]) -> Result<Scan, String> {
     Ok(Scan::default())
 }
 
@@ -279,14 +298,17 @@ pub fn create_shortcuts(_exe: &Path, _desktop: bool, _start_menu: bool) -> Resul
     Ok(())
 }
 
-/// Deletes an older install's Nebula.exe, then its folder if that folder is now empty.
-/// A copy that is still running cannot be deleted; that is reported and setup goes on.
+/// Deletes an older install's Nebula.exe (and the leftover from its last update),
+/// then its folder if that folder is now empty. The folder is never emptied by
+/// force, so other files in it are not touched. A copy that is still running
+/// cannot be deleted; that is reported and setup goes on.
 fn remove_old_install(exe: &Path) {
     if let Err(e) = fs::remove_file(exe) {
         eprintln!("could not remove old Nebula at {}: {e}", exe.display());
         return;
     }
     if let Some(dir) = exe.parent() {
+        let _ = fs::remove_file(dir.join("Nebula.old.exe"));
         let _ = fs::remove_dir(dir);
     }
 }
@@ -301,12 +323,8 @@ pub fn finish(
     save_theme: impl Fn(&Path, &str) -> io::Result<()>,
 ) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
-    let known = [
-        default_dir().join(EXE_NAME),
-        documents_dir().join(EXE_NAME),
-        choices.dir.join(EXE_NAME),
-        me.clone(),
-    ];
+    let mut known = known_exes(&choices.dir.join(EXE_NAME));
+    known.push(me.clone());
     let scan = scan_installs(&known)?;
     let mine = parse_version(SELF_VERSION).unwrap_or((0, 0, 0));
     let newer = scan

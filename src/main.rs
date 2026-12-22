@@ -30,6 +30,7 @@ mod setup;
 mod themes;
 mod updater;
 mod vencord;
+mod wipe;
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
 
@@ -531,6 +532,12 @@ fn main() -> wry::Result<()> {
                 } else if let Some((pane, msg)) = split_pane_message(&msg) {
                     if msg == "setup:ready" {
                         eprintln!("setup page loaded");
+                    } else if msg == "wipe:all" {
+                        // The helper waits for this process to close, then deletes everything.
+                        match wipe::start(&data_dir) {
+                            Ok(()) => *control_flow = ControlFlow::Exit,
+                            Err(e) => updater::show_error(&format!("Nebula could not wipe its data: {e}")),
+                        }
                     } else if msg == "setup:restart" && !in_setup {
                         // The menu's "Restart set up". Accounts and saved settings are not
                         // touched; the setup page replaces Discord in pane 0 until Begin is pressed.

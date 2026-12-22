@@ -104,6 +104,10 @@
     "#nb-menu .nb-confirm-btns button { all:unset; box-sizing:border-box; cursor:pointer; flex:1; text-align:center; padding:7px 12px; border-radius:8px; font-weight:700; font-size:12px; }",
     "#nb-menu .nb-yes { background:var(--nb-accent); color:#0b0716; }",
     "#nb-menu .nb-no { background:rgba(255,255,255,.08); color:var(--nb-text); }",
+    "#nb-menu .nb-wipe { all:unset; box-sizing:border-box; cursor:pointer; display:block; margin:0 14px 12px; padding:7px 12px; border-radius:8px; text-align:center; background:rgba(255,90,122,.14); color:#ff8fa3; font-weight:600; font-size:12px; }",
+    "#nb-menu .nb-wipe:hover { background:rgba(255,90,122,.24); }",
+    "#nb-menu .nb-wipe-yes { background:#ff5a7a; color:#0b0716; }",
+    "#nb-menu .nb-wipe-no { background:rgba(255,255,255,.08); color:var(--nb-text); }",
     "#nb-titlebar .nb-avatar { width:22px; height:22px; border-radius:50%; display:grid; place-items:center; background:var(--nb-glow); color:var(--nb-text); }",
     "#nb-titlebar .nb-avatar svg { width:13px; height:13px; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }",
     "#nb-accounts .nb-acc-empty { padding:4px 14px 12px; color:var(--nb-muted); font-size:12px; }",
@@ -716,7 +720,11 @@
       '<div class="nb-m-sep"></div><div class="nb-m-head">Setup</div>' +
       '<button class="nb-restart" type="button">Restart set up</button>' +
       '<div class="nb-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
-      '<div class="nb-confirm-btns"><button class="nb-yes" type="button">Yes</button><button class="nb-no" type="button">No</button></div></div>';
+      '<div class="nb-confirm-btns"><button class="nb-yes" type="button">Yes</button><button class="nb-no" type="button">No</button></div></div>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Data</div>' +
+      '<button class="nb-wipe" type="button">Wipe all data</button>' +
+      '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nebula closes when it is done, and nothing can be undone.</span>' +
+      '<div class="nb-confirm-btns"><button class="nb-wipe-yes" type="button">Wipe and close</button><button class="nb-wipe-no" type="button">Cancel</button></div></div>';
     document.body.appendChild(panel);
 
     listBox = panel.querySelector(".nb-m-list");
@@ -728,6 +736,20 @@
     renderCursors();
 
     panel.addEventListener("click", function (e) {
+      if (e.target.closest(".nb-wipe")) {
+        panel.querySelector(".nb-wipe").hidden = true;
+        panel.querySelector(".nb-wipe-confirm").hidden = false;
+        return;
+      }
+      if (e.target.closest(".nb-wipe-no")) {
+        panel.querySelector(".nb-wipe-confirm").hidden = true;
+        panel.querySelector(".nb-wipe").hidden = false;
+        return;
+      }
+      if (e.target.closest(".nb-wipe-yes")) {
+        send("wipe:all");
+        return;
+      }
       if (e.target.closest(".nb-restart")) {
         panel.querySelector(".nb-restart").hidden = true;
         panel.querySelector(".nb-confirm").hidden = false;
