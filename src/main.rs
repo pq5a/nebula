@@ -26,6 +26,7 @@ use serde_json::json;
 mod accounts;
 mod dock;
 mod glass;
+mod setup;
 mod themes;
 mod updater;
 mod vencord;
@@ -283,6 +284,57 @@ fn show_palette(dock: &WebView, json: &str) {
     ));
 }
 
+// Builds the first-run setup page in pane 0. Unlike Discord pages, it is our own
+// HTML, so every message it sends is passed on (tagged with pane 0).
+fn build_setup_pane(
+    window: &Window,
+    context: &mut WebContext,
+    background: wry::RGBA,
+    proxy: EventLoopProxy<String>,
+    bounds: Rect,
+) -> wry::Result<WebView> {
+    // The setup page has no links, so it never navigates away.
+    let defaults = json!({ "dir": setup::default_dir().display().to_string() });
+    WebViewBuilder::with_web_context(context)
+        .with_html(setup::HTML)
+        .with_bounds(bounds)
+        .with_background_color(background)
+        // Same WebView2 switches as the Discord pages.
+        .with_additional_browser_args(WEBVIEW_ARGS)
+        .with_initialization_script(&format!("window.__nebulaSetup = {defaults};"))
+        .with_navigation_handler(|_| true)
+        .with_ipc_handler(move |req| {
+            let body = req.into_body();
+            let _ = proxy.send_event(pane_message(0, &body));
+        })
+        .build_as_child(window)
+}
+
+// The scripts every Discord pane gets: Nebula's chrome first, then Vencord when it is on.
+// They carry the saved settings, so they are rebuilt after setup changes them.
+fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
+    let theme = themes::saved_theme(data_dir);
+    let custom = themes::saved_custom(data_dir);
+    let throttle = saved_throttle(data_dir);
+    let cursor = saved_cursor(data_dir);
+    let glass_on = glass::saved(data_dir);
+    let chrome_script = format!(
+        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\nwindow.__nebulaDock = {dock_on};\nwindow.__nebulaGlass = {glass_on};\n{CHROME_SCRIPT}",
+        themes::custom_json(custom.as_ref())
+    );
+    let mut scripts = vec![chrome_script];
+    if vencord_enabled(data_dir) {
+        // Use the last verified download if there is one, otherwise the copy
+        // compiled into the executable. A new download applies on next launch.
+        let bundle = vencord::load_cached(data_dir).unwrap_or_else(vencord::embedded);
+        match vencord::init_script(&bundle) {
+            Ok(script) => scripts.push(script),
+            Err(e) => eprintln!("Vencord disabled: {e}"),
+        }
+    }
+    scripts
+}
+
 // Builds one Discord pane as a child of the window, covering `bounds`. Each pane
 // gets the same scripts, and its page messages are tagged with `pane`.
 fn build_pane(
@@ -367,26 +419,12 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("failed to create window");
 
-    let throttle = saved_throttle(&data_dir);
-    // The id is one of CURSORS, so it is safe to put in a JavaScript string.
-    let cursor = saved_cursor(&data_dir);
-    let dock_on = dock::saved(&data_dir);
-    let glass_on = glass::saved(&data_dir);
-    let chrome_script = format!(
-        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\nwindow.__nebulaDock = {dock_on};\nwindow.__nebulaGlass = {glass_on};\n{CHROME_SCRIPT}",
-        themes::custom_json(custom.as_ref())
-    );
-
-    // Every pane gets the same scripts: Nebula's chrome first, then Vencord.
-    let mut scripts = vec![chrome_script];
+    // First run: show the setup page instead of Discord. The sidebar stays off
+    // during setup, even if it was on before.
+    let mut in_setup = !setup::is_done(&data_dir);
+    let dock_on = !in_setup && dock::saved(&data_dir);
+    let mut scripts = page_scripts(&data_dir, dock_on);
     if vencord_enabled(&data_dir) {
-        // Use the last verified download if there is one, otherwise the copy
-        // compiled into the executable. A new download applies on next launch.
-        let bundle = vencord::load_cached(&data_dir).unwrap_or_else(vencord::embedded);
-        match vencord::init_script(&bundle) {
-            Ok(script) => scripts.push(script),
-            Err(e) => eprintln!("Vencord disabled: {e}"),
-        }
         vencord::spawn_update(data_dir.clone());
     }
 
@@ -394,15 +432,11 @@ fn main() -> wry::Result<()> {
     let mut contexts = vec![WebContext::new(Some(data_dir.clone()))];
     let size = window.inner_size();
     let full = pane_bounds(content_width(&window, dock_on), size.height, 1).remove(0);
-    let mut panes = vec![build_pane(
-        &window,
-        &mut contexts[0],
-        &scripts,
-        background,
-        0,
-        proxy,
-        full,
-    )?];
+    let mut panes = vec![if in_setup {
+        build_setup_pane(&window, &mut contexts[0], background, proxy, full)?
+    } else {
+        build_pane(&window, &mut contexts[0], &scripts, background, 0, proxy, full)?
+    }];
 
     // The dock is a separate page, created only while it is on. Its data is
     // kept here so it can be sent again whenever the dock reports ready.
@@ -440,6 +474,10 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::Wait;
 
         match event {
+            Event::NewEvents(tao::event::StartCause::Init) => {
+                layout(&window, &panes, dock_view.as_ref());
+                window.request_redraw();
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -491,7 +529,49 @@ fn main() -> wry::Result<()> {
                         show_weather(view, json);
                     }
                 } else if let Some((pane, msg)) = split_pane_message(&msg) {
-                    if let Some(id) = msg.strip_prefix("theme:") {
+                    if msg == "setup:ready" {
+                        eprintln!("setup page loaded");
+                    } else if let Some(json) = msg.strip_prefix("setup:finish:").filter(|_| in_setup) {
+                        let result = setup::parse_choices(json, themes::known_theme)
+                            .and_then(|choices| {
+                                setup::finish(&choices, &data_dir, themes::save_theme).map(|_| choices)
+                            });
+                        match result {
+                            Ok(choices) => {
+                                // Setup is done: load Discord with the new settings. The sidebar opens now, not during setup.
+                                in_setup = false;
+                                scripts = page_scripts(&data_dir, choices.sidebar);
+                                let bg = themes::window_background(
+                                    &themes::saved_theme(&data_dir),
+                                    themes::saved_custom(&data_dir).as_ref(),
+                                );
+                                let size = window.inner_size();
+                                let bounds = pane_bounds(content_width(&window, choices.sidebar), size.height, 1).remove(0);
+                                match build_pane(&window, &mut contexts[0], &scripts, bg, 0, later_proxy.clone(), bounds) {
+                                    Ok(view) => panes[0] = view,
+                                    Err(e) => eprintln!("could not open Discord: {e}"),
+                                }
+                                if choices.sidebar {
+                                    match open_dock(&window, &data_dir, bg, later_proxy.clone()) {
+                                        Ok((context, view)) => {
+                                            dock_context = Some(context);
+                                            dock_view = Some(view);
+                                            dock::spawn_weather(later_proxy.clone());
+                                        }
+                                        Err(e) => eprintln!("could not open the dock: {e}"),
+                                    }
+                                }
+                                layout(&window, &panes, dock_view.as_ref());
+                            }
+                            Err(message) => {
+                                // Show the problem on the setup page so the user can fix the choice.
+                                if let Some(webview) = panes.get(0) {
+                                    let text = serde_json::to_string(&message).unwrap_or_else(|_| "\"Setup failed.\"".into());
+                                    let _ = webview.evaluate_script(&format!("window.__nebulaSetupError({text});"));
+                                }
+                            }
+                        }
+                    } else if let Some(id) = msg.strip_prefix("theme:") {
                         if themes::can_select(id, &data_dir) {
                             if let Err(e) = themes::save_theme(&data_dir, id) {
                                 eprintln!("could not save theme: {e}");
