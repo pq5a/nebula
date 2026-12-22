@@ -165,6 +165,8 @@
   .done-title { font-size: 26px; font-weight: 700; margin: 18px 0 6px; }
   .done-text { color: var(--muted); max-width: 380px; text-align: center; margin: 0 0 26px; }
   .begin { min-width: 240px; }
+  /* The final screen grows when Dev Tools is open, so it can scroll. */
+  #s3 { overflow-y: auto; justify-content: safe center; }
 </style>
 </head>
 <body>
@@ -185,20 +187,6 @@
   <p class="sub">Discord, without the clutter.</p>
   <button class="hold" id="holdBtn"><div class="fill" id="fill"></div><span>Begin</span></button>
   <div class="hint" id="holdHint">Hold for 2 seconds</div>
-
-  <details class="devtools">
-    <summary>Dev Tools</summary>
-    <div class="devbox glass">
-      <label for="loc">Install nebula.exe to</label>
-      <select id="loc">
-        <option value="default">Local app folder (default)</option>
-        <option value="documents">Documents\Nebula</option>
-        <option value="custom">Custom folder...</option>
-      </select>
-      <input type="text" id="customDir" placeholder="C:\Games\Nebula" style="display:none; margin-top:8px">
-      <label class="row-check"><input type="checkbox" id="startMenu" checked> Add a Start menu shortcut</label>
-    </div>
-  </details>
 </section>
 
 <!-- Screen 2: settings -->
@@ -225,12 +213,28 @@
 <section class="screen" id="s3">
   <div class="orb" style="width:150px;height:150px" aria-hidden="true"></div>
   <div class="done-title">You're all set</div>
-  <p class="done-text">Nebula will be installed and a desktop shortcut created. Press Begin to open your client.</p>
+  <p class="done-text">Nebula will be installed and shortcuts created where you choose in Dev Tools. Press Begin to open your client.</p>
   <button class="btn primary begin" id="finish">Begin</button>
+
+  <details class="devtools">
+    <summary>Dev Tools</summary>
+    <div class="devbox glass">
+      <label for="loc">Install nebula.exe to</label>
+      <select id="loc">
+        <option value="default">Local app folder (default)</option>
+        <option value="documents">Documents\Nebula</option>
+        <option value="custom">Custom folder...</option>
+      </select>
+      <input type="text" id="customDir" placeholder="C:\Games\Nebula" style="display:none; margin-top:8px">
+      <label class="row-check"><input type="checkbox" id="desktopShortcut" checked> Add a desktop shortcut</label>
+      <label class="row-check"><input type="checkbox" id="startMenu" checked> Add a Start menu shortcut</label>
+    </div>
+  </details>
+
   <div class="nav" style="justify-content:center"><button class="btn" id="back3" style="background:none">Back</button></div>
   <div id="busy" class="hint"></div>
+  <div id="err"></div>
 </section>
-<div id="err"></div>
 
 <script>
 (function () {
@@ -332,6 +336,7 @@
       sidebar: $("sidebar").checked,
       lowPower: $("lowPower").checked,
       vencord: $("vencord").checked,
+      desktopShortcut: $("desktopShortcut").checked,
       startMenu: $("startMenu").checked,
       location: $("loc").value,
       customDir: $("customDir").value
@@ -340,11 +345,12 @@
   });
 
   // Called by Rust if installing failed. The user can fix the choice and try again.
+  // show() clears the error line, so the screen changes first and the message is set after.
   window.__nebulaSetupError = function (message) {
+    show(3);
     $("finish").disabled = false;
     $("busy").textContent = "";
     $("err").textContent = message;
-    show(2);
   };
 
   // Title bar: drag moves the window; the buttons minimize or close it.
