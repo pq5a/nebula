@@ -46,7 +46,7 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
 ## Behaviour
 
 - Discord (`discord.com`, `discordapp.com` and subdomains) stays inside the Nebula window.
-- Other web links open as a new tab in Firefox.
+- Other web links open in your default browser.
 - Vencord is injected only on Discord pages. To start Nebula without it, create
   `%APPDATA%\Nebula\no-vencord`.
 - Discord itself is the live web app at `discord.com/app`, so it is always current.
@@ -143,7 +143,7 @@ The build does not download anything.
 
 ## Layout
 
-- `src/main.rs` — window, webview setup, navigation rules, Firefox handoff.
+- `src/main.rs` — window, webview setup, navigation rules, default-browser handoff.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
 - `src/accounts.rs` — saved accounts, DPAPI encryption, and account requests from the page.
 - `src/themes.rs` — saved theme and custom colors, validation, and the window background color.

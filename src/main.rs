@@ -62,7 +62,7 @@ const SPLIT_GAP: u32 = 2;
 // its own Discord login, so the two panes can be signed in to different accounts.
 const RIGHT_PANE_PROFILE: &str = "right-pane";
 
-// Hosts that stay inside the Nebula window. Everything else opens in Firefox.
+// Hosts that stay inside the Nebula window. Everything else opens in the default browser.
 const IN_APP_HOSTS: [&str; 2] = ["discord.com", "discordapp.com"];
 
 // Resource ordinal of the icon embedded by build.rs (winres uses 1).
@@ -104,26 +104,20 @@ fn is_web_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-// Finds firefox.exe in the standard install locations, falling back to PATH.
-fn firefox_exe() -> PathBuf {
-    ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(|base| PathBuf::from(base).join("Mozilla Firefox").join("firefox.exe"))
-        .find(|path| path.exists())
-        .unwrap_or_else(|| PathBuf::from("firefox.exe"))
-}
-
-// Opens an http(s) link as a new tab in Firefox. The URL is passed as a
-// single argument (no shell), and only web URLs are forwarded.
-fn open_in_firefox(url: &str) {
+// Opens an http(s) link in the user's default browser. On Windows, rundll32 hands
+// the URL to the system's own handler, so no shell parses it.
+// Only web URLs are forwarded.
+fn open_in_browser(url: &str) {
     if !is_web_url(url) {
         return;
     }
-    let _ = Command::new(firefox_exe())
-        .arg("-new-tab")
+    #[cfg(target_os = "windows")]
+    let _ = Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
         .arg(url)
         .spawn();
+    #[cfg(not(target_os = "windows"))]
+    let _ = Command::new("xdg-open").arg(url).spawn();
 }
 
 // Window actions requested by the in-page title bar (src/chrome.js).
@@ -355,12 +349,12 @@ fn build_pane(
         // are repeated here. The rest turn off background services Nebula
         // doesn't need (updates, sync, crash and usage reporting).
         .with_additional_browser_args(WEBVIEW_ARGS)
-        // Links to other sites leave the app and open as a Firefox tab.
+        // Links to other sites leave the app and open in the default browser.
         .with_navigation_handler(|url| {
             if is_in_app(&url) || !is_web_url(&url) {
                 true
             } else {
-                open_in_firefox(&url);
+                open_in_browser(&url);
                 false
             }
         })
@@ -369,7 +363,7 @@ fn build_pane(
             if is_in_app(&url) {
                 true
             } else {
-                open_in_firefox(&url);
+                open_in_browser(&url);
                 false
             }
         })
