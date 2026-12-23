@@ -28,11 +28,20 @@ pub fn plan(data_dir: &Path) -> Result<Plan, String> {
     for exe in exes {
         if let Some(dir) = exe.parent() {
             plan.paths.push(dir.join("Nebula.old.exe"));
-            plan.dirs.push(dir.to_path_buf());
+            // Only a folder that is itself named Nebula is ever deleted as a whole.
+            // An exe can sit directly in a shared folder such as AppData\Local.
+            if is_nebula_folder(dir) {
+                plan.dirs.push(dir.to_path_buf());
+            }
         }
         plan.paths.push(exe);
     }
     Ok(plan)
+}
+
+/// True when the folder's own name is Nebula.
+pub fn is_nebula_folder(dir: &Path) -> bool {
+    dir.file_name().map_or(false, |name| name.eq_ignore_ascii_case("Nebula"))
 }
 
 /// Quotes one path for PowerShell as a single-quoted literal.
@@ -76,6 +85,14 @@ mod tests {
             cmd,
             r"Remove-Item -LiteralPath 'C:\Users\O''Neil\AppData\Roaming\Nebula' -Recurse -Force -ErrorAction SilentlyContinue"
         );
+    }
+
+    #[test]
+    fn only_nebula_named_folders_are_deleted_whole() {
+        assert!(is_nebula_folder(Path::new(r"C:\Users\L\AppData\Local\Nebula")));
+        assert!(is_nebula_folder(Path::new(r"C:\Users\L\AppData\Local\Programs\nebula")));
+        assert!(!is_nebula_folder(Path::new(r"C:\Users\L\AppData\Local")));
+        assert!(!is_nebula_folder(Path::new(r"C:\Users\L\Documents")));
     }
 
     #[test]
