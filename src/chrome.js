@@ -1165,6 +1165,10 @@
     var lastClass = root.className;
     new MutationObserver(function () {
       if (root.className === lastClass) return;
+      // Discord rewrites <html>'s class list when it switches menus, which drops
+      // our own classes. Put them back so the chosen home colour sticks.
+      root.classList.toggle("nb-glass", glassOn);
+      applyHome(homeId);
       lastClass = root.className;
       reapply(true);
     }).observe(root, { attributes: true, attributeFilter: ["class"] });
