@@ -1,11 +1,7 @@
-// The right-side dock: a clock, the weather and the signed-in user's Discord card.
-// It is a separate webview (src/dock.html) beside the Discord panes. Rust owns the
-// data: the profile comes from Discord's user panel (src/chrome.js) and the weather
-// is fetched here, so the dock page needs no network access of its own.
 
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    io,
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -14,34 +10,30 @@ use std::{
 use serde_json::{json, Value};
 use tao::event_loop::EventLoopProxy;
 
+use crate::userdata;
+
 pub const HTML: &str = include_str!("dock.html");
 
-// Width of the dock in logical pixels. The Discord panes get the rest of the window.
 pub const WIDTH: f64 = 320.0;
 
-// Weather is refreshed this often while the dock is open.
 const WEATHER_EVERY: Duration = Duration::from_secs(30 * 60);
 const LOCATION_URL: &str = "https://ipapi.co/json/";
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 
-// Set once the weather thread is running, so turning the dock on again does not start a second one.
 static WEATHER_STARTED: AtomicBool = AtomicBool::new(false);
-
-// The dock is off unless the file says "on", so a missing or damaged file keeps it hidden.
-pub fn path(data_dir: &Path) -> PathBuf {
-    data_dir.join("dock.txt")
-}
 
 pub fn parse(text: &str) -> bool {
     text.trim() == "on"
 }
 
 pub fn saved(data_dir: &Path) -> bool {
-    fs::read_to_string(path(data_dir)).map_or(false, |s| parse(&s))
+    userdata::get(data_dir, "dock").map_or(false, |s| parse(&s))
 }
 
-// Checks a profile sent by the page and returns it as clean JSON for the dock.
-// Only an object with a name is kept; anything else is ignored.
+pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
+    userdata::set(data_dir, "dock", if on { "on" } else { "off" })
+}
+
 pub fn clean_profile(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object()?;
@@ -52,7 +44,6 @@ pub fn clean_profile(text: &str) -> Option<String> {
     Some(value.to_string())
 }
 
-// Text for a WMO weather code (the codes Open-Meteo returns).
 fn condition(code: u64) -> (&'static str, &'static str) {
     match code {
         0 => ("Clear", "☀️"),
@@ -67,7 +58,6 @@ fn condition(code: u64) -> (&'static str, &'static str) {
     }
 }
 
-// Reads the forecast response into the JSON the dock shows. Returns None if a field is missing.
 pub fn weather_json(city: &str, forecast: &Value) -> Option<String> {
     let current = forecast.get("current")?;
     let temp = current.get("temperature_2m")?.as_f64()?;
@@ -85,7 +75,6 @@ pub fn weather_json(city: &str, forecast: &Value) -> Option<String> {
     )
 }
 
-// Sends a request and parses the reply as JSON.
 fn get_json(request: ureq::Request, what: &str) -> Result<Value, String> {
     let text = request
         .call()
@@ -112,9 +101,6 @@ fn fetch_weather() -> Result<String, String> {
     weather_json(&city, &forecast).ok_or_else(|| "forecast had no current weather".to_string())
 }
 
-// Starts the weather refresh thread once. Each reply goes to the event loop as
-// "internal:weather:<json>", which the loop passes to the dock. A failed lookup
-// is sent as an error so the dock can say so.
 pub fn spawn_weather(proxy: EventLoopProxy<String>) {
     if WEATHER_STARTED.swap(true, Ordering::SeqCst) {
         return;

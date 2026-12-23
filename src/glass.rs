@@ -1,28 +1,18 @@
-//! The liquid-glass look, on or off. It is saved as "on" or "off" and is off unless
-//! the file says "on", so a missing or damaged file keeps the classic look.
-//! The page (src/chrome.js) draws the glass; Rust only keeps the choice.
 
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{io, path::Path};
 
-const GLASS_FILE: &str = "glass.txt";
-
-fn glass_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(GLASS_FILE)
-}
+use crate::userdata;
 
 pub fn parse_glass(text: &str) -> bool {
     text.trim() == "on"
 }
 
 pub fn saved(data_dir: &Path) -> bool {
-    fs::read_to_string(glass_path(data_dir)).map_or(false, |s| parse_glass(&s))
+    userdata::get(data_dir, "glass").map_or(false, |s| parse_glass(&s))
 }
 
 pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
-    fs::write(glass_path(data_dir), if on { "on" } else { "off" })
+    userdata::set(data_dir, "glass", if on { "on" } else { "off" })
 }
 
 #[cfg(test)]

@@ -1,8 +1,3 @@
-//! First-run setup. The first time Nebula starts (no setup-done.txt in the data
-//! folder), the window shows the setup page (src/setup.html) instead of Discord.
-//! When the user presses Begin on the last screen, this module checks for other
-//! Nebula installs, saves their choices, copies nebula.exe to the chosen folder,
-//! creates the shortcuts and removes older installs and their shortcuts.
 
 use std::{
     fs,
@@ -13,21 +8,18 @@ use std::{
 
 use serde_json::Value;
 
+use crate::{dock, glass, userdata};
+
 pub const HTML: &str = include_str!("setup.html");
-const DONE_FILE: &str = "setup-done.txt";
 const EXE_NAME: &str = "Nebula.exe";
 const SELF_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Where nebula.exe goes by default: the per-user AppData\Local folder, which
-/// needs no administrator rights.
 pub fn default_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
 }
 
-/// The folder earlier versions installed into by default. Still searched, so
-/// those installs are found and removed.
 fn legacy_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -36,8 +28,6 @@ fn legacy_dir() -> PathBuf {
         .join("Nebula")
 }
 
-/// Every place a Nebula.exe may be installed, plus `extra` (the folder chosen
-/// in setup) and the running copy.
 pub fn known_exes(extra: &Path) -> Vec<PathBuf> {
     vec![
         default_dir().join(EXE_NAME),
@@ -56,23 +46,17 @@ pub fn documents_dir() -> PathBuf {
 }
 
 pub fn is_done(data_dir: &Path) -> bool {
-    data_dir.join(DONE_FILE).exists()
+    userdata::get(data_dir, "setup-done").is_some()
 }
 
 fn mark_done(data_dir: &Path) -> io::Result<()> {
-    fs::write(data_dir.join(DONE_FILE), "done")
+    userdata::set(data_dir, "setup-done", "yes")
 }
 
-/// Sends the user back through setup. Only the "setup done" marker is removed;
-/// accounts, saved settings and the Discord login data stay as they are.
 pub fn reopen(data_dir: &Path) -> io::Result<()> {
-    match fs::remove_file(data_dir.join(DONE_FILE)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    userdata::remove(data_dir, "setup-done")
 }
 
-/// The choices from the setup page, checked before anything is written.
 #[derive(Debug, PartialEq)]
 pub struct Choices {
     pub theme: String,
@@ -85,7 +69,6 @@ pub struct Choices {
     pub dir: PathBuf,
 }
 
-/// The location option the user picked in Dev Tools.
 fn location(choice: &str, custom: &str) -> Result<PathBuf, String> {
     match choice {
         "default" => Ok(default_dir()),
@@ -102,7 +85,6 @@ fn location(choice: &str, custom: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Reads the setup page's JSON. Only known values are accepted.
 pub fn parse_choices(text: &str, known_theme: impl Fn(&str) -> Option<&'static str>) -> Result<Choices, String> {
     let v: Value = serde_json::from_str(text).map_err(|_| "Setup sent bad settings.".to_string())?;
     let flag = |k: &str, default: bool| v.get(k).and_then(Value::as_bool).unwrap_or(default);
@@ -129,7 +111,6 @@ pub fn parse_choices(text: &str, known_theme: impl Fn(&str) -> Option<&'static s
 
 type Version = (u64, u64, u64);
 
-/// "0.9.0" or "0.9.0.0" (the file version form) gives (0, 9, 0). Anything else is None.
 pub fn parse_version(text: &str) -> Option<Version> {
     let mut parts = text.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u64>().ok());
     Some((parts.next()??, parts.next()??, parts.next()??))
@@ -139,14 +120,12 @@ fn show_version(v: Version) -> String {
     format!("{}.{}.{}", v.0, v.1, v.2)
 }
 
-/// A Nebula.exe found in a known install place, with its version.
 #[derive(Debug)]
 pub struct Install {
     pub exe: PathBuf,
     pub version: Version,
 }
 
-/// A Desktop or Start menu shortcut whose target is a Nebula.exe.
 #[derive(Debug)]
 pub struct Link {
     pub path: PathBuf,
@@ -159,8 +138,6 @@ pub struct Scan {
     pub links: Vec<Link>,
 }
 
-/// True when both paths name the same file. Falls back to a plain text
-/// comparison when a path cannot be resolved.
 fn same_path(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
@@ -168,9 +145,6 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Finds the Nebula shortcuts on the Desktop and in the Start menu, and reads the
-/// version of each known Nebula.exe. PowerShell reads the shortcut files (.lnk),
-/// and the known paths come in through an environment variable.
 #[cfg(target_os = "windows")]
 pub fn scan_installs(known_exes: &[PathBuf]) -> Result<Scan, String> {
     use std::os::windows::process::CommandExt;
@@ -242,7 +216,6 @@ pub fn scan_installs(_known_exes: &[PathBuf]) -> Result<Scan, String> {
     Ok(Scan::default())
 }
 
-/// Copies the running executable into `dir`. Skips the copy when it already runs from there.
 pub fn install_exe(dir: &Path) -> Result<PathBuf, String> {
     let source = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
     fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
@@ -253,8 +226,6 @@ pub fn install_exe(dir: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Creates a desktop shortcut and/or a Start menu shortcut. PowerShell reads the
-/// paths from environment variables, so no path is put into a script.
 #[cfg(target_os = "windows")]
 pub fn create_shortcuts(exe: &Path, desktop: bool, start_menu: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -298,10 +269,6 @@ pub fn create_shortcuts(_exe: &Path, _desktop: bool, _start_menu: bool) -> Resul
     Ok(())
 }
 
-/// Deletes an older install's Nebula.exe (and the leftover from its last update),
-/// then its folder if that folder is now empty. The folder is never emptied by
-/// force, so other files in it are not touched. A copy that is still running
-/// cannot be deleted; that is reported and setup goes on.
 fn remove_old_install(exe: &Path) {
     if let Err(e) = fs::remove_file(exe) {
         eprintln!("could not remove old Nebula at {}: {e}", exe.display());
@@ -313,8 +280,6 @@ fn remove_old_install(exe: &Path) {
     }
 }
 
-/// Starts the installed nebula.exe from its own folder. The Close button on the
-/// last setup screen uses this, and the caller closes the installer copy after it.
 pub fn launch(exe: &Path) -> Result<(), String> {
     let mut command = Command::new(exe);
     if let Some(dir) = exe.parent() {
@@ -326,11 +291,6 @@ pub fn launch(exe: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not start {}: {e}", exe.display()))
 }
 
-/// Installs the app, removes other Nebula installs and their shortcuts, creates
-/// the new shortcuts, saves every setting and marks setup done. Returns the path
-/// of the installed nebula.exe. If another Nebula newer than this one is
-/// installed, nothing is changed and an error is returned. The sidebar is saved
-/// as on, but the caller only opens it once the user starts the installed copy.
 pub fn finish(
     choices: &Choices,
     data_dir: &Path,
@@ -372,14 +332,13 @@ pub fn finish(
     let err = |e: io::Error| format!("could not save settings: {e}");
     fs::create_dir_all(data_dir).map_err(err)?;
     save_theme(data_dir, &choices.theme).map_err(err)?;
-    crate::glass::save(data_dir, choices.glass).map_err(err)?;
-    fs::write(crate::dock::path(data_dir), if choices.sidebar { "on" } else { "off" }).map_err(err)?;
-    fs::write(data_dir.join("throttle.txt"), if choices.low_power { "on" } else { "off" }).map_err(err)?;
-    let no_vencord = data_dir.join("no-vencord");
+    glass::save(data_dir, choices.glass).map_err(err)?;
+    dock::save(data_dir, choices.sidebar).map_err(err)?;
+    userdata::set(data_dir, "throttle", if choices.low_power { "on" } else { "off" }).map_err(err)?;
     if choices.vencord {
-        let _ = fs::remove_file(&no_vencord);
+        userdata::remove(data_dir, "no-vencord").map_err(err)?;
     } else {
-        fs::write(&no_vencord, "").map_err(err)?;
+        userdata::set(data_dir, "no-vencord", "yes").map_err(err)?;
     }
     mark_done(data_dir).map_err(err)?;
     Ok(exe)

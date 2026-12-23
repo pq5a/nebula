@@ -1,10 +1,3 @@
-//! "Wipe all data" from the settings menu. Nebula removes everything it saved
-//! (accounts, Discord login data, settings), every Nebula shortcut on the Desktop
-//! and in the Start menu, and every Nebula.exe it can find, then closes.
-//!
-//! Those files are in use while Nebula runs, so a small PowerShell helper waits
-//! for this process to exit and then deletes them. Paths reach the helper through
-//! environment variables, never inside the script text.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,22 +6,17 @@ use std::{
 
 use crate::{accounts, setup};
 
-/// What the wipe removes: `paths` are deleted whole (files, or folders with
-/// everything in them); `dirs` are removed only when they are empty afterwards.
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
     pub paths: Vec<PathBuf>,
     pub dirs: Vec<PathBuf>,
 }
 
-/// Works out what to delete. Nothing is deleted here.
 pub fn plan(data_dir: &Path) -> Result<Plan, String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
     let scan = setup::scan_installs(&setup::known_exes(&me))?;
 
     let mut plan = Plan::default();
-    // The saved accounts are named first, so they are deleted even if the folder
-    // below cannot be removed in full (for example while WebView2 still holds a file).
     plan.paths.push(data_dir.join(accounts::FILE_NAME));
     plan.paths.push(data_dir.to_path_buf());
     plan.paths.push(setup::documents_dir());
@@ -48,8 +36,6 @@ pub fn plan(data_dir: &Path) -> Result<Plan, String> {
     Ok(plan)
 }
 
-/// Starts the helper that performs the wipe after this process exits. The
-/// caller must close Nebula straight after this returns Ok.
 #[cfg(target_os = "windows")]
 pub fn start(data_dir: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;

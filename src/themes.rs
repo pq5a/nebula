@@ -1,14 +1,11 @@
-//! The saved theme. There are eight built-in themes and one custom theme, made
-//! from two colours the user picks. The page (src/chrome.js) builds every palette.
-//! Rust only checks the choice, saves it, and gives the window its background
-//! colour, so the window matches the page before Discord has painted.
 
-use std::{fs, io, path::{Path, PathBuf}};
+use std::{io, path::Path};
 
 use serde_json::{json, Value};
 use wry::RGBA;
 
-// Built-in themes: id, and the background shown before Discord paints.
+use crate::userdata;
+
 const THEMES: [(&str, RGBA); 8] = [
     ("nebula", (0x0d, 0x0a, 0x1f, 255)),
     ("midnight", (0x05, 0x08, 0x0f, 255)),
@@ -22,36 +19,19 @@ const THEMES: [(&str, RGBA); 8] = [
 
 pub const CUSTOM: &str = "custom";
 const DEFAULT: &str = "nebula";
-const THEME_FILE: &str = "theme.txt";
-const CUSTOM_FILE: &str = "custom-theme.txt";
 
-/// The two colors of a custom theme, as lower-case "#rrggbb".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Custom {
     pub bg: String,
     pub accent: String,
 }
 
-/// Returns the built-in theme with this id, if there is one.
 pub fn known_theme(id: &str) -> Option<&'static str> {
     THEMES.iter().map(|(t, _)| *t).find(|t| *t == id)
 }
 
-fn theme_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(THEME_FILE)
-}
-
-fn custom_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(CUSTOM_FILE)
-}
-
-/// The saved theme id. A missing or damaged file gives the default. "custom"
-/// is only returned when a custom theme has been saved.
 pub fn saved_theme(data_dir: &Path) -> String {
-    let id = fs::read_to_string(theme_path(data_dir))
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
+    let id = userdata::get(data_dir, "theme").unwrap_or_default();
     if known_theme(&id).is_some() || (id == CUSTOM && saved_custom(data_dir).is_some()) {
         id
     } else {
@@ -59,16 +39,14 @@ pub fn saved_theme(data_dir: &Path) -> String {
     }
 }
 
-/// Whether the page may switch to this theme. Built-in themes always, custom only once saved.
 pub fn can_select(id: &str, data_dir: &Path) -> bool {
     known_theme(id).is_some() || (id == CUSTOM && saved_custom(data_dir).is_some())
 }
 
 pub fn save_theme(data_dir: &Path, id: &str) -> io::Result<()> {
-    fs::write(theme_path(data_dir), id)
+    userdata::set(data_dir, "theme", id)
 }
 
-/// Accepts a "#rrggbb" color in any case and returns it in lower case.
 fn normalize_hex(text: &str) -> Option<String> {
     let rest = text.strip_prefix('#')?;
     if rest.len() == 6 && rest.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -78,9 +56,6 @@ fn normalize_hex(text: &str) -> Option<String> {
     }
 }
 
-/// Reads the palette the page sends for the dock, such as
-/// {"accent":"#a78bfa","bg":"#0d0a1f","glass":true}. Both colors must be valid hex.
-/// Returns the clean JSON to pass on, or None.
 pub fn parse_palette(text: &str) -> Option<String> {
     let v: Value = serde_json::from_str(text).ok()?;
     let accent = normalize_hex(v.get("accent")?.as_str()?)?;
@@ -94,8 +69,6 @@ fn hex_to_rgba(hex: &str) -> Option<RGBA> {
     Some((((n >> 16) & 0xff) as u8, ((n >> 8) & 0xff) as u8, (n & 0xff) as u8, 255))
 }
 
-/// Reads a custom theme from JSON such as {"bg":"#0d0a1f","accent":"#a78bfa"}.
-/// Anything other than two valid hex colors is rejected.
 pub fn parse_custom(text: &str) -> Option<Custom> {
     let v: Value = serde_json::from_str(text).ok()?;
     Some(Custom {
@@ -105,16 +78,14 @@ pub fn parse_custom(text: &str) -> Option<Custom> {
 }
 
 pub fn saved_custom(data_dir: &Path) -> Option<Custom> {
-    parse_custom(&fs::read_to_string(custom_path(data_dir)).ok()?)
+    parse_custom(&userdata::get(data_dir, "custom-theme")?)
 }
 
 pub fn save_custom(data_dir: &Path, custom: &Custom) -> io::Result<()> {
     let text = json!({ "bg": custom.bg, "accent": custom.accent }).to_string();
-    fs::write(custom_path(data_dir), text)
+    userdata::set(data_dir, "custom-theme", &text)
 }
 
-/// The custom colors as a JavaScript value: an object, or null if there are none.
-/// Built with serde_json, so the output is always a valid literal.
 pub fn custom_json(custom: Option<&Custom>) -> String {
     match custom {
         Some(c) => json!({ "bg": c.bg, "accent": c.accent }).to_string(),
@@ -122,8 +93,6 @@ pub fn custom_json(custom: Option<&Custom>) -> String {
     }
 }
 
-/// The window background for a theme. For the custom theme it is the picked
-/// background color, which the page uses unchanged.
 pub fn window_background(theme: &str, custom: Option<&Custom>) -> RGBA {
     if theme == CUSTOM {
         if let Some(rgba) = custom.and_then(|c| hex_to_rgba(&c.bg)) {
@@ -184,7 +153,6 @@ mod tests {
     fn window_background_follows_the_theme() {
         let c = Custom { bg: "#102030".into(), accent: "#ffffff".into() };
         assert_eq!(window_background("custom", Some(&c)), (0x10, 0x20, 0x30, 255));
-        // Without a custom theme, "custom" falls back to the default background.
         assert_eq!(window_background("custom", None), THEMES[0].1);
         assert_eq!(window_background("midnight", Some(&c)), THEMES[1].1);
     }

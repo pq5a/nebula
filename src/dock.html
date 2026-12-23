@@ -4,11 +4,9 @@
 <meta charset="utf-8">
 <title>Nebula dock</title>
 <style>
-  /* Nebula right dock: iOS-style liquid glass cards over a soft colour backdrop. */
   :root {
     --text: #f5f3ff;
     --muted: rgba(245, 243, 255, 0.62);
-    /* Theme colours. The page sets these from the Discord profile message (see __nebulaProfile). */
     --bg: #0d0a1f;
     --accent: #a78bfa;
     --c-muted: #8b82b5;
@@ -29,7 +27,6 @@
     background: var(--bg);
   }
 
-  /* Backdrop: drifting colour blobs that the glass refracts. */
   .wallpaper {
     position: fixed;
     inset: 0;
@@ -65,7 +62,6 @@
     scrollbar-width: none;
   }
 
-  /* One glass card. --rx and --ry are set by the pointer; --gx and --gy place the sheen. */
   .glass {
     position: relative;
     flex: none;
@@ -94,7 +90,6 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.6),
       inset 0 -1px 0 rgba(255, 255, 255, 0.1);
   }
-  /* Specular sheen that follows the pointer, like light on glass. */
   .glass::before {
     content: "";
     position: absolute;
@@ -110,7 +105,6 @@
     transition: opacity 0.3s ease;
   }
   .glass.tilting::before { opacity: 1; }
-  /* Glass off (set from the Nebula menu): solid cards in the theme colours, no blur. */
   html.nb-flat .wallpaper { display: none; }
   html.nb-flat .glass {
     background: color-mix(in srgb, var(--bg) 80%, var(--accent) 20%);
@@ -130,7 +124,6 @@
     margin-bottom: 8px;
   }
 
-  /* Clock */
   .time {
     font-size: 58px;
     font-weight: 600;
@@ -141,11 +134,9 @@
   }
   .date { margin-top: 8px; color: var(--muted); font-size: 14px; }
 
-  /* Weather */
   .weather-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .temp { font-size: 46px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
   .weather-icon { font-size: 44px; line-height: 1; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.25)); }
-  /* The location is hidden until clicked. */
   .place {
     margin-top: 10px;
     color: var(--muted);
@@ -158,7 +149,6 @@
   .place .loc { color: var(--text); font-weight: 600; }
   .place .hint { font-size: 11.5px; opacity: 0.8; }
 
-  /* Discord profile */
   .profile { display: flex; align-items: center; gap: 14px; }
   .avatar {
     width: 64px;
@@ -223,7 +213,6 @@
       });
     }
 
-    // ---- Clock ----
     var timeEl = document.getElementById("time");
     var dateEl = document.getElementById("date");
     function tick() {
@@ -234,15 +223,12 @@
       dateEl.textContent = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
     }
     tick();
-    // Aligned to the next minute so the displayed minute never lags.
     setTimeout(function () {
       tick();
       setInterval(tick, 60000);
     }, (60 - new Date().getSeconds()) * 1000);
 
-    // ---- Weather (sent by Rust) ----
     var weatherEl = document.getElementById("weather");
-    // The city is kept out of the markup until it is revealed, so it is not even in the DOM while hidden.
     var lastWeather = null;
     var locationRevealed = false;
     function renderWeather() {
@@ -271,13 +257,11 @@
       renderWeather();
     };
 
-    // ---- Discord profile (sent by Rust) ----
     var profileEl = document.getElementById("profile");
     var HEX = /^#[0-9a-fA-F]{6}$/;
     var dateFmt = { day: "numeric", month: "short", year: "numeric" };
     window.__nebulaProfile = function (p) {
       if (!p || !p.name) return;
-      // Theme colours from Nebula. Only plain hex colours are used.
       var root = document.documentElement.style;
       if (HEX.test(p.accent || "")) root.setProperty("--accent", p.accent);
       if (HEX.test(p.bg || "")) root.setProperty("--bg", p.bg);
@@ -298,8 +282,6 @@
         facts;
     };
 
-    // Theme colours and glass choice from Nebula (sent on every theme change and
-    // when the dock opens). Works without a signed-in profile.
     window.__nebulaPalette = function (p) {
       if (!p) return;
       var root = document.documentElement;
@@ -308,8 +290,7 @@
       root.classList.toggle("nb-flat", p.glass === false);
     };
 
-    // ---- Liquid-glass tilt: cards lean toward the pointer ----
-    var MAX_TILT = 9; // degrees
+    var MAX_TILT = 9;
     document.querySelectorAll("[data-tilt]").forEach(function (card) {
       card.addEventListener("pointermove", function (e) {
         var box = card.getBoundingClientRect();
@@ -328,7 +309,6 @@
       });
     });
 
-    // Rust answers this once the page is ready, with the latest weather and profile it has.
     send("internal:dock-ready");
   })();
 </script>

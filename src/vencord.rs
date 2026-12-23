@@ -1,17 +1,3 @@
-//! Loads Vencord and keeps it current.
-//!
-//! Vencord publishes its browser build as assets of the GitHub release tagged
-//! `devbuild`, which is rebuilt on each Vencord commit. GitHub reports a SHA-256
-//! digest for every asset, and a download is only used when it matches.
-//!
-//! Layout under `%APPDATA%\Nebula\vencord`:
-//! - `current.txt`: name of the active version directory
-//! - `versions/<digest>/`: the three files plus `digests.json`
-//!
-//! Updates are staged and only become active by rewriting `current.txt`, so a
-//! failed or interrupted download never leaves a broken version active. A
-//! downloaded update takes effect on the next launch, because the page script
-//! is built once at startup.
 
 use std::{
     fs,
@@ -37,13 +23,10 @@ const CSS: &str = "browser.css";
 const LEGAL: &str = "browser.js.LEGAL.txt";
 const FILES: [&str; 3] = [JS, CSS, LEGAL];
 
-// Appended to the Vencord stylesheet. Button hover/press fades are removed so
-// clicks and hovers respond immediately instead of animating in.
 const NEBULA_CSS: &str = r#"
 button, [role="button"], a[role="button"] { transition: none !important; }
 "#;
 
-// Top-level declaration in the Vencord bundle that must become a global.
 const BUNDLE_GLOBAL_DECL: &str = "var Vencord=";
 
 pub struct Bundle {
@@ -51,8 +34,6 @@ pub struct Bundle {
     pub css: String,
 }
 
-/// The copy compiled into the executable. Used when no verified download
-/// exists yet, so Nebula works on first run and offline.
 pub fn embedded() -> Bundle {
     Bundle {
         js: include_str!("../vendor/vencord.browser.js").to_owned(),
@@ -60,8 +41,6 @@ pub fn embedded() -> Bundle {
     }
 }
 
-/// Returns the verified cached bundle, or `None` if there is none or any file
-/// no longer matches its recorded digest.
 pub fn load_cached(data_dir: &Path) -> Option<Bundle> {
     let root = data_dir.join("vencord");
     let version = fs::read_to_string(root.join("current.txt")).ok()?;
@@ -84,8 +63,6 @@ pub fn load_cached(data_dir: &Path) -> Option<Bundle> {
     })
 }
 
-/// Checks GitHub for a newer Vencord build and stores it if one is found.
-/// Returns `Ok(true)` if a new version was installed.
 pub fn update(data_dir: &Path) -> Result<bool, String> {
     let tls = native_tls::TlsConnector::new().map_err(|e| format!("TLS unavailable: {e}"))?;
     let agent = ureq::AgentBuilder::new()
@@ -119,7 +96,6 @@ pub fn update(data_dir: &Path) -> Result<bool, String> {
         expected.push((name, digest.to_owned()));
     }
 
-    // The digest of browser.js identifies the build.
     let version = expected[0].1.clone();
     let root = data_dir.join("vencord");
     if fs::read_to_string(root.join("current.txt")).ok().as_deref() == Some(version.as_str())
@@ -160,7 +136,6 @@ fn activate(root: &Path, staging: &Path, version: &str) -> Result<(), String> {
     let _ = fs::remove_dir_all(&final_dir);
     fs::rename(staging, &final_dir).map_err(|e| format!("cannot install version: {e}"))?;
 
-    // Write the pointer to a temp file first, then rename it into place.
     let pointer = root.join("current.txt");
     let tmp = root.join("current.txt.tmp");
     let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
@@ -169,7 +144,6 @@ fn activate(root: &Path, staging: &Path, version: &str) -> Result<(), String> {
     drop(file);
     fs::rename(&tmp, &pointer).map_err(|e| format!("cannot activate version: {e}"))?;
 
-    // Remove older versions, keeping the active one.
     if let Ok(entries) = fs::read_dir(&versions) {
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy() != version {
@@ -194,7 +168,6 @@ fn download(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Runs `update` on a background thread so startup is not delayed.
 pub fn spawn_update(data_dir: PathBuf) {
     std::thread::spawn(move || {
         if let Err(e) = update(&data_dir) {
@@ -203,8 +176,6 @@ pub fn spawn_update(data_dir: PathBuf) {
     });
 }
 
-/// Builds the script that runs before each Discord page. It adds the stylesheet
-/// and starts the Vencord bundle, guarded to run only on discord.com.
 pub fn init_script(bundle: &Bundle) -> Result<String, String> {
     let css = format!("{}\n{NEBULA_CSS}", bundle.css);
     let bundle_js = globalize(&bundle.js)?;
@@ -232,9 +203,6 @@ pub fn init_script(bundle: &Bundle) -> Result<String, String> {
     ))
 }
 
-// Rewrites the bundle so its global `Vencord` is assigned to `window` instead
-// of declared with `var`. A `var` inside a function wrapper would be
-// function-scoped and never reach the page's global object.
 fn globalize(js: &str) -> Result<String, String> {
     let pos = js
         .find(BUNDLE_GLOBAL_DECL)
@@ -249,7 +217,6 @@ fn globalize(js: &str) -> Result<String, String> {
     ))
 }
 
-// Escapes `s` as a double-quoted JavaScript string literal.
 fn js_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -298,7 +265,6 @@ mod tests {
         assert_eq!(js_string("a\"b\nc"), "\"a\\\"b\\nc\"");
     }
 
-    // Needs network access: run with `cargo test -- --ignored`.
     #[test]
     #[ignore]
     fn live_update_installs_and_then_skips() {

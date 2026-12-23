@@ -1,6 +1,3 @@
-// Nebula window chrome: custom title bar, window controls, the settings menu
-// (theme, cursor and low-power mode), the account dropdown and the custom
-// cursor. Injected before every page; runs on discord.com only.
 (function () {
   "use strict";
   var host = location.hostname;
@@ -8,9 +5,6 @@
   if (window.__nebulaChrome) return;
   window.__nebulaChrome = true;
 
-  // hue/tint: hue and saturation (%) for Discord's neutral and primary ramps.
-  // accentHue: hue for Discord's blurple ramp (brand color). Lightness is kept
-  // from Discord's own palette, so text contrast matches the stock theme.
   var THEMES = [
     { id: "nebula", name: "Nebula", blurb: "Deep violet with a soft glow", bg: "#0d0a1f", panel: "#15112e", accent: "#a78bfa", text: "#ede9ff", muted: "#8b82b5", hue: 258, tint: 55, accentHue: 262 },
     { id: "midnight", name: "Midnight", blurb: "Cold blue, crisp edges", bg: "#05080f", panel: "#0a1322", accent: "#38bdf8", text: "#dbeafe", muted: "#64748b", hue: 212, tint: 50, accentHue: 198 },
@@ -22,23 +16,17 @@
     { id: "graphite", name: "Graphite", blurb: "Neutral grey, no colour cast", bg: "#0b0c0f", panel: "#16181d", accent: "#94a3b8", text: "#e2e8f0", muted: "#7b8594", hue: 215, tint: 8, accentHue: 215 }
   ];
 
-  // The colours of Nebula's own window chrome for one theme.
   function themeRule(t) {
     return '[data-nb-theme="' + t.id + '"] { --nb-bg:' + t.bg + "; --nb-panel:" + t.panel + "; --nb-accent:" + t.accent +
       "; --nb-text:" + t.text + "; --nb-muted:" + t.muted + "; --nb-glow:" + t.accent + '59; }';
   }
-  // Built from THEMES so the menu, the page styles and the palette never drift apart.
   var THEME_CSS = THEMES.map(themeRule);
 
-  // The custom theme is made from two colours the user picks (see makeCustomTheme).
-  // Rust saves them and passes them in as {bg, accent}, or null if there is none.
   var savedCustom = window.__nebulaCustom || null;
 
   var STYLE = [
     ":root { --nb-bg:#0d0a1f; --nb-panel:#15112e; --nb-accent:#a78bfa; --nb-text:#ede9ff; --nb-muted:#8b82b5; --nb-glow:#a78bfa59; }"
   ].concat(THEME_CSS, [
-    // The bar is 32px, the height of Windows 11's own caption buttons, so the
-    // window controls look native and Discord's layout sits right below it.
     "#nb-titlebar { position:fixed; top:0; left:0; right:0; height:32px; z-index:2147483647; display:flex; align-items:center;",
     "  background:var(--nb-panel); border-bottom:1px solid var(--nb-glow); color:var(--nb-text); user-select:none; font:600 12px/1 'Segoe UI Variable','Segoe UI',sans-serif; }",
     "#nb-titlebar .nb-brand { display:flex; align-items:center; gap:8px; padding:0 12px; height:100%; letter-spacing:.14em; text-transform:uppercase; font-size:10.5px; }",
@@ -58,7 +46,6 @@
     "#nb-titlebar .nb-settings svg { width:15px; height:15px; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }",
     "html body #app-mount { padding-top:32px !important; box-sizing:border-box !important; }",
     "@keyframes nb-in { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }",
-    // The custom cursor hides the system pointer everywhere in the page.
     "body.nb-cursor-on, body.nb-cursor-on * { cursor:none !important; }",
     "#nb-cursor { position:fixed; left:0; top:0; width:32px; height:32px; margin:-16px 0 0 -16px; z-index:2147483647; display:none; pointer-events:none; color:#fff; mix-blend-mode:difference; }",
     "body.nb-cursor-on #nb-cursor.nb-show { display:block; }",
@@ -126,22 +113,16 @@
     "#nb-accounts .nb-acc-save { all:unset; cursor:pointer; padding:7px 12px; border-radius:8px; background:var(--nb-accent); color:#0b0716; font-weight:700; }",
     "#nb-accounts .nb-acc-save:hover { filter:brightness(1.1); }",
     "#nb-accounts .nb-acc-error { color:#fca5a5; font-size:12px; min-height:0; }",
-    // ---- Liquid glass (html.nb-glass). Off, none of these rules apply. ----
     "html.nb-glass { --nb-fill:rgba(255,255,255,.13); --nb-fill-2:rgba(255,255,255,.035); --nb-edge:rgba(255,255,255,.24); }",
-    // Ambient layer: soft blobs in the theme's colours, behind Discord. Only shows
-    // through the translucent surfaces below.
     "#nb-ambient { position:fixed; inset:0; z-index:-1; pointer-events:none; display:none; overflow:hidden; }",
     "html.nb-glass #nb-ambient { display:block; }",
     "#nb-ambient i { position:absolute; width:52vw; height:52vw; border-radius:50%; filter:blur(80px); opacity:.75; background:var(--nb-accent); animation:nb-drift 24s ease-in-out infinite alternate; }",
     "#nb-ambient i:nth-child(2) { width:42vw; height:42vw; right:-10vw; top:28vh; background:var(--nb-glow); opacity:.6; animation-duration:30s; }",
     "#nb-ambient i:nth-child(3) { left:18vw; bottom:-22vw; opacity:.5; animation-duration:36s; }",
     "@keyframes nb-drift { from { transform:translate(0,0) scale(1); } to { transform:translate(6vw,5vh) scale(1.12); } }",
-    // Discord's main panels frost what is behind them.
     "html.nb-glass [class*=\"guilds_\"], html.nb-glass [class*=\"sidebar_\"], html.nb-glass [class*=\"panels_\"] { -webkit-backdrop-filter:blur(22px) saturate(170%); backdrop-filter:blur(22px) saturate(170%); }",
-    // Title bar: a frosted strip with a light lower edge.
     "html.nb-glass #nb-titlebar { background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0)), color-mix(in srgb, var(--nb-panel) 60%, transparent); -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%); border-bottom:1px solid var(--nb-edge); box-shadow:0 1px 0 rgba(255,255,255,.05), 0 6px 18px rgba(0,0,0,.18); }",
     "html.nb-glass #nb-titlebar button:hover { background:rgba(255,255,255,.12); }",
-    // Menus and dropdowns: large radius, specular top edge, frosted body.
     "html.nb-glass #nb-menu, html.nb-glass #nb-accounts { border-radius:22px; background:linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) 72%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid var(--nb-edge); box-shadow:0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(255,255,255,.06); }",
     "html.nb-glass #nb-menu .nb-opt:hover, html.nb-glass #nb-accounts .nb-acc-switch:hover { background:rgba(255,255,255,.12); box-shadow:inset 0 1px 0 rgba(255,255,255,.2); border-radius:12px; }",
     "html.nb-glass #nb-menu .nb-cur { border-radius:12px; }",
@@ -150,7 +131,6 @@
     "html.nb-glass #nb-menu .nb-save, html.nb-glass #nb-accounts .nb-acc-save { box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px color-mix(in srgb, var(--nb-accent) 45%, transparent); }"
   ]).join("\n");
 
-  // Window controls are drawn on a 10x10 grid with 1px strokes, as on Windows 11.
   var ICON = {
     min: '<svg viewBox="0 0 10 10"><path d="M1 5.5h8"/></svg>',
     max: '<svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg>',
@@ -164,33 +144,14 @@
     if (window.ipc) window.ipc.postMessage(cmd);
   }
 
-  // ---- Low-power mode -------------------------------------------------------
-  // While Nebula is tabbed out (window hidden or not focused), requestAnimationFrame
-  // callbacks run 10 times a second instead of at the display rate. Discord's
-  // animations and its own loops use rAF, so this cuts their work in the background.
-  // Set by Rust from the saved choice; on by default.
   var throttleOn = window.__nebulaThrottle !== false;
   var SLOW_MS = 100;
 
-  // ---- Right dock -----------------------------------------------------------
-  // A panel on the right of the window (clock, weather, Discord profile). Rust
-  // creates it when the menu turns it on and keeps the saved choice. While it is
-  // on, this page reports the signed-in user's name and avatar to Rust.
   var dockOn = window.__nebulaDock === true;
   var lastProfile = "";
 
-  // ---- Liquid glass ---------------------------------------------------------
-  // A frosted, see-through look over the theme colours: translucent Discord
-  // surfaces, blurred panels with a light edge. Set by Rust from the saved choice
-  // and switched from the Look section of the menu. Off gives the classic look.
   var glassOn = window.__nebulaGlass === true;
-  // Discord's main surfaces. They are made translucent in glass mode so the
-  // ambient colour layer shows through them.
-  // Both naming schemes Discord has used for its surface colours.
   var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
-  // The user store is found once through Discord's webpack chunk, and the store
-  // itself is kept. The signed-in user is read from it on every check, so a
-  // logout or a switch to another account is picked up. Null means no store yet.
   var userStore = null;
   function findUserStore() {
     if (userStore) return userStore;
@@ -206,12 +167,11 @@
           if (!ex) continue;
           var store = ex.default && ex.default.getCurrentUser ? ex.default : ex.getCurrentUser ? ex : null;
           if (store) { userStore = store; return store; }
-        } catch (e) { /* skip modules that throw on access */ }
+        } catch (e) {  }
       }
-    } catch (e) { /* no store yet: the panel fallback is used */ }
+    } catch (e) {  }
     return null;
   }
-  // Returns the signed-in user, or null when nobody is signed in.
   function currentUser() {
     var store = findUserStore();
     if (!store) return null;
@@ -222,8 +182,6 @@
       return null;
     }
   }
-  // Discord IDs are snowflakes: the top bits hold the creation time in milliseconds
-  // since 1 Jan 2015. So the date an account was made can be read from its ID.
   function accountCreated(id) {
     try {
       return new Date(Number((BigInt(id) >> 22n) + 1420070400000n)).toISOString();
@@ -231,8 +189,6 @@
       return "";
     }
   }
-  // Reads the signed-in user for the dock card. The name and ID come from the user
-  // store. If that is missing, the user panel (bottom left) is read instead.
   function readProfile() {
     var panel = document.querySelector('section[class*="panels_"]') || document.querySelector('[class*="panels_"]');
     var user = currentUser();
@@ -242,8 +198,6 @@
       username = user.username || "";
       id = user.id;
     }
-    // Signed out: the login page, or a store that is loaded but holds no user.
-    // Before Discord has loaded there is no store yet, so nothing is reported.
     var loggedOut = location.pathname.indexOf("/login") === 0 || (!user && !!findUserStore());
     if (!user && !panel && !loggedOut) return null;
     if (!user && loggedOut) {
@@ -256,7 +210,6 @@
       var img = panel.querySelector('img[class*="avatar"]') || panel.querySelector("img");
       avatar = img ? img.src : "";
       if (!name) {
-        // First text node of the name tag only, so a status label is not included.
         var tag = panel.querySelector('[class*="nameTag"]');
         var node = tag ? tag.querySelector("div, span") : null;
         var text = node ? node.textContent.trim() : "";
@@ -275,7 +228,6 @@
       joined: id ? accountCreated(id) : "",
       avatar: avatar,
       status: "Signed in",
-      // Colours of the current Nebula theme, so the dock can match it.
       accent: current.accent,
       bg: current.bg
     };
@@ -298,7 +250,6 @@
   }
   window.requestAnimationFrame = function (cb) {
     if (!throttleOn || !tabbedOut()) return nativeRaf(cb);
-    // Negative ids keep these apart from the browser's own frame request ids.
     var id = --slowSeq;
     slowTimers[id] = setTimeout(function () {
       delete slowTimers[id];
@@ -329,7 +280,6 @@
     return [h, s * 100, l * 100];
   }
 
-  // Hex colors are always "#rrggbb" in lower case, as <input type="color"> gives them.
   function hexToRgb(hex) {
     return [parseInt(hex.substr(1, 2), 16), parseInt(hex.substr(3, 2), 16), parseInt(hex.substr(5, 2), 16)];
   }
@@ -350,10 +300,6 @@
     }).join("");
   }
 
-  // Builds a full theme from the background and accent the user picked. The
-  // background is kept dark, because Discord's text is light. The accent is kept
-  // light enough to read on dark surfaces. Colors already in range are returned
-  // unchanged, so a saved theme rebuilds to exactly the same colors.
   function makeCustomTheme(bgHex, accentHex) {
     var b = hexHsl(bgHex);
     if (b[2] > 20) {
@@ -370,12 +316,10 @@
       id: "custom", name: "Custom", blurb: "Your two colours",
       bg: bgHex, panel: hslToHex(hue, tint, Math.min(b[2] + 4, 25)), accent: accentHex,
       text: hslToHex(hue, Math.min(tint, 35), 93), muted: hslToHex(hue, Math.min(tint, 25), 68),
-      // A grey accent has no hue of its own, so it takes the background's hue.
       hue: hue, tint: tint, accentHue: a[1] >= 8 ? a[0] : hue
     };
   }
 
-  // Discord uses color-mix(in oklab, ...), which canvas reports in oklab form.
   function oklabToRgb(L, a, b) {
     var l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
     var m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
@@ -391,7 +335,6 @@
     });
   }
 
-  // Returns [r, g, b, alpha] (0-255) for a CSS color, or null if `value` is not one.
   var canvas = document.createElement("canvas").getContext("2d");
   function parseColor(value) {
     canvas.fillStyle = "#010203";
@@ -412,52 +355,31 @@
     return [n[0], n[1], n[2], alpha];
   }
 
-  // Discord's colors are CSS custom properties, and many are copied as literal
-  // values rather than referenced. So every color property is remapped by hue
-  // family, keeping its lightness and alpha: neutral surfaces and text take the
-  // theme's hue, blurple/brand colors take the accent hue, and red, green and
-  // yellow are left alone. Lightness is unchanged, so contrast stays as in Discord.
-  // Discord's own value for each variable, parsed to [r, g, b, alpha] (or null
-  // for non-colors). Read once per palette, not on every update.
   var originals = {};
-  // Variable -> { want, shown }: the value we set, and the value the browser stored.
   var applied = {};
   var root = null;
-  // The <style> that holds the custom theme's --nb-* rule. Rewritten on each change.
   var customStyle = null;
-  // Looks up a theme by id. Built-in ids come from THEMES. An unknown id falls back to the first theme.
   function themeById(id) {
     if (id === "custom" && savedCustom) return makeCustomTheme(savedCustom.bg, savedCustom.accent);
     return THEMES.filter(function (t) { return t.id === id; })[0] || THEMES[0];
   }
-  // Set by Rust from the saved choice: the webview has no localStorage.
   var current = themeById(window.__nebulaTheme);
 
-  // Recolors Discord's variables for `theme`. With `fresh`, Discord's palette
-  // may have changed, so our overrides are removed first and the originals
-  // are read again. Only values that differ from what is already set are written.
   function retheme(theme, fresh) {
     var names;
     if (fresh) {
       Object.keys(applied).forEach(function (name) { root.style.removeProperty(name); });
       applied = {};
       originals = {};
-      // Walk the computed style once to find the variables, and read them all
-      // before any write: the computed style is live, so alternating reads and
-      // writes would force a full restyle on every access.
       var cs = getComputedStyle(root);
       names = [];
-      // Nebula's own --nb-* variables are skipped: this pass must not recolour them,
-      // or the window chrome would keep the colors it had when the page first loaded.
       for (var i = 0; i < cs.length; i++) {
         if (cs[i].indexOf("--") === 0 && cs[i].indexOf("--nb-") !== 0) names.push(cs[i]);
       }
       names.forEach(function (name) { originals[name] = parseColor(cs.getPropertyValue(name)); });
     } else {
-      // The variable names are already known, so skip the computed-style walk.
       names = Object.keys(originals);
     }
-    // Light colors are text, so they must stay readable on the lightest surface.
     var surface = hslLum(theme.hue, theme.tint, 18);
     var next = {};
     names.forEach(function (name) {
@@ -469,13 +391,9 @@
       else if (s <= 30) { h = theme.hue; s = theme.tint; }
       else return;
       if (l > 50) while (l < 100 && contrast(hslLum(h, s, l), surface) < 4.5) l += 0.5;
-      // Glass: Discord's main surfaces become slightly see-through. Overlays that are
-      // already translucent keep their own alpha.
       var alpha = glassOn && c[3] >= 0.99 && GLASS_SURFACE.test(name) ? 0.72 : c[3];
       var value = "hsl(" + h + " " + s + "% " + l + "% / " + alpha + ")";
       var prev = applied[name];
-      // Rewrite if the wanted value changed, or if something replaced our
-      // override (the browser stores the value in its own form, so compare that).
       var intact = prev && root.style.getPropertyValue(name) === prev.shown &&
         root.style.getPropertyPriority(name) === "important";
       if (!intact || prev.want !== value) root.style.setProperty(name, value, "important");
@@ -487,20 +405,12 @@
     applied = next;
   }
 
-  // Applies the palette now. It runs inside a DOM observer callback, which is a
-  // microtask and so finishes before the browser paints. Discord's colors are
-  // therefore never shown without Nebula's overrides, and a theme change never
-  // waits a frame. (A requestAnimationFrame here would show a stale or unthemed
-  // frame, and would also lag while the window is in low-power mode.)
   var styleObserver = null;
   function reapply(fresh) {
     retheme(current, fresh);
-    // Our own writes to the root's inline style would queue another pass, and
-    // each pass writes again. Those records are not needed, so drop them.
     if (styleObserver) styleObserver.takeRecords();
   }
 
-  // Relative luminance (WCAG) of an HSL color.
   function hslLum(h, s, l) {
     s /= 100; l /= 100;
     var a = s * Math.min(l, 1 - l);
@@ -518,11 +428,6 @@
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   }
 
-  // ---- Custom cursor -------------------------------------------------------
-  // "system" keeps Windows' own pointer. The other four are drawn on a 32x32
-  // grid by an overlay that follows the pointer. The overlay is white with
-  // mix-blend-mode: difference, so every pixel shows the inverse of what is
-  // beneath it. The same shapes are used as the icons in the settings menu.
   var CURSORS = [
     { id: "system", name: "System", shape: '<path d="M9 4v18l4.6-4.4 3 6.4 2.6-1.2-3-6.3H22z" fill="currentColor" stroke-width="1"/>' },
     { id: "cross", name: "Cross", shape: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>' },
@@ -533,7 +438,6 @@
   function cursorById(id) {
     return CURSORS.filter(function (c) { return c.id === id; })[0] || CURSORS[0];
   }
-  // Set by Rust from the saved choice, like the theme.
   var currentCursor = cursorById(window.__nebulaCursor);
   var cursorEl = null;
   var cursorBox = null;
@@ -548,7 +452,6 @@
     });
   }
 
-  // Switches the pointer. With `save`, Rust keeps the choice for the next launch.
   function applyCursor(c, save) {
     currentCursor = c;
     cursorOn = c.id !== "system";
@@ -559,7 +462,6 @@
     markCursors();
   }
 
-  // The overlay is placed with transform, so moving it does not change layout.
   function buildCursor() {
     cursorEl = el("div", "");
     cursorEl.id = "nb-cursor";
@@ -570,7 +472,6 @@
       cursorEl.style.transform = "translate(" + e.clientX + "px," + e.clientY + "px)";
       cursorEl.classList.add("nb-show");
     }, { passive: true });
-    // Hide the overlay when the pointer leaves the page, so it does not stick at the edge.
     document.documentElement.addEventListener("mouseleave", function () {
       cursorEl.classList.remove("nb-show");
     });
@@ -593,12 +494,9 @@
     markCursors();
   }
 
-  // ---- Settings menu -------------------------------------------------------
   var menu = null;
   var accountsPanel = null;
 
-  // The theme Rust has saved (the one used on the next launch), and whether the
-  // menu is showing an unsaved colour preview of a custom theme.
   var savedId = window.__nebulaTheme;
   var previewing = false;
   var listBox = null;
@@ -620,7 +518,6 @@
     });
   }
 
-  // Sets the page's theme. With `save`, Rust keeps it for the next launch.
   function applyTheme(theme, save) {
     current = theme;
     if (theme.id === "custom") customStyle.textContent = themeRule(theme);
@@ -634,12 +531,10 @@
     sendPalette();
   }
 
-  // Tells Rust the current colors and glass choice, so the right dock matches Nebula.
   function sendPalette() {
     send("palette:" + JSON.stringify({ accent: current.accent, bg: current.bg, glass: glassOn }));
   }
 
-  // Turns liquid glass on or off. The palette is rebuilt, since glass changes Discord's surfaces.
   function setGlass(on) {
     glassOn = on;
     root.classList.toggle("nb-glass", glassOn);
@@ -648,7 +543,6 @@
     sendPalette();
   }
 
-  // Rebuilds the theme list. The custom entry is listed once a custom theme is saved.
   function renderOptions() {
     var list = THEMES.slice();
     if (savedCustom) list.push(themeById("custom"));
@@ -677,20 +571,17 @@
     markActive();
   }
 
-  // The pickers show the saved custom colors, or the saved theme's colors if there are none.
   function syncPickers() {
     var c = savedCustom || themeById(savedId);
     pickBg.value = c.bg;
     pickAccent.value = c.accent;
   }
 
-  // Shows the picked colors on the page without saving them.
   function previewPicks() {
     previewing = true;
     applyTheme(makeCustomTheme(pickBg.value, pickAccent.value), false);
   }
 
-  // Drops an unsaved preview and goes back to the saved theme.
   function revertPreview() {
     if (!previewing) return;
     previewing = false;
@@ -702,7 +593,6 @@
     var t = makeCustomTheme(pickBg.value, pickAccent.value);
     savedCustom = { bg: t.bg, accent: t.accent };
     previewing = false;
-    // Rust writes the colors first, so the theme it is then asked to use exists.
     send("custom:" + JSON.stringify(savedCustom));
     applyTheme(t, true);
     renderOptions();
@@ -810,13 +700,8 @@
     return panel;
   }
 
-  // ---- Account dropdown ----------------------------------------------------
-  // Saved accounts hold an email and password, kept by Rust (encrypted). The page
-  // only sees names and emails. A switch opens Discord's login page, and
-  // window.__nebulaFill fills in its form.
   var accountList = [];
 
-  // Sets a React-controlled input's value so the framework sees the change.
   function setInputValue(input, value) {
     var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     setter.call(input, value);
@@ -824,11 +709,8 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  // Called by Rust on the login page with the chosen account. The form may
-  // render late, so it retries for a few seconds, then submits.
   window.__nebulaFill = function (creds) {
     var tries = 0;
-    // Discord's form only: skip Nebula's own account inputs.
     function find(selector) {
       var all = document.querySelectorAll(selector);
       for (var i = 0; i < all.length; i++) {
@@ -906,7 +788,6 @@
       });
     }
 
-    // Called by Rust after every account change, with the new list.
     window.__nebulaSetAccounts = function (status) {
       accountList = status.accounts || [];
       setError(status.error);
@@ -962,7 +843,6 @@
     return panel;
   }
 
-  // Opening and closing the two dropdowns.
   function closeMenu() {
     if (!menu) return;
     revertPreview();
@@ -993,8 +873,6 @@
     document.body.appendChild(bar);
 
     maxBtn = bar.querySelector('[data-act="maximize"]');
-    // Rust calls this whenever the window is resized, so the button shows
-    // "restore" while the window is maximized.
     window.__nebulaMaximized = function (on) {
       maxBtn.innerHTML = on ? ICON.restore : ICON.max;
       maxBtn.title = on ? "Restore" : "Maximize";
@@ -1016,7 +894,6 @@
     });
   }
 
-  // Clicks outside an open dropdown close it. Escape closes both.
   function wireDismiss() {
     document.addEventListener("mousedown", function (e) {
       if (menu.classList.contains("open") && !menu.contains(e.target) && !e.target.closest(".nb-settings")) closeMenu();
@@ -1036,7 +913,6 @@
     style.id = "nb-chrome-css";
     style.textContent = STYLE;
     document.head.appendChild(style);
-    // Created before the observers below, so writing to it never looks like a Discord change.
     customStyle = document.createElement("style");
     customStyle.id = "nb-custom-css";
     if (current.id === "custom") customStyle.textContent = themeRule(current);
@@ -1045,12 +921,10 @@
     menu = buildMenu();
     accountsPanel = buildAccounts();
     buildTitlebar();
-    // Added last, so the pointer overlay sits above the title bar and the menus.
     buildCursor();
     applyCursor(currentCursor, false);
     wireDismiss();
     root.setAttribute("data-nb-theme", current.id);
-    // The ambient colour layer sits behind Discord. It is shown only in glass mode.
     var ambient = el("div", "");
     ambient.id = "nb-ambient";
     ambient.setAttribute("aria-hidden", "true");
@@ -1059,34 +933,18 @@
     root.classList.toggle("nb-glass", glassOn);
     reapply(true);
     sendPalette();
-    // Ask Rust for the saved accounts. It answers through __nebulaSetAccounts.
     send(JSON.stringify({ op: "list" }));
-    // The user panel loads after the page, so it is read on a timer. Only
-    // changes are sent, and nothing is read while the dock is off.
     setInterval(reportProfile, 3000);
-    // On Discord's login page, ask Rust for a pending account to fill in.
     if (location.pathname.indexOf("/login") === 0) send(JSON.stringify({ op: "login-page" }));
 
-    // Discord defines its palette in stylesheets that can arrive after this
-    // runs and after load. Those are picked up here, so colors never fall back
-    // to Discord's default. A class change on <html> is a theme switch: its
-    // palette is read again.
-    // Discord often rewrites the class attribute with the same value. Only a
-    // real change in the class list is a theme switch, so only that triggers a
-    // full palette re-read; an identical rewrite would just repaint everything.
     var lastClass = root.className;
     new MutationObserver(function () {
       if (root.className === lastClass) return;
       lastClass = root.className;
       reapply(true);
     }).observe(root, { attributes: true, attributeFilter: ["class"] });
-    // Our overrides live in the root's inline style. If anything replaces that
-    // attribute (window resize or layout changes can do this), the overrides are
-    // lost, so reapply them now. The pass drops the records of its own
-    // writes, so this does not loop.
     styleObserver = new MutationObserver(function () { reapply(false); });
     styleObserver.observe(root, { attributes: true, attributeFilter: ["style"] });
-    // Only new stylesheets matter for the palette. Other head churn is ignored.
     new MutationObserver(function (records) {
       for (var i = 0; i < records.length; i++) {
         var nodes = records[i].addedNodes;
@@ -1097,8 +955,6 @@
       }
     }).observe(document.head, { childList: true });
     window.addEventListener("load", function () { reapply(true); });
-    // F12 splits the window into two Discord clients side by side. Rust only
-    // acts on the first split, so later presses are ignored there.
     document.addEventListener("keydown", function (e) {
       if (e.key !== "F12") return;
       e.preventDefault();

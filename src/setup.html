@@ -22,7 +22,6 @@
     user-select: none; -webkit-user-select: none; cursor: default;
     transition: background 0.6s ease;
   }
-  /* Liquid glass backdrop: drifting colour blobs that the glass refracts. */
   .wallpaper { position: fixed; inset: 0; overflow: hidden; z-index: 0; }
   .blob {
     position: absolute; width: 46vw; height: 46vw; border-radius: 50%;
@@ -68,7 +67,6 @@
     -webkit-backdrop-filter: blur(28px) saturate(1.6);
   }
 
-  /* Circular nebula logo, drawn in CSS: a swirling gas cloud with stars. */
   .orb {
     width: 210px; height: 210px; border-radius: 50%; position: relative;
     background:
@@ -95,7 +93,6 @@
   h1 { margin: 22px 0 4px; font-size: 30px; font-weight: 700; letter-spacing: 0.5px; }
   .sub { color: var(--muted); margin: 0 0 28px; }
 
-  /* Hold-to-begin button. The ring fills while the mouse is held. */
   .hold {
     all: unset; position: relative; cursor: pointer;
     min-width: 220px; padding: 16px 40px; border-radius: 18px; text-align: center;
@@ -130,7 +127,6 @@
   select option { background: #15112e; color: #ede9ff; }
   .row-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); }
 
-  /* Settings screen */
   .settings { width: min(560px, 100%); padding: 26px 28px; max-height: 100%; overflow: auto; }
   .settings h2 { margin: 0 0 4px; font-size: 22px; }
   .section-title { font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); margin: 20px 0 8px; }
@@ -165,7 +161,6 @@
   .done-title { font-size: 26px; font-weight: 700; margin: 18px 0 6px; }
   .done-text { color: var(--muted); max-width: 380px; text-align: center; margin: 0 0 26px; }
   .begin { min-width: 240px; }
-  /* The final screen grows when Dev Tools is open, so it can scroll. */
   #s3 { overflow-y: auto; justify-content: safe center; }
 </style>
 </head>
@@ -180,7 +175,6 @@
   <button id="btn-close" title="Close">&#10005;</button>
 </div>
 
-<!-- Screen 1: logo, hold to begin, dev tools -->
 <section class="screen active" id="s1">
   <div class="orb" aria-hidden="true"></div>
   <h1>Nebula</h1>
@@ -189,7 +183,6 @@
   <div class="hint" id="holdHint">Hold for 2 seconds</div>
 </section>
 
-<!-- Screen 2: settings -->
 <section class="screen" id="s2">
   <div class="glass settings">
     <h2>Make it yours</h2>
@@ -209,7 +202,6 @@
   </div>
 </section>
 
-<!-- Screen 3: final begin -->
 <section class="screen" id="s3">
   <div class="orb" style="width:150px;height:150px" aria-hidden="true"></div>
   <div class="done-title">You're all set</div>
@@ -236,7 +228,6 @@
   <div id="err"></div>
 </section>
 
-<!-- Screen 4: installed. Close opens the installed copy and closes this one. -->
 <section class="screen" id="s4">
   <div class="orb" style="width:150px;height:150px" aria-hidden="true"></div>
   <div class="done-title">Nebula is installed</div>
@@ -279,7 +270,6 @@
     document.body.style.background = t.bg;
   }
 
-  // Theme checkboxes: one can be on at a time.
   var themeBox = $("themes");
   THEMES.forEach(function (t, i) {
     var label = document.createElement("label");
@@ -301,12 +291,10 @@
     THEMES.forEach(function (t) { if (t.id === id) setTheme(t); });
   });
 
-  // Dev Tools: custom folder field appears only for "Custom folder".
   $("loc").addEventListener("change", function () {
     $("customDir").style.display = this.value === "custom" ? "block" : "none";
   });
 
-  // Hold-to-begin: the fill grows while the mouse is held; letting go early resets it.
   var holdBtn = $("holdBtn"), fill = $("fill"), holdStart = 0, raf = 0, holding = false;
   function tick(now) {
     var p = Math.min(1, (now - holdStart) / HOLD_MS);
@@ -353,7 +341,6 @@
     send("setup:finish:" + JSON.stringify(payload));
   });
 
-  // Called by Rust once Nebula is copied, the shortcuts are made and the old copies are removed.
   window.__nebulaSetupDone = function (dir) {
     $("installedAt").textContent = "Installed to " + dir;
     show(4, true);
@@ -363,8 +350,6 @@
     send("setup:close");
   });
 
-  // Called by Rust if installing failed. The user can fix the choice and try again.
-  // show() clears the error line, so the screen changes first and the message is set after.
   window.__nebulaSetupError = function (message) {
     show(3);
     $("finish").disabled = false;
@@ -372,12 +357,10 @@
     $("err").textContent = message;
   };
 
-  // Title bar: drag moves the window; the buttons minimize or close it.
   $("drag").addEventListener("mousedown", function (e) { if (e.detail === 1) send("drag"); });
   $("btn-min").addEventListener("click", function () { send("minimize"); });
   $("btn-close").addEventListener("click", function () { send("close"); });
 
-  // Rust sets the default folder and the logo through this object before the page runs.
   var cfg = window.__nebulaSetup || {};
   if (cfg.dir) $("customDir").placeholder = cfg.dir;
   send("setup:ready");})();

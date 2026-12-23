@@ -1,11 +1,3 @@
-//! Checks GitHub for a newer Nebula release and, with the user's consent,
-//! replaces the running executable with it.
-//!
-//! The check runs in the background once the window is up. If a newer release
-//! exists, a Yes/No prompt is shown. On Yes, the release's `Nebula.exe` is
-//! downloaded and checked against the SHA-256 digest GitHub publishes for it,
-//! then staged in `%APPDATA%\Nebula\update`. The event loop swaps it in for the
-//! running executable and starts the new one.
 
 use std::{
     fs,
@@ -27,7 +19,6 @@ const MAX_JSON_BYTES: u64 = 1024 * 1024;
 const MAX_EXE_BYTES: u64 = 64 * 1024 * 1024;
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const STAGED_NAME: &str = "Nebula.exe";
-// The previous executable, moved aside during an update. Deleted on next launch.
 const OLD_NAME: &str = "Nebula.old.exe";
 
 pub struct Release {
@@ -53,7 +44,6 @@ fn get(agent: &ureq::Agent, url: &str, accept: &str) -> Result<ureq::Response, S
         .map_err(|e| format!("request failed ({url}): {e}"))
 }
 
-// Parses "v1.2.3" or "1.2.3". Anything else (pre-releases, partial versions) is None.
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     let text = text.trim();
     let text = text.strip_prefix('v').unwrap_or(text);
@@ -67,7 +57,6 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     }
 }
 
-/// True only when both versions parse and `latest` is strictly newer.
 pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!(
         (parse_version(latest), parse_version(current)),
@@ -75,7 +64,6 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     )
 }
 
-/// Returns the latest release if it is newer than this build, otherwise `None`.
 pub fn latest_release() -> Result<Option<Release>, String> {
     let agent = agent()?;
     let release: Value = serde_json::from_reader(
@@ -110,8 +98,6 @@ pub fn latest_release() -> Result<Option<Release>, String> {
     }))
 }
 
-/// Downloads the release and stages it. Returns the staged path only if the
-/// bytes match the published digest.
 fn download(agent: &ureq::Agent, release: &Release, data_dir: &Path) -> Result<PathBuf, String> {
     let dir = data_dir.join("update");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create update folder: {e}"))?;
@@ -138,9 +124,6 @@ fn download(agent: &ureq::Agent, release: &Release, data_dir: &Path) -> Result<P
     Ok(staged)
 }
 
-/// Replaces the running executable with the staged one and returns its path,
-/// so the caller can start it. On Windows a running .exe can be renamed but
-/// not overwritten, so the current file is moved aside first.
 pub fn install(data_dir: &Path) -> Result<PathBuf, String> {
     let staged = data_dir.join("update").join(STAGED_NAME);
     if !staged.is_file() {
@@ -160,7 +143,6 @@ pub fn install(data_dir: &Path) -> Result<PathBuf, String> {
     Ok(current)
 }
 
-/// Deletes the executable left behind by the last update, if it is no longer locked.
 pub fn remove_leftover() {
     if let Some(dir) = std::env::current_exe()
         .ok()
@@ -170,10 +152,7 @@ pub fn remove_leftover() {
     }
 }
 
-/// Runs the check on a background thread. If a newer release exists the user
-/// is asked; on Yes the update is staged and `ready_msg` is sent to the event loop.
 pub fn spawn_check(data_dir: PathBuf, proxy: EventLoopProxy<String>, ready_msg: &'static str) {
-    // A debug build must not replace the developer's executable.
     if cfg!(debug_assertions) {
         return;
     }
@@ -209,11 +188,9 @@ fn message_box(text: &str, flags: u32) -> i32 {
 
     let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let title: Vec<u16> = "Nebula".encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: both buffers are NUL-terminated and live for the duration of the call.
     unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), flags) }
 }
 
-/// Shows a Yes/No prompt. Returns true only if the user clicked Yes.
 #[cfg(target_os = "windows")]
 fn ask_yes_no(text: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{

@@ -48,7 +48,7 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
 - Discord (`discord.com`, `discordapp.com` and subdomains) stays inside the Nebula window.
 - Other web links open in your default browser.
 - Vencord is injected only on Discord pages. To start Nebula without it, create
-  `%APPDATA%\Nebula\no-vencord`.
+  `%APPDATA%\Nebula\user-data.txt` with the line `no-vencord=yes`.
 - Discord itself is the live web app at `discord.com/app`, so it is always current.
 - Vencord updates itself. On each launch Nebula checks Vencord's `devbuild` GitHub
   release. A new build is downloaded in the background, each file is checked against
@@ -74,13 +74,13 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
   window. Weather comes from [Open-Meteo](https://open-meteo.com) and the approximate
   location from [ipapi.co](https://ipapi.co) (looked up from your IP address, refreshed
   every 30 minutes). Nebula does not read or send anything else for the dock. The choice
-  is saved to `%APPDATA%\Nebula\dock.txt`.
+  is saved to `%APPDATA%\Nebula\user-data.txt`.
 - **Liquid glass** (Look section of the settings menu, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
   accounts menus and the right dock get a blurred body, a light top edge and larger
   corners. Discord's main surfaces become slightly translucent over a slowly moving
   colour layer. Turning it off restores the solid look. The choice is saved to
-  `%APPDATA%\Nebula\glass.txt`.
+  `%APPDATA%\Nebula\user-data.txt`.
 - The theme also reaches the right dock, signed in or not: the page sends the theme's
   colours and the glass choice to Nebula on every change, and the dock follows them.
 - Button hover/press transitions are disabled in the injected stylesheet.
@@ -104,12 +104,12 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
   - **Cursor:** System (Windows' own pointer, the default), or one of four custom
     pointers: Cross, Dot, Ring or Corners. The custom pointers are white with
     `mix-blend-mode: difference`, so each one shows the inverse of the colour beneath
-    it. The choice is saved to `%APPDATA%\Nebula\cursor.txt`.
+    it. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
   - **Power:** "Slow to 10 FPS when tabbed out", on by default. While the Nebula
     window is hidden or not focused, animation frames run 10 times a second instead of
     at the display rate, which cuts background CPU and GPU use. Turn it off to keep
     full frame rate in the background. The choice is saved to
-    `%APPDATA%\Nebula\throttle.txt`.
+    `%APPDATA%\Nebula\user-data.txt`.
 - An account button (person icon) sits in the top-right title bar. It opens a
   dropdown of saved accounts. To add one, enter a name, email and password and press
   Save. To switch, click the account: Nebula signs out the current session and opens
@@ -120,9 +120,11 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
   DPAPI so only your Windows user can read them. Passwords are never sent back to
   the page. Anyone with access to your Windows account can decrypt them, so only
   save accounts you control.
-- The chosen theme is saved to `%APPDATA%\Nebula\theme.txt`. The custom theme's two
-  colors are saved to `%APPDATA%\Nebula\custom-theme.txt`. The webview has no
-  localStorage, so both files are read at startup and injected before the page loads.
+- The chosen theme and the custom theme's two colors are saved in
+  `%APPDATA%\Nebula\user-data.txt`, one `key=value` line each (with the other settings:
+  cursor, dock, glass, low-power mode and setup progress). Older versions kept these in
+  separate files; they are moved into `user-data.txt` the first time this version starts.
+  The webview has no localStorage, so the values are read at startup and injected before the page loads.
   The window and webview use the theme's background color until Discord paints, so
   startup never shows a white screen.
 - The client recolors only when Discord's theme class actually changes or a new

@@ -1,8 +1,3 @@
-// Saved Discord accounts: a display name, the login email and the password.
-// The list is stored in %APPDATA%\Nebula\accounts.dat, encrypted with Windows
-// DPAPI so only the same Windows user can read it. Passwords are never sent
-// back to the page. The page only receives them in a switch, which fills in
-// Discord's own login form.
 
 use std::{
     fs, io,
@@ -25,7 +20,6 @@ pub struct Account {
     pub password: String,
 }
 
-// Messages from the Discord page (src/chrome.js), sent as JSON with an "op".
 #[derive(Debug, PartialEq)]
 pub enum Request {
     List,
@@ -40,7 +34,6 @@ pub enum Request {
     Switch {
         id: String,
     },
-    // Sent by the page when Discord's login form is showing.
     LoginPage,
 }
 
@@ -61,7 +54,6 @@ pub fn parse_request(msg: &str) -> Option<Request> {
     }
 }
 
-// Adds an account, or updates it if the email is already saved. Returns the id.
 pub fn add(
     accounts: &mut Vec<Account>,
     name: &str,
@@ -107,7 +99,6 @@ pub fn remove(accounts: &mut Vec<Account>, id: &str) -> bool {
     accounts.len() != before
 }
 
-// The account list as JSON without passwords, for the page.
 pub fn public_json(accounts: &[Account]) -> String {
     let list: Vec<Value> = accounts
         .iter()
@@ -145,7 +136,6 @@ pub fn save(path: &Path, accounts: &[Account]) -> io::Result<()> {
         .map(|a| json!({ "id": a.id, "name": a.name, "email": a.email, "password": a.password }))
         .collect();
     let plain = serde_json::to_vec(&Value::Array(list))?;
-    // Refuse to write tokens unencrypted.
     let blob = dpapi::protect(&plain)
         .ok_or_else(|| io::Error::other("could not encrypt the account list"))?;
     if let Some(dir) = path.parent() {
@@ -173,7 +163,6 @@ mod dpapi {
         run(data, false)
     }
 
-    // Encrypts or decrypts for the current Windows user, with no UI prompt.
     fn run(data: &[u8], protect: bool) -> Option<Vec<u8>> {
         let input = CRYPT_INTEGER_BLOB {
             cbData: u32::try_from(data.len()).ok()?,
@@ -216,7 +205,6 @@ mod dpapi {
     }
 }
 
-// Without DPAPI nothing is stored, so tokens are never written in plain text.
 #[cfg(not(windows))]
 mod dpapi {
     pub fn protect(_: &[u8]) -> Option<Vec<u8>> {
