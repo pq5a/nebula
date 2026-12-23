@@ -188,11 +188,12 @@
   // ambient colour layer shows through them.
   // Both naming schemes Discord has used for its surface colours.
   var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
-  // The current user comes from Discord's own user store, found through its
-  // webpack chunk. It is looked up once. Null means it could not be found.
-  var cachedUser = null;
-  function currentUser() {
-    if (cachedUser) return cachedUser;
+  // The user store is found once through Discord's webpack chunk, and the store
+  // itself is kept. The signed-in user is read from it on every check, so a
+  // logout or a switch to another account is picked up. Null means no store yet.
+  var userStore = null;
+  function findUserStore() {
+    if (userStore) return userStore;
     try {
       var chunk = window.webpackChunkdiscord_app;
       if (!chunk) return null;
@@ -204,16 +205,22 @@
           var ex = mods[k] && mods[k].exports;
           if (!ex) continue;
           var store = ex.default && ex.default.getCurrentUser ? ex.default : ex.getCurrentUser ? ex : null;
-          if (!store) continue;
-          var user = store.getCurrentUser();
-          if (user && user.id) {
-            cachedUser = user;
-            return user;
-          }
+          if (store) { userStore = store; return store; }
         } catch (e) { /* skip modules that throw on access */ }
       }
-    } catch (e) { /* no store: the panel fallback is used */ }
+    } catch (e) { /* no store yet: the panel fallback is used */ }
     return null;
+  }
+  // Returns the signed-in user, or null when nobody is signed in.
+  function currentUser() {
+    var store = findUserStore();
+    if (!store) return null;
+    try {
+      var user = store.getCurrentUser();
+      return user && user.id ? user : null;
+    } catch (e) {
+      return null;
+    }
   }
   // Discord IDs are snowflakes: the top bits hold the creation time in milliseconds
   // since 1 Jan 2015. So the date an account was made can be read from its ID.
@@ -234,6 +241,16 @@
       name = user.globalName || user.username || "";
       username = user.username || "";
       id = user.id;
+    }
+    // Signed out: the login page, or a store that is loaded but holds no user.
+    // Before Discord has loaded there is no store yet, so nothing is reported.
+    var loggedOut = location.pathname.indexOf("/login") === 0 || (!user && !!findUserStore());
+    if (!user && !panel && !loggedOut) return null;
+    if (!user && loggedOut) {
+      return {
+        name: "N/A", username: "", id: "", joined: "", avatar: "", status: "Signed out",
+        accent: current.accent, bg: current.bg
+      };
     }
     if (panel) {
       var img = panel.querySelector('img[class*="avatar"]') || panel.querySelector("img");
