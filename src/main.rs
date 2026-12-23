@@ -51,6 +51,9 @@ const DOCK_PROFILE: &str = "dock";
 const SPLIT_REQUEST: &str = "split";
 const SPLIT_GAP: u32 = 2;
 const RIGHT_PANE_PROFILE: &str = "right-pane";
+const DOCK_ORDER_PREFIX: &str = "dock-order:";
+/// Sent by the Discord page once it has fully loaded (`pane0|app:ready`).
+const APP_READY: &str = "app:ready";
 
 const IN_APP_HOSTS: [&str; 2] = ["discord.com", "discordapp.com"];
 
@@ -140,6 +143,43 @@ fn saved_cursor(data_dir: &Path) -> &'static str {
     parse_cursor(&userdata::get(data_dir, "cursor").unwrap_or_default()).unwrap_or("system")
 }
 
+/// Solid colours for the Discord home (DM) button. "default" leaves Discord's own logo.
+const HOME_COLORS: [&str; 11] = [
+    "default", "blue", "red", "green", "purple", "orange", "pink", "teal", "yellow", "white", "black",
+];
+
+fn parse_home(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    HOME_COLORS.iter().copied().find(|id| *id == text)
+}
+
+fn saved_home(data_dir: &Path) -> &'static str {
+    parse_home(&userdata::get(data_dir, "home-color").unwrap_or_default()).unwrap_or("default")
+}
+
+/// Startup script for the dock: the saved cursor and card order.
+fn dock_scripts(data_dir: &Path) -> String {
+    let order = serde_json::to_string(&dock::saved_order(data_dir)).unwrap_or_else(|_| "[]".into());
+    format!(
+        "window.__nebulaCursor = \"{}\";\nwindow.__nebulaDockOrder = {order};",
+        saved_cursor(data_dir)
+    )
+}
+
+fn show_update_prompt(panes: &[WebView], version: &str) {
+    if let Some(view) = panes.first() {
+        let json = json!({ "version": version, "current": env!("CARGO_PKG_VERSION") });
+        let _ = view.evaluate_script(&format!("window.__nebulaUpdate && window.__nebulaUpdate({json});"));
+    }
+}
+
+fn show_update_error(panes: &[WebView], text: &str) {
+    if let Some(view) = panes.first() {
+        let text = serde_json::to_string(text).unwrap_or_else(|_| "\"Update failed.\"".into());
+        let _ = view.evaluate_script(&format!("window.__nebulaUpdateError && window.__nebulaUpdateError({text});"));
+    }
+}
+
 fn pane_message(pane: usize, body: &str) -> String {
     format!("pane{pane}|{body}")
 }
@@ -202,13 +242,22 @@ fn open_dock(
     proxy: EventLoopProxy<String>,
 ) -> wry::Result<(WebContext, WebView)> {
     let mut context = WebContext::new(Some(data_dir.join(DOCK_PROFILE)));
+    let save_dir = data_dir.to_path_buf();
     let webview = WebViewBuilder::with_web_context(&mut context)
         .with_html(dock::HTML)
         .with_bounds(dock_rect(window))
         .with_background_color(background)
+        .with_initialization_script(&dock_scripts(data_dir))
         .with_ipc_handler(move |req| {
-            if req.body().as_str() == DOCK_READY {
+            let body = req.body().as_str();
+            if body == DOCK_READY {
                 let _ = proxy.send_event(DOCK_READY.to_string());
+            } else if let Some(list) = body.strip_prefix(DOCK_ORDER_PREFIX) {
+                if let Some(order) = dock::parse_order(list) {
+                    if let Err(e) = dock::save_order(&save_dir, &order) {
+                        eprintln!("could not save the dock order: {e}");
+                    }
+                }
             }
         })
         .build_as_child(window)?;
@@ -261,8 +310,9 @@ fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
     let throttle = saved_throttle(data_dir);
     let cursor = saved_cursor(data_dir);
     let glass_on = glass::saved(data_dir);
+    let home = saved_home(data_dir);
     let chrome_script = format!(
-        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\nwindow.__nebulaDock = {dock_on};\nwindow.__nebulaGlass = {glass_on};\n{CHROME_SCRIPT}",
+        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\nwindow.__nebulaDock = {dock_on};\nwindow.__nebulaGlass = {glass_on};\nwindow.__nebulaHome = \"{home}\";\n{CHROME_SCRIPT}",
         themes::custom_json(custom.as_ref())
     );
     let mut scripts = vec![chrome_script];
@@ -384,7 +434,11 @@ fn main() -> wry::Result<()> {
     }
 
     updater::remove_leftover();
-    updater::spawn_check(data_dir.clone(), event_loop.create_proxy(), UPDATE_READY);
+    let (update_answer_tx, update_answer_rx) = std::sync::mpsc::channel::<bool>();
+    updater::spawn_check(data_dir.clone(), event_loop.create_proxy(), UPDATE_READY, update_answer_rx);
+    // The update prompt waits until the Discord page reports it has loaded.
+    let mut app_ready = false;
+    let mut update_version: Option<String> = None;
 
     let accounts_file = data_dir.join(accounts::FILE_NAME);
     let mut saved_accounts = accounts::load(&accounts_file);
@@ -447,9 +501,31 @@ fn main() -> wry::Result<()> {
                     if let Some(view) = &dock_view {
                         show_weather(view, json);
                     }
+                } else if let Some(version) = msg.strip_prefix(updater::FOUND_PREFIX) {
+                    update_version = Some(version.to_string());
+                    if app_ready {
+                        show_update_prompt(&panes, version);
+                    }
+                } else if let Some(text) = msg.strip_prefix(updater::FAILED_PREFIX) {
+                    show_update_error(&panes, text);
                 } else if let Some((pane, msg)) = split_pane_message(&msg) {
                     if msg == "setup:ready" {
                         eprintln!("setup page loaded");
+                    } else if msg == APP_READY && pane == 0 {
+                        app_ready = true;
+                        if let Some(version) = &update_version {
+                            show_update_prompt(&panes, version);
+                        }
+                    } else if msg == "update:yes" {
+                        let _ = update_answer_tx.send(true);
+                    } else if msg == "update:no" {
+                        let _ = update_answer_tx.send(false);
+                    } else if let Some(id) = msg.strip_prefix("home:") {
+                        if let Some(id) = parse_home(id) {
+                            if let Err(e) = userdata::set(&data_dir, "home-color", id) {
+                                eprintln!("could not save the home colour: {e}");
+                            }
+                        }
                     } else if msg == "wipe:all" {
                         for view in &panes {
                             let _ = view.clear_all_browsing_data();
@@ -457,10 +533,17 @@ fn main() -> wry::Result<()> {
                         if let Some(view) = &dock_view {
                             let _ = view.clear_all_browsing_data();
                         }
-                        match wipe::start(&data_dir) {
-                            Ok(()) => *control_flow = ControlFlow::Exit,
-                            Err(e) => updater::show_error(&format!("Nebula could not wipe its data: {e}")),
+                        match wipe::command(&data_dir) {
+                            Ok(cmd) => {
+                                if let Some(view) = panes.first() {
+                                    let text = serde_json::to_string(&cmd).unwrap_or_else(|_| "\"\"".into());
+                                    let _ = view.evaluate_script(&format!("window.__nebulaWipeReady && window.__nebulaWipeReady({text});"));
+                                }
+                            }
+                            Err(e) => updater::show_error(&format!("Nebula could not prepare the wipe: {e}")),
                         }
+                    } else if msg == "wipe:close" {
+                        *control_flow = ControlFlow::Exit;
                     } else if msg == "setup:restart" && !in_setup {
                         match setup::reopen(&data_dir) {
                             Ok(()) => {
@@ -543,6 +626,11 @@ fn main() -> wry::Result<()> {
                         if let Some(id) = parse_cursor(id) {
                             if let Err(e) = userdata::set(&data_dir, "cursor", id) {
                                 eprintln!("could not save cursor: {e}");
+                            }
+                            if let Some(view) = &dock_view {
+                                let _ = view.evaluate_script(&format!(
+                                    "window.__nebulaSetCursor && window.__nebulaSetCursor(\"{id}\");"
+                                ));
                             }
                         }
                     } else if let Some(value) = msg.strip_prefix("dock:") {
@@ -724,6 +812,15 @@ mod tests {
         assert_eq!(parse_cursor("Cross"), None);
         assert_eq!(parse_cursor("../evil"), None);
         assert_eq!(parse_cursor(""), None);
+    }
+
+    #[test]
+    fn only_known_home_colours_are_accepted() {
+        assert_eq!(super::parse_home("blue"), Some("blue"));
+        assert_eq!(super::parse_home("default\n"), Some("default"));
+        assert_eq!(super::parse_home("#ff0000"), None);
+        assert_eq!(super::parse_home("blue\";alert(1)//"), None);
+        assert_eq!(super::parse_home(""), None);
     }
 
     #[test]

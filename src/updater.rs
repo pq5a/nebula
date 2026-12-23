@@ -3,7 +3,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{mpsc::Receiver, Arc},
     time::Duration,
 };
 
@@ -152,7 +152,20 @@ pub fn remove_leftover() {
     }
 }
 
-pub fn spawn_check(data_dir: PathBuf, proxy: EventLoopProxy<String>, ready_msg: &'static str) {
+/// Sent to the event loop once a newer release is found: `internal:update-found:<version>`.
+pub const FOUND_PREFIX: &str = "internal:update-found:";
+/// Sent to the event loop when the download or check fails: `internal:update-failed:<text>`.
+pub const FAILED_PREFIX: &str = "internal:update-failed:";
+
+/// Looks for a newer release in the background. When one exists it tells the
+/// event loop, then waits for the user's answer on `answers` (true = update).
+/// The page is shown the prompt once it has loaded, so nothing pops up early.
+pub fn spawn_check(
+    data_dir: PathBuf,
+    proxy: EventLoopProxy<String>,
+    ready_msg: &'static str,
+    answers: Receiver<bool>,
+) {
     if cfg!(debug_assertions) {
         return;
     }
@@ -165,49 +178,34 @@ pub fn spawn_check(data_dir: PathBuf, proxy: EventLoopProxy<String>, ready_msg: 
                 return;
             }
         };
-        let question = format!(
-            "Nebula {} is available (you have {}).\n\nUpdate now? Nebula will restart.",
-            release.version, CURRENT_VERSION
-        );
-        if !ask_yes_no(&question) {
+        if proxy
+            .send_event(format!("{FOUND_PREFIX}{}", release.version))
+            .is_err()
+        {
+            return;
+        }
+        if answers.recv() != Ok(true) {
             return;
         }
         match agent().and_then(|agent| download(&agent, &release, &data_dir)) {
             Ok(_) => {
                 let _ = proxy.send_event(ready_msg.to_owned());
             }
-            Err(e) => show_error(&format!("Nebula could not be updated: {e}")),
+            Err(e) => {
+                let _ = proxy.send_event(format!("{FAILED_PREFIX}{e}"));
+            }
         }
     });
 }
 
 #[cfg(target_os = "windows")]
-fn message_box(text: &str, flags: u32) -> i32 {
+pub fn show_error(text: &str) {
     use std::ptr::null_mut;
-    use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST};
 
     let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let title: Vec<u16> = "Nebula".encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), flags) }
-}
-
-#[cfg(target_os = "windows")]
-fn ask_yes_no(text: &str) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
-    };
-    message_box(text, MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDYES
-}
-
-#[cfg(target_os = "windows")]
-pub fn show_error(text: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_TOPMOST};
-    message_box(text, MB_OK | MB_ICONERROR | MB_TOPMOST);
-}
-
-#[cfg(not(target_os = "windows"))]
-fn ask_yes_no(_text: &str) -> bool {
-    false
+    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST) };
 }
 
 #[cfg(not(target_os = "windows"))]

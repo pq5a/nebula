@@ -128,7 +128,48 @@
     "html.nb-glass #nb-menu .nb-cur { border-radius:12px; }",
     "html.nb-glass #nb-menu .nb-cur.active { background:rgba(255,255,255,.08); }",
     "html.nb-glass #nb-menu .nb-toggle, html.nb-glass #nb-menu .nb-toggle:checked { box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }",
-    "html.nb-glass #nb-menu .nb-save, html.nb-glass #nb-accounts .nb-acc-save { box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px color-mix(in srgb, var(--nb-accent) 45%, transparent); }"
+    "html.nb-glass #nb-menu .nb-save, html.nb-glass #nb-accounts .nb-acc-save { box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px color-mix(in srgb, var(--nb-accent) 45%, transparent); }",
+    "@keyframes nb-sweep { from { transform:translateX(-100%); } to { transform:translateX(260%); } }",
+    /* Liquid glass buttons: a frosted pill with a bright top edge, like the Profile example. */
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn { position:relative; flex-shrink:0; overflow:hidden; isolation:isolate; color:var(--nb-text); background:linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 55%, rgba(255,255,255,.07)), color-mix(in srgb, var(--nb-panel) 70%, rgba(12,9,30,.9)); border:1px solid rgba(255,255,255,.2); border-radius:12px; -webkit-backdrop-filter:blur(16px) saturate(175%); backdrop-filter:blur(16px) saturate(175%); box-shadow:inset 0 1px 0 rgba(255,255,255,.42), inset 0 -1px 0 rgba(255,255,255,.05), 0 6px 16px rgba(0,0,0,.3); transition:transform .12s ease, box-shadow .2s ease, filter .2s ease; }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn::before { content:''; position:absolute; inset:0; z-index:-1; border-radius:inherit; pointer-events:none; background:radial-gradient(140px circle at var(--mx, 50%) var(--my, 0%), rgba(255,255,255,.38), rgba(255,255,255,0) 62%); opacity:0; transition:opacity .25s ease; }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:hover { filter:brightness(1.1); box-shadow:inset 0 1px 0 rgba(255,255,255,.62), inset 0 -1px 0 rgba(255,255,255,.08), 0 8px 22px rgba(0,0,0,.36), 0 0 0 1px color-mix(in srgb, var(--nb-accent) 40%, transparent); }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:hover::before { opacity:1; }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:active { transform:scale(.97); }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-primary { color:#0b0716; font-weight:700; background:linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,.08) 60%, rgba(255,255,255,.12)), var(--nb-accent); border-color:rgba(255,255,255,.4); box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 4px 16px color-mix(in srgb, var(--nb-accent) 45%, transparent); }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-danger { color:#fff; background:linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,.03) 60%), rgba(255,70,105,.55); border-color:rgba(255,160,180,.35); }",
+    ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:disabled { opacity:.6; cursor:default; transform:none; }",
+    /* Home (DM) button colour */
+    "html.nb-home [data-list-item-id=\"guildsnav___home\"] :is(div, a):has(> svg), html.nb-home a[href=\"/channels/@me\"]:has(> svg) { background:var(--nb-home) !important; border-radius:16px !important; }",
+    "html.nb-home [data-list-item-id=\"guildsnav___home\"] svg, html.nb-home a[href=\"/channels/@me\"] svg { color:var(--nb-home-fg) !important; fill:var(--nb-home-fg) !important; }",
+    "#nb-menu .nb-m-homes { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; padding:0 12px 10px; }",
+    "#nb-menu .nb-wipe-cmd { display:flex; flex-direction:column; gap:8px; margin:0 14px 12px; font-size:12px; }",
+    "#nb-menu .nb-wipe-cmd[hidden] { display:none; }",
+    "#nb-menu .nb-cmd-box { display:flex; align-items:center; gap:8px; padding:8px; border-radius:10px; background:rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.1); }",
+    "#nb-menu .nb-cmd-text { flex:1; min-width:0; max-height:96px; overflow:auto; font:11px/1.4 Consolas, monospace; white-space:pre-wrap; word-break:break-all; color:var(--nb-text); user-select:text; }",
+    "#nb-menu .nb-copy { padding:6px 10px; font-size:11.5px; }",
+    "#nb-menu .nb-close-app { display:block; margin:0; padding:8px 12px; font-size:12px; text-align:center; }",
+    "#nb-menu .nb-home-sw { all:unset; box-sizing:border-box; cursor:pointer; height:26px; border-radius:9px; background:var(--sw); box-shadow:inset 0 0 0 1px rgba(255,255,255,.2); transition:transform .12s ease; }",
+    "#nb-menu .nb-home-sw:hover { transform:scale(1.08); }",
+    "#nb-menu .nb-home-sw.active { box-shadow:0 0 0 2px var(--nb-panel), 0 0 0 4px var(--nb-accent); }",
+    "#nb-menu .nb-home-sw.nb-home-def { background:conic-gradient(#5865f2 0 25%, #ed4245 0 50%, #23a55a 0 75%, #faa61a 0); }",
+    /* Update prompt */
+    "#nb-update { position:fixed; inset:0; z-index:2147483645; display:none; align-items:center; justify-content:center; background:rgba(5,4,15,.42); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); font:13px/1.45 'Segoe UI Variable','Segoe UI',sans-serif; color:var(--nb-text); }",
+    "#nb-update.open { display:flex; animation:nb-fade .18s ease-out; }",
+    "@keyframes nb-fade { from { opacity:0; } to { opacity:1; } }",
+    "@keyframes nb-pop { from { opacity:0; transform:translateY(12px) scale(.96); } to { opacity:1; transform:none; } }",
+    "#nb-update .nb-u-card { width:352px; padding:22px 22px 18px; border-radius:24px; background:linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,.04)), color-mix(in srgb, var(--nb-panel) 84%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid rgba(255,255,255,.24); box-shadow:0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.35); animation:nb-pop .28s cubic-bezier(.2,.8,.2,1); }",
+    "#nb-update .nb-u-badge { width:44px; height:44px; border-radius:14px; display:grid; place-items:center; background:var(--nb-accent); color:#0b0716; box-shadow:0 8px 20px color-mix(in srgb, var(--nb-accent) 40%, transparent); }",
+    "#nb-update .nb-u-badge svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }",
+    "#nb-update .nb-u-title { margin-top:14px; font-size:17px; font-weight:700; }",
+    "#nb-update .nb-u-sub { margin-top:5px; color:var(--nb-muted); font-size:12.5px; }",
+    "#nb-update .nb-u-error { margin-top:8px; color:#fca5a5; font-size:12px; }",
+    "#nb-update .nb-u-bar { display:none; height:4px; margin-top:14px; border-radius:4px; background:rgba(255,255,255,.1); overflow:hidden; }",
+    "#nb-update.busy .nb-u-bar { display:block; }",
+    "#nb-update .nb-u-bar::after { content:''; display:block; width:40%; height:100%; border-radius:4px; background:var(--nb-accent); animation:nb-sweep 1.1s ease-in-out infinite; }",
+    "#nb-update .nb-u-row { display:flex; gap:8px; margin-top:18px; }",
+    "#nb-update .nb-u-row .nb-gbtn { flex:1; padding:9px 12px; font-weight:600; font-size:12.5px; text-align:center; cursor:pointer; }",
+    "#nb-update .nb-u-row .nb-gbtn:disabled { cursor:default; }"
   ]).join("\n");
 
   var ICON = {
@@ -387,7 +428,9 @@
       if (!c) return;
       var hsl = rgbToHsl(c[0], c[1], c[2]);
       var h = hsl[0], s = hsl[1], l = hsl[2];
-      if (s > 30 && h >= 195 && h <= 265) h = theme.accentHue;
+      // Blue, violet and pink accents follow the theme, with enough saturation to read.
+      // Status colours (red, green, yellow) are left alone so they keep their meaning.
+      if (s > 30 && h >= 170 && h <= 300) { h = theme.accentHue; s = Math.max(s, 62); }
       else if (s <= 30) { h = theme.hue; s = theme.tint; }
       else return;
       if (l > 50) while (l < 100 && contrast(hslLum(h, s, l), surface) < 4.5) l += 0.5;
@@ -493,6 +536,123 @@
     });
     markCursors();
   }
+
+  // Discord home (DM) button colour. "default" keeps Discord's own logo.
+  var HOMES = [
+    { id: "default", name: "Discord logo" },
+    { id: "blue", name: "Blue", color: "#3b82f6", fg: "#ffffff" },
+    { id: "red", name: "Red", color: "#ef4444", fg: "#ffffff" },
+    { id: "green", name: "Green", color: "#22c55e", fg: "#ffffff" },
+    { id: "purple", name: "Purple", color: "#8b5cf6", fg: "#ffffff" },
+    { id: "orange", name: "Orange", color: "#f97316", fg: "#ffffff" },
+    { id: "pink", name: "Pink", color: "#ec4899", fg: "#ffffff" },
+    { id: "teal", name: "Teal", color: "#14b8a6", fg: "#ffffff" },
+    { id: "yellow", name: "Yellow", color: "#eab308", fg: "#111111" },
+    { id: "white", name: "White", color: "#f5f5f5", fg: "#111111" },
+    { id: "black", name: "Black", color: "#111111", fg: "#ffffff" }
+  ];
+  var homeId = window.__nebulaHome || "default";
+  var homeBox = null;
+
+  function homeById(id) {
+    return HOMES.filter(function (h) { return h.id === id; })[0] || HOMES[0];
+  }
+  function markHomes() {
+    if (!homeBox) return;
+    homeBox.querySelectorAll(".nb-home-sw").forEach(function (btn) {
+      var on = btn.dataset.id === homeId;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", String(on));
+    });
+  }
+  function applyHome(id) {
+    var h = homeById(id);
+    homeId = h.id;
+    if (h.color) {
+      root.style.setProperty("--nb-home", h.color);
+      root.style.setProperty("--nb-home-fg", h.fg);
+    }
+    root.classList.toggle("nb-home", !!h.color);
+    markHomes();
+  }
+  function renderHomes() {
+    homeBox.textContent = "";
+    HOMES.forEach(function (h) {
+      var btn = el("button", "nb-home-sw" + (h.color ? "" : " nb-home-def"));
+      btn.type = "button";
+      btn.setAttribute("role", "menuitemradio");
+      btn.dataset.id = h.id;
+      btn.title = h.name;
+      if (h.color) btn.style.setProperty("--sw", h.color);
+      homeBox.appendChild(btn);
+    });
+    markHomes();
+  }
+
+  // Update prompt, shown once the Discord page has loaded.
+  var updateEl = null;
+  function buildUpdate() {
+    var panel = el("div", "");
+    panel.id = "nb-update";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.innerHTML =
+      '<div class="nb-u-card">' +
+      '<div class="nb-u-badge"><svg viewBox="0 0 16 16"><path d="M8 2.5v7.6M4.9 7.1 8 10.2l3.1-3.1M3 13.5h10"/></svg></div>' +
+      '<div class="nb-u-title">Update available</div>' +
+      '<div class="nb-u-sub"></div>' +
+      '<div class="nb-u-error" hidden></div>' +
+      '<div class="nb-u-bar"></div>' +
+      '<div class="nb-u-row">' +
+      '<button class="nb-u-later nb-gbtn" type="button">Later</button>' +
+      '<button class="nb-u-now nb-gbtn nb-primary" type="button">Update now</button></div></div>';
+    document.body.appendChild(panel);
+
+    var sub = panel.querySelector(".nb-u-sub");
+    var err = panel.querySelector(".nb-u-error");
+    var now = panel.querySelector(".nb-u-now");
+    var later = panel.querySelector(".nb-u-later");
+
+    function setBusy(busy) {
+      panel.classList.toggle("busy", busy);
+      now.disabled = busy;
+      later.disabled = busy;
+    }
+    panel.setBusy = setBusy;
+    panel.setError = function (text) {
+      err.textContent = text || "";
+      err.hidden = !text;
+    };
+    panel.setText = function (text) { sub.textContent = text; };
+    later.addEventListener("click", function () {
+      if (later.disabled) return;
+      panel.classList.remove("open");
+      send("update:no");
+    });
+    now.addEventListener("click", function () {
+      if (now.disabled) return;
+      setBusy(true);
+      panel.setError("");
+      panel.setText("Downloading the new version. Nebula restarts when it is ready.");
+      send("update:yes");
+    });
+    return panel;
+  }
+  window.__nebulaUpdate = function (info) {
+    if (!updateEl) updateEl = buildUpdate();
+    updateEl.setBusy(false);
+    updateEl.setError("");
+    updateEl.setText("Nebula " + info.version + " is ready. You have " + info.current + ". Update now, or later.");
+    updateEl.classList.add("open");
+  };
+  window.__nebulaUpdateError = function (text) {
+    if (!updateEl) updateEl = buildUpdate();
+    updateEl.setBusy(false);
+    updateEl.setText("The update did not install. You can try again later.");
+    updateEl.setError(text);
+    updateEl.querySelector(".nb-u-now").textContent = "Try again";
+    updateEl.classList.add("open");
+  };
 
   var menu = null;
   var accountsPanel = null;
@@ -609,13 +769,14 @@
       '<div class="nb-m-custom">' +
       '<label class="nb-pick"><input class="nb-color nb-c-bg" type="color" title="Background">Background</label>' +
       '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
-      '<button class="nb-save" type="button">Save theme</button></div>' +
+      '<button class="nb-save nb-gbtn nb-primary" type="button">Save theme</button></div>' +
       '<p class="nb-m-hint">Pick two colours to preview them. Save keeps them.</p>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Look</div>' +
       '<label class="nb-m-row"><span>Liquid glass</span>' +
       '<input class="nb-toggle nb-glass-toggle" type="checkbox" role="switch"' + (glassOn ? " checked" : "") + "></label>" +
       '<p class="nb-m-hint">Frosted, see-through panels in your theme colours.</p>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Cursor</div><div class="nb-m-cursors"></div>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Discord home button</div><div class="nb-m-homes"></div>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Power</div>' +
       '<label class="nb-m-row"><span>Slow to 10 FPS when tabbed out</span>' +
       '<input class="nb-toggle nb-throttle-toggle" type="checkbox" role="switch"' + (throttleOn ? " checked" : "") + "></label>" +
@@ -625,24 +786,35 @@
       '<input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"' + (dockOn ? " checked" : "") + "></label>" +
       '<p class="nb-m-hint">A panel on the right side of the window.</p>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Setup</div>' +
-      '<button class="nb-restart" type="button">Restart set up</button>' +
+      '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
       '<div class="nb-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
-      '<div class="nb-confirm-btns"><button class="nb-yes" type="button">Yes</button><button class="nb-no" type="button">No</button></div></div>' +
+      '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>' +
       '<div class="nb-m-sep"></div><div class="nb-m-head">Data</div>' +
-      '<button class="nb-wipe" type="button">Wipe all data</button>' +
-      '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nebula closes when it is done, and nothing can be undone.</span>' +
-      '<div class="nb-confirm-btns"><button class="nb-wipe-yes" type="button">Wipe and close</button><button class="nb-wipe-no" type="button">Cancel</button></div></div>';
+      '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
+      '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
+      '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
+      '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
+      '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
+      '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>';
     document.body.appendChild(panel);
 
     listBox = panel.querySelector(".nb-m-list");
     pickBg = panel.querySelector(".nb-c-bg");
     pickAccent = panel.querySelector(".nb-c-accent");
     cursorBox = panel.querySelector(".nb-m-cursors");
+    homeBox = panel.querySelector(".nb-m-homes");
     renderOptions();
     syncPickers();
     renderCursors();
+    renderHomes();
 
     panel.addEventListener("click", function (e) {
+      var home = e.target.closest(".nb-home-sw");
+      if (home) {
+        applyHome(home.dataset.id);
+        send("home:" + homeId);
+        return;
+      }
       if (e.target.closest(".nb-wipe")) {
         panel.querySelector(".nb-wipe").hidden = true;
         panel.querySelector(".nb-wipe-confirm").hidden = false;
@@ -655,6 +827,14 @@
       }
       if (e.target.closest(".nb-wipe-yes")) {
         send("wipe:all");
+        return;
+      }
+      if (e.target.closest(".nb-copy")) {
+        copyText(panel.querySelector(".nb-cmd-text").textContent, e.target.closest(".nb-copy"));
+        return;
+      }
+      if (e.target.closest(".nb-close-app")) {
+        send("wipe:close");
         return;
       }
       if (e.target.closest(".nb-restart")) {
@@ -698,6 +878,39 @@
       reportProfile();
     });
     return panel;
+  }
+
+  // Shows the wipe command once Nebula has prepared it.
+  window.__nebulaWipeReady = function (command) {
+    var panel = document.getElementById("nb-menu");
+    if (!panel) return;
+    panel.querySelector(".nb-cmd-text").textContent = command;
+    panel.querySelector(".nb-wipe-confirm").hidden = true;
+    panel.querySelector(".nb-wipe-cmd").hidden = false;
+  };
+
+  function copyText(text, btn) {
+    function done(ok) {
+      btn.textContent = ok ? "Copied" : "Copy failed";
+      setTimeout(function () { btn.textContent = "Copy"; }, 1500);
+    }
+    function fallback() {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      area.remove();
+      done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+    } else {
+      fallback();
+    }
   }
 
   var accountList = [];
@@ -744,7 +957,7 @@
       '<div class="nb-acc-form"><input class="nb-in-name" type="text" maxlength="32" placeholder="Account name" spellcheck="false"></div>' +
       '<div class="nb-acc-form"><input class="nb-in-email" type="email" maxlength="254" placeholder="Email" spellcheck="false" autocomplete="off"></div>' +
       '<div class="nb-acc-form"><input class="nb-in-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off">' +
-      '<button class="nb-acc-save">Save</button></div><div class="nb-acc-error"></div></div>';
+      '<button class="nb-acc-save nb-gbtn nb-primary">Save</button></div><div class="nb-acc-error"></div></div>';
     document.body.appendChild(panel);
 
     var nameInput = panel.querySelector(".nb-in-name");
@@ -925,6 +1138,18 @@
     applyCursor(currentCursor, false);
     wireDismiss();
     root.setAttribute("data-nb-theme", current.id);
+    applyHome(homeId);
+    // Light follows the pointer across glass buttons.
+    document.addEventListener("pointermove", function (e) {
+      var btn = e.target.closest ? e.target.closest(".nb-gbtn") : null;
+      if (!btn) return;
+      var box = btn.getBoundingClientRect();
+      btn.style.setProperty("--mx", (e.clientX - box.left) + "px");
+      btn.style.setProperty("--my", (e.clientY - box.top) + "px");
+    }, { passive: true });
+    // Tells Nebula the page is fully loaded, so it can show the update prompt.
+    if (document.readyState === "complete") send("app:ready");
+    else window.addEventListener("load", function () { send("app:ready"); }, { once: true });
     var ambient = el("div", "");
     ambient.id = "nb-ambient";
     ambient.setAttribute("aria-hidden", "true");

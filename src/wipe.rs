@@ -1,7 +1,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use crate::{accounts, setup};
@@ -36,46 +35,52 @@ pub fn plan(data_dir: &Path) -> Result<Plan, String> {
     Ok(plan)
 }
 
-#[cfg(target_os = "windows")]
-pub fn start(data_dir: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
+/// Quotes one path for PowerShell as a single-quoted literal.
+fn quote(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "''"))
+}
 
+/// One PowerShell line that removes every path, each with -LiteralPath.
+pub fn build_command(paths: &[PathBuf]) -> String {
+    let list: Vec<String> = paths.iter().map(|p| quote(p)).collect();
+    format!(
+        "Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue",
+        list.join(",")
+    )
+}
+
+/// The command the user runs in an administrator PowerShell after closing Nebula.
+/// Covers Roaming and Local app data, the installed exe copies, shortcuts and folders.
+pub fn command(data_dir: &Path) -> Result<String, String> {
     let plan = plan(data_dir)?;
-    let join = |items: &[PathBuf]| {
-        items
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let script = r#"
-try { Wait-Process -Id ([int]$env:NEB_PID) -Timeout 60 -ErrorAction Stop } catch {}
-foreach ($p in ($env:NEB_PATHS -split "`n")) {
-  for ($i = 0; $i -lt 40 -and $p -and (Test-Path -LiteralPath $p); $i++) {
-    Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $p) { Start-Sleep -Milliseconds 300 }
-  }
-}
-foreach ($d in ($env:NEB_DIRS -split "`n")) {
-  if ($d -and (Test-Path -LiteralPath $d -PathType Container) -and -not (Get-ChildItem -LiteralPath $d -Force)) {
-    Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
-  }
-}
-"#;
-    Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", script])
-        .env("NEB_PID", std::process::id().to_string())
-        .env("NEB_PATHS", join(&plan.paths))
-        .env("NEB_DIRS", join(&plan.dirs))
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not start the wipe: {e}"))
+    let mut paths = plan.paths;
+    for var in ["APPDATA", "LOCALAPPDATA"] {
+        if let Some(base) = std::env::var_os(var) {
+            paths.push(PathBuf::from(base).join("Nebula"));
+        }
+    }
+    paths.extend(plan.dirs);
+    paths.sort();
+    paths.dedup();
+    Ok(build_command(&paths))
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn start(_data_dir: &Path) -> Result<(), String> {
-    Err("Wipe all data is only available on Windows.".into())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_quotes_paths_and_escapes_apostrophes() {
+        let cmd = build_command(&[PathBuf::from(r"C:\Users\O'Neil\AppData\Roaming\Nebula")]);
+        assert_eq!(
+            cmd,
+            r"Remove-Item -LiteralPath 'C:\Users\O''Neil\AppData\Roaming\Nebula' -Recurse -Force -ErrorAction SilentlyContinue"
+        );
+    }
+
+    #[test]
+    fn command_lists_every_path() {
+        let cmd = build_command(&[PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b c")]);
+        assert!(cmd.contains(r"'C:\a','C:\b c'"));
+    }
 }

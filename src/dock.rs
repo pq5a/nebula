@@ -34,6 +34,32 @@ pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
     userdata::set(data_dir, "dock", if on { "on" } else { "off" })
 }
 
+/// The dock cards, in their default top-to-bottom order.
+pub const CARDS: [&str; 3] = ["time", "weather", "discord"];
+
+/// Reads a card order like `weather,time,discord`. It must name every card exactly once.
+pub fn parse_order(text: &str) -> Option<Vec<&'static str>> {
+    let mut order: Vec<&'static str> = Vec::new();
+    for part in text.trim().split(',') {
+        let id = CARDS.iter().copied().find(|card| *card == part)?;
+        if order.contains(&id) {
+            return None;
+        }
+        order.push(id);
+    }
+    (order.len() == CARDS.len()).then_some(order)
+}
+
+pub fn saved_order(data_dir: &Path) -> Vec<&'static str> {
+    userdata::get(data_dir, "dock-order")
+        .and_then(|s| parse_order(&s))
+        .unwrap_or_else(|| CARDS.to_vec())
+}
+
+pub fn save_order(data_dir: &Path, order: &[&str]) -> io::Result<()> {
+    userdata::set(data_dir, "dock-order", &order.join(","))
+}
+
 pub fn clean_profile(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object()?;
@@ -130,6 +156,16 @@ mod tests {
         assert!(!parse("off"));
         assert!(!parse("garbage"));
         assert!(!parse(""));
+    }
+
+    #[test]
+    fn card_order_must_name_every_card_once() {
+        assert_eq!(parse_order("weather,time,discord\n"), Some(vec!["weather", "time", "discord"]));
+        assert_eq!(parse_order("time,time,discord"), None);
+        assert_eq!(parse_order("time,weather"), None);
+        assert_eq!(parse_order("time,weather,discord,x"), None);
+        assert_eq!(parse_order("time,weather,../evil"), None);
+        assert_eq!(parse_order(""), None);
     }
 
     #[test]
