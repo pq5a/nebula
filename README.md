@@ -6,7 +6,7 @@ with [Vencord](https://github.com/Vendicated/Vencord) injected into the page.
 
 ## Install
 
-1. Go to the Nebula website: [nebula-skin.netlify.app](https://nebula-skin.netlify.app)
+1. Go to the Nebula website: [nebula-client.space](https://nebula-client.space)
    and click the download button, or open the [latest release](https://github.com/pq5a/nebula/releases/latest)
    directly.
 2. Download `Nebula.exe` from the release and save it to a folder of your choice.
