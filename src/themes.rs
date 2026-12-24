@@ -1,4 +1,3 @@
-
 use std::{io, path::Path};
 
 use serde_json::{json, Value};
@@ -66,7 +65,12 @@ pub fn parse_palette(text: &str) -> Option<String> {
 
 fn hex_to_rgba(hex: &str) -> Option<RGBA> {
     let n = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
-    Some((((n >> 16) & 0xff) as u8, ((n >> 8) & 0xff) as u8, (n & 0xff) as u8, 255))
+    Some((
+        ((n >> 16) & 0xff) as u8,
+        ((n >> 8) & 0xff) as u8,
+        (n & 0xff) as u8,
+        255,
+    ))
 }
 
 pub fn parse_custom(text: &str) -> Option<Custom> {
@@ -84,13 +88,6 @@ pub fn saved_custom(data_dir: &Path) -> Option<Custom> {
 pub fn save_custom(data_dir: &Path, custom: &Custom) -> io::Result<()> {
     let text = json!({ "bg": custom.bg, "accent": custom.accent }).to_string();
     userdata::set(data_dir, "custom-theme", &text)
-}
-
-pub fn custom_json(custom: Option<&Custom>) -> String {
-    match custom {
-        Some(c) => json!({ "bg": c.bg, "accent": c.accent }).to_string(),
-        None => "null".to_owned(),
-    }
 }
 
 pub fn window_background(theme: &str, custom: Option<&Custom>) -> RGBA {
@@ -122,20 +119,22 @@ mod tests {
     fn custom_colors_must_be_hex() {
         assert_eq!(
             parse_custom(r##"{"bg":"#0D0A1F","accent":"#a78bfa"}"##),
-            Some(Custom { bg: "#0d0a1f".into(), accent: "#a78bfa".into() })
+            Some(Custom {
+                bg: "#0d0a1f".into(),
+                accent: "#a78bfa".into()
+            })
         );
         assert_eq!(parse_custom(r##"{"bg":"#0d0a1f"}"##), None);
         assert_eq!(parse_custom(r##"{"bg":"red","accent":"#a78bfa"}"##), None);
-        assert_eq!(parse_custom(r##"{"bg":"#0d0a1","accent":"#a78bfa"}"##), None);
-        assert_eq!(parse_custom(r##"{"bg":"#0d0a1f\";alert(1)//","accent":"#a78bfa"}"##), None);
+        assert_eq!(
+            parse_custom(r##"{"bg":"#0d0a1","accent":"#a78bfa"}"##),
+            None
+        );
+        assert_eq!(
+            parse_custom(r##"{"bg":"#0d0a1f\";alert(1)//","accent":"#a78bfa"}"##),
+            None
+        );
         assert_eq!(parse_custom("not json"), None);
-    }
-
-    #[test]
-    fn custom_json_is_always_a_valid_literal() {
-        assert_eq!(custom_json(None), "null");
-        let c = Custom { bg: "#000000".into(), accent: "#ffffff".into() };
-        assert_eq!(custom_json(Some(&c)), r##"{"accent":"#ffffff","bg":"#000000"}"##);
     }
 
     #[test]
@@ -144,15 +143,30 @@ mod tests {
             parse_palette(r##"{"accent":"#A78BFA","bg":"#0d0a1f","glass":true}"##),
             Some(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":true}"##.to_owned())
         );
-        assert_eq!(parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f"}"##), None);
-        assert_eq!(parse_palette(r##"{"accent":"red","bg":"#0d0a1f","glass":false}"##), None);
-        assert_eq!(parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":"yes"}"##), None);
+        assert_eq!(
+            parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f"}"##),
+            None
+        );
+        assert_eq!(
+            parse_palette(r##"{"accent":"red","bg":"#0d0a1f","glass":false}"##),
+            None
+        );
+        assert_eq!(
+            parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":"yes"}"##),
+            None
+        );
     }
 
     #[test]
     fn window_background_follows_the_theme() {
-        let c = Custom { bg: "#102030".into(), accent: "#ffffff".into() };
-        assert_eq!(window_background("custom", Some(&c)), (0x10, 0x20, 0x30, 255));
+        let c = Custom {
+            bg: "#102030".into(),
+            accent: "#ffffff".into(),
+        };
+        assert_eq!(
+            window_background("custom", Some(&c)),
+            (0x10, 0x20, 0x30, 255)
+        );
         assert_eq!(window_background("custom", None), THEMES[0].1);
         assert_eq!(window_background("midnight", Some(&c)), THEMES[1].1);
     }

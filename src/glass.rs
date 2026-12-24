@@ -1,4 +1,3 @@
-
 use std::{io, path::Path};
 
 use crate::userdata;
@@ -8,7 +7,7 @@ pub fn parse_glass(text: &str) -> bool {
 }
 
 pub fn saved(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "glass").map_or(false, |s| parse_glass(&s))
+    userdata::get(data_dir, "glass").is_some_and(|s| parse_glass(&s))
 }
 
 pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {

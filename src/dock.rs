@@ -1,4 +1,3 @@
-
 use std::{
     io,
     path::Path,
@@ -27,17 +26,15 @@ pub fn parse(text: &str) -> bool {
 }
 
 pub fn saved(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "dock").map_or(false, |s| parse(&s))
+    userdata::get(data_dir, "dock").is_some_and(|s| parse(&s))
 }
 
 pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
     userdata::set(data_dir, "dock", if on { "on" } else { "off" })
 }
 
-/// The dock cards, in their default top-to-bottom order.
 pub const CARDS: [&str; 3] = ["time", "weather", "discord"];
 
-/// Reads a card order like `weather,time,discord`. It must name every card exactly once.
 pub fn parse_order(text: &str) -> Option<Vec<&'static str>> {
     let mut order: Vec<&'static str> = Vec::new();
     for part in text.trim().split(',') {
@@ -64,7 +61,7 @@ pub fn clean_profile(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object()?;
     let name = object.get("name")?.as_str()?;
-    if name.trim().is_empty() || name.len() > 200 {
+    if name.trim().is_empty() || name.chars().count() > 200 {
         return None;
     }
     Some(value.to_string())
@@ -113,9 +110,19 @@ fn get_json(request: ureq::Request, what: &str) -> Result<Value, String> {
 fn fetch_weather() -> Result<String, String> {
     let agent = crate::updater::agent()?;
     let location = get_json(agent.get(LOCATION_URL), "location lookup")?;
-    let lat = location.get("latitude").and_then(Value::as_f64).ok_or("no latitude")?;
-    let lon = location.get("longitude").and_then(Value::as_f64).ok_or("no longitude")?;
-    let city = location.get("city").and_then(Value::as_str).unwrap_or("").to_string();
+    let lat = location
+        .get("latitude")
+        .and_then(Value::as_f64)
+        .ok_or("no latitude")?;
+    let lon = location
+        .get("longitude")
+        .and_then(Value::as_f64)
+        .ok_or("no longitude")?;
+    let city = location
+        .get("city")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
 
     let request = agent
         .get(FORECAST_URL)
@@ -139,7 +146,10 @@ pub fn spawn_weather(proxy: EventLoopProxy<String>) {
                 json!({ "error": "Weather unavailable" }).to_string()
             }
         };
-        if proxy.send_event(format!("internal:weather:{body}")).is_err() {
+        if proxy
+            .send_event(format!("internal:weather:{body}"))
+            .is_err()
+        {
             return;
         }
         thread::sleep(WEATHER_EVERY);
@@ -160,7 +170,10 @@ mod tests {
 
     #[test]
     fn card_order_must_name_every_card_once() {
-        assert_eq!(parse_order("weather,time,discord\n"), Some(vec!["weather", "time", "discord"]));
+        assert_eq!(
+            parse_order("weather,time,discord\n"),
+            Some(vec!["weather", "time", "discord"])
+        );
         assert_eq!(parse_order("time,time,discord"), None);
         assert_eq!(parse_order("time,weather"), None);
         assert_eq!(parse_order("time,weather,discord,x"), None);

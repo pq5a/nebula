@@ -1,7 +1,5 @@
-
 use std::{
-    fs,
-    io,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -85,16 +83,22 @@ fn location(choice: &str, custom: &str) -> Result<PathBuf, String> {
     }
 }
 
-pub fn parse_choices(text: &str, known_theme: impl Fn(&str) -> Option<&'static str>) -> Result<Choices, String> {
-    let v: Value = serde_json::from_str(text).map_err(|_| "Setup sent bad settings.".to_string())?;
+pub fn parse_choices(
+    text: &str,
+    known_theme: impl Fn(&str) -> Option<&'static str>,
+) -> Result<Choices, String> {
+    let v: Value =
+        serde_json::from_str(text).map_err(|_| "Setup sent bad settings.".to_string())?;
     let flag = |k: &str, default: bool| v.get(k).and_then(Value::as_bool).unwrap_or(default);
     let theme = v
         .get("theme")
         .and_then(Value::as_str)
-        .and_then(|t| known_theme(t))
+        .and_then(known_theme)
         .ok_or("Unknown theme.")?;
     let dir = location(
-        v.get("location").and_then(Value::as_str).unwrap_or("default"),
+        v.get("location")
+            .and_then(Value::as_str)
+            .unwrap_or("default"),
         v.get("customDir").and_then(Value::as_str).unwrap_or(""),
     )?;
     Ok(Choices {
@@ -112,7 +116,11 @@ pub fn parse_choices(text: &str, known_theme: impl Fn(&str) -> Option<&'static s
 type Version = (u64, u64, u64);
 
 pub fn parse_version(text: &str) -> Option<Version> {
-    let mut parts = text.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u64>().ok());
+    let mut parts = text
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse::<u64>().ok());
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
@@ -172,7 +180,14 @@ foreach ($e in $exes) {
         .collect::<Vec<_>>()
         .join("\n");
     let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
         .env("NEB_KNOWN", known)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -181,7 +196,8 @@ foreach ($e in $exes) {
         return Err("could not look for other Nebula installs".into());
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let v: Value = serde_json::from_str(text.trim()).map_err(|_| "could not read the install list".to_string())?;
+    let v: Value = serde_json::from_str(text.trim())
+        .map_err(|_| "could not read the install list".to_string())?;
     let installs = v["installs"]
         .as_array()
         .map(|list| {
@@ -249,7 +265,14 @@ foreach ($f in $folders) {
 "#;
     let dir = exe.parent().unwrap_or(Path::new(""));
     let status = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
         .env("NEB_EXE", exe)
         .env("NEB_DIR", dir)
         .env("NEB_DESKTOP", if desktop { "1" } else { "0" })
@@ -334,7 +357,12 @@ pub fn finish(
     save_theme(data_dir, &choices.theme).map_err(err)?;
     glass::save(data_dir, choices.glass).map_err(err)?;
     dock::save(data_dir, choices.sidebar).map_err(err)?;
-    userdata::set(data_dir, "throttle", if choices.low_power { "on" } else { "off" }).map_err(err)?;
+    userdata::set(
+        data_dir,
+        "throttle",
+        if choices.low_power { "on" } else { "off" },
+    )
+    .map_err(err)?;
     if choices.vencord {
         userdata::remove(data_dir, "no-vencord").map_err(err)?;
     } else {
@@ -354,7 +382,11 @@ mod tests {
 
     #[test]
     fn parses_defaults_and_choices() {
-        let c = parse_choices(r#"{"theme":"rose","glass":true,"location":"default"}"#, theme).unwrap();
+        let c = parse_choices(
+            r#"{"theme":"rose","glass":true,"location":"default"}"#,
+            theme,
+        )
+        .unwrap();
         assert_eq!(c.theme, "rose");
         assert!(c.glass);
         assert!(!c.sidebar);
@@ -366,7 +398,11 @@ mod tests {
 
     #[test]
     fn shortcut_choices_can_be_turned_off() {
-        let c = parse_choices(r#"{"theme":"nebula","desktopShortcut":false,"startMenu":false}"#, theme).unwrap();
+        let c = parse_choices(
+            r#"{"theme":"nebula","desktopShortcut":false,"startMenu":false}"#,
+            theme,
+        )
+        .unwrap();
         assert!(!c.desktop_shortcut);
         assert!(!c.start_menu);
     }
@@ -374,8 +410,16 @@ mod tests {
     #[test]
     fn rejects_unknown_theme_and_bad_custom_path() {
         assert!(parse_choices(r#"{"theme":"evil"}"#, theme).is_err());
-        assert!(parse_choices(r#"{"theme":"nebula","location":"custom","customDir":"relative"}"#, theme).is_err());
-        assert!(parse_choices(r#"{"theme":"nebula","location":"custom","customDir":""}"#, theme).is_err());
+        assert!(parse_choices(
+            r#"{"theme":"nebula","location":"custom","customDir":"relative"}"#,
+            theme
+        )
+        .is_err());
+        assert!(parse_choices(
+            r#"{"theme":"nebula","location":"custom","customDir":""}"#,
+            theme
+        )
+        .is_err());
         assert!(parse_choices("not json", theme).is_err());
     }
 

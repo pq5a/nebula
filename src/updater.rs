@@ -1,4 +1,3 @@
-
 use std::{
     fs,
     io::Read,
@@ -152,14 +151,9 @@ pub fn remove_leftover() {
     }
 }
 
-/// Sent to the event loop once a newer release is found: `internal:update-found:<version>`.
 pub const FOUND_PREFIX: &str = "internal:update-found:";
-/// Sent to the event loop when the download or check fails: `internal:update-failed:<text>`.
 pub const FAILED_PREFIX: &str = "internal:update-failed:";
 
-/// Looks for a newer release in the background. When one exists it tells the
-/// event loop, then waits for the user's answer on `answers` (true = update).
-/// The page is shown the prompt once it has loaded, so nothing pops up early.
 pub fn spawn_check(
     data_dir: PathBuf,
     proxy: EventLoopProxy<String>,
@@ -184,15 +178,18 @@ pub fn spawn_check(
         {
             return;
         }
-        if answers.recv() != Ok(true) {
-            return;
-        }
-        match agent().and_then(|agent| download(&agent, &release, &data_dir)) {
-            Ok(_) => {
-                let _ = proxy.send_event(ready_msg.to_owned());
-            }
-            Err(e) => {
-                let _ = proxy.send_event(format!("{FAILED_PREFIX}{e}"));
+        // A failed download keeps the loop waiting, so "Try again" downloads again.
+        while answers.recv() == Ok(true) {
+            match agent().and_then(|agent| download(&agent, &release, &data_dir)) {
+                Ok(_) => {
+                    let _ = proxy.send_event(ready_msg.to_owned());
+                    return;
+                }
+                Err(e) => {
+                    if proxy.send_event(format!("{FAILED_PREFIX}{e}")).is_err() {
+                        return;
+                    }
+                }
             }
         }
     });
@@ -201,11 +198,20 @@ pub fn spawn_check(
 #[cfg(target_os = "windows")]
 pub fn show_error(text: &str) {
     use std::ptr::null_mut;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST,
+    };
 
     let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let title: Vec<u16> = "Nebula".encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST) };
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_TOPMOST,
+        )
+    };
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -213,7 +219,7 @@ pub fn show_error(text: &str) {
     eprintln!("{text}");
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))

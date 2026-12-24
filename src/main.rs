@@ -1,4 +1,4 @@
-﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
     path::{Path, PathBuf},
@@ -37,7 +37,8 @@ const CHROME_SCRIPT: &str = include_str!("chrome.js");
 const APP_NAME: &str = "Nebula";
 
 #[cfg(target_os = "windows")]
-const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,OptimizationHints \
+const WEBVIEW_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,OptimizationHints \
     --disable-background-networking --disable-component-update --disable-sync \
     --disable-breakpad --metrics-recording-only --no-first-run --disable-default-apps";
 #[cfg(not(target_os = "windows"))]
@@ -52,7 +53,6 @@ const SPLIT_REQUEST: &str = "split";
 const SPLIT_GAP: u32 = 2;
 const RIGHT_PANE_PROFILE: &str = "right-pane";
 const DOCK_ORDER_PREFIX: &str = "dock-order:";
-/// Sent by the Discord page once it has fully loaded (`pane0|app:ready`).
 const APP_READY: &str = "app:ready";
 
 const IN_APP_HOSTS: [&str; 2] = ["discord.com", "discordapp.com"];
@@ -129,7 +129,7 @@ fn parse_throttle(text: &str) -> bool {
 }
 
 fn saved_throttle(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "throttle").map_or(true, |s| parse_throttle(&s))
+    userdata::get(data_dir, "throttle").is_none_or(|s| parse_throttle(&s))
 }
 
 const CURSORS: [&str; 5] = ["system", "cross", "dot", "ring", "corners"];
@@ -143,9 +143,9 @@ fn saved_cursor(data_dir: &Path) -> &'static str {
     parse_cursor(&userdata::get(data_dir, "cursor").unwrap_or_default()).unwrap_or("system")
 }
 
-/// Solid colours for the Discord home (DM) button. "default" leaves Discord's own logo.
 const HOME_COLORS: [&str; 11] = [
-    "default", "blue", "red", "green", "purple", "orange", "pink", "teal", "yellow", "white", "black",
+    "default", "blue", "red", "green", "purple", "orange", "pink", "teal", "yellow", "white",
+    "black",
 ];
 
 fn parse_home(text: &str) -> Option<&'static str> {
@@ -157,7 +157,6 @@ fn saved_home(data_dir: &Path) -> &'static str {
     parse_home(&userdata::get(data_dir, "home-color").unwrap_or_default()).unwrap_or("default")
 }
 
-/// Startup script for the dock: the saved cursor and card order.
 fn dock_scripts(data_dir: &Path) -> String {
     let order = serde_json::to_string(&dock::saved_order(data_dir)).unwrap_or_else(|_| "[]".into());
     format!(
@@ -169,14 +168,18 @@ fn dock_scripts(data_dir: &Path) -> String {
 fn show_update_prompt(panes: &[WebView], version: &str) {
     if let Some(view) = panes.first() {
         let json = json!({ "version": version, "current": env!("CARGO_PKG_VERSION") });
-        let _ = view.evaluate_script(&format!("window.__nebulaUpdate && window.__nebulaUpdate({json});"));
+        let _ = view.evaluate_script(&format!(
+            "window.__nebulaUpdate && window.__nebulaUpdate({json});"
+        ));
     }
 }
 
 fn show_update_error(panes: &[WebView], text: &str) {
     if let Some(view) = panes.first() {
         let text = serde_json::to_string(text).unwrap_or_else(|_| "\"Update failed.\"".into());
-        let _ = view.evaluate_script(&format!("window.__nebulaUpdateError && window.__nebulaUpdateError({text});"));
+        let _ = view.evaluate_script(&format!(
+            "window.__nebulaUpdateError && window.__nebulaUpdateError({text});"
+        ));
     }
 }
 
@@ -304,18 +307,32 @@ fn build_setup_pane(
         .build_as_child(window)
 }
 
+fn page_prefs(data_dir: &Path, dock_on: bool) -> String {
+    let custom = themes::saved_custom(data_dir).map(|c| json!({ "bg": c.bg, "accent": c.accent }));
+    json!({
+        "theme": themes::saved_theme(data_dir),
+        "custom": custom,
+        "throttle": saved_throttle(data_dir),
+        "cursor": saved_cursor(data_dir),
+        "glass": glass::saved(data_dir),
+        "home": saved_home(data_dir),
+        "dock": dock_on,
+    })
+    .to_string()
+}
+
+fn sync_page(view: &WebView, data_dir: &Path, dock_on: bool, maximized: bool) {
+    let _ = view.evaluate_script(&format!(
+        "window.__nebulaApply && window.__nebulaApply({});\nwindow.__nebulaMaximized && window.__nebulaMaximized({maximized});",
+        page_prefs(data_dir, dock_on)
+    ));
+}
+
 fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
-    let theme = themes::saved_theme(data_dir);
-    let custom = themes::saved_custom(data_dir);
-    let throttle = saved_throttle(data_dir);
-    let cursor = saved_cursor(data_dir);
-    let glass_on = glass::saved(data_dir);
-    let home = saved_home(data_dir);
-    let chrome_script = format!(
-        "window.__nebulaTheme = \"{theme}\";\nwindow.__nebulaCustom = {};\nwindow.__nebulaThrottle = {throttle};\nwindow.__nebulaCursor = \"{cursor}\";\nwindow.__nebulaDock = {dock_on};\nwindow.__nebulaGlass = {glass_on};\nwindow.__nebulaHome = \"{home}\";\n{CHROME_SCRIPT}",
-        themes::custom_json(custom.as_ref())
-    );
-    let mut scripts = vec![chrome_script];
+    let mut scripts = vec![format!(
+        "window.__nebulaPrefs = {};\n{CHROME_SCRIPT}",
+        page_prefs(data_dir, dock_on)
+    )];
     if vencord_enabled(data_dir) {
         let bundle = vencord::load_cached(data_dir).unwrap_or_else(vencord::embedded);
         match vencord::init_script(&bundle) {
@@ -413,7 +430,15 @@ fn main() -> wry::Result<()> {
     let mut panes = vec![if in_setup {
         build_setup_pane(&window, &mut contexts[0], background, proxy, full)?
     } else {
-        build_pane(&window, &mut contexts[0], &scripts, background, 0, proxy, full)?
+        build_pane(
+            &window,
+            &mut contexts[0],
+            &scripts,
+            background,
+            0,
+            proxy,
+            full,
+        )?
     }];
 
     let mut dock_context: Option<WebContext> = None;
@@ -435,10 +460,15 @@ fn main() -> wry::Result<()> {
 
     updater::remove_leftover();
     let (update_answer_tx, update_answer_rx) = std::sync::mpsc::channel::<bool>();
-    updater::spawn_check(data_dir.clone(), event_loop.create_proxy(), UPDATE_READY, update_answer_rx);
-    // The update prompt waits until the Discord page reports it has loaded.
+    updater::spawn_check(
+        data_dir.clone(),
+        event_loop.create_proxy(),
+        UPDATE_READY,
+        update_answer_rx,
+    );
     let mut app_ready = false;
     let mut update_version: Option<String> = None;
+    let mut last_maximized = false;
 
     let accounts_file = data_dir.join(accounts::FILE_NAME);
     let mut saved_accounts = accounts::load(&accounts_file);
@@ -462,11 +492,14 @@ fn main() -> wry::Result<()> {
                 ..
             } => {
                 layout(&window, &panes, dock_view.as_ref());
-                for pane in &panes {
-                    let _ = pane.evaluate_script(&format!(
-                        "window.__nebulaMaximized && window.__nebulaMaximized({});",
-                        window.is_maximized()
-                    ));
+                let maximized = window.is_maximized();
+                if maximized != last_maximized {
+                    last_maximized = maximized;
+                    for pane in &panes {
+                        let _ = pane.evaluate_script(&format!(
+                            "window.__nebulaMaximized && window.__nebulaMaximized({maximized});"
+                        ));
+                    }
                 }
             }
             Event::UserEvent(msg) => {
@@ -511,10 +544,15 @@ fn main() -> wry::Result<()> {
                 } else if let Some((pane, msg)) = split_pane_message(&msg) {
                     if msg == "setup:ready" {
                         eprintln!("setup page loaded");
-                    } else if msg == APP_READY && pane == 0 {
-                        app_ready = true;
-                        if let Some(version) = &update_version {
-                            show_update_prompt(&panes, version);
+                    } else if msg == APP_READY {
+                        if pane == 0 {
+                            app_ready = true;
+                            if let Some(version) = &update_version {
+                                show_update_prompt(&panes, version);
+                            }
+                        }
+                        if let Some(view) = panes.get(pane) {
+                            sync_page(view, &data_dir, dock_view.is_some(), last_maximized);
                         }
                     } else if msg == "update:yes" {
                         let _ = update_answer_tx.send(true);
@@ -579,12 +617,12 @@ fn main() -> wry::Result<()> {
                                 let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
                                 installed_exe = Some(exe);
                                 let dir = serde_json::to_string(&dir).unwrap_or_else(|_| "\"\"".into());
-                                if let Some(webview) = panes.get(0) {
+                                if let Some(webview) = panes.first() {
                                     let _ = webview.evaluate_script(&format!("window.__nebulaSetupDone({dir});"));
                                 }
                             }
                             Err(message) => {
-                                if let Some(webview) = panes.get(0) {
+                                if let Some(webview) = panes.first() {
                                     let text = serde_json::to_string(&message).unwrap_or_else(|_| "\"Setup failed.\"".into());
                                     let _ = webview.evaluate_script(&format!("window.__nebulaSetupError({text});"));
                                 }
@@ -616,11 +654,8 @@ fn main() -> wry::Result<()> {
                             }
                         }
                     } else if let Some(value) = msg.strip_prefix("throttle:") {
-                        match value {
-                            "on" | "off" => {
-                                let _ = userdata::set(&data_dir, "throttle", value);
-                            }
-                            _ => {}
+                        if matches!(value, "on" | "off") {
+                            let _ = userdata::set(&data_dir, "throttle", value);
                         }
                     } else if let Some(id) = msg.strip_prefix("cursor:") {
                         if let Some(id) = parse_cursor(id) {
@@ -793,7 +828,8 @@ fn handle_account(
 #[cfg(test)]
 mod tests {
     use super::{
-        http_host, is_in_app, is_web_url, parse_command, parse_cursor, parse_throttle, WindowCommand,
+        http_host, is_in_app, is_web_url, parse_command, parse_cursor, parse_throttle,
+        WindowCommand,
     };
 
     #[test]
@@ -863,7 +899,10 @@ mod tests {
     #[test]
     fn pane_messages_round_trip() {
         assert_eq!(super::split_pane_message("pane0|drag"), Some((0, "drag")));
-        assert_eq!(super::split_pane_message("pane1|theme:rose"), Some((1, "theme:rose")));
+        assert_eq!(
+            super::split_pane_message("pane1|theme:rose"),
+            Some((1, "theme:rose"))
+        );
         assert_eq!(super::split_pane_message("pane1|a|b"), Some((1, "a|b")));
         assert_eq!(super::split_pane_message("internal:update-ready"), None);
         assert_eq!(super::split_pane_message("paneX|drag"), None);
@@ -872,11 +911,13 @@ mod tests {
 
     #[test]
     fn split_panes_share_the_window_with_a_gap() {
-        let width_of = |r: &wry::Rect| match r.size.to_physical::<u32>(1.0) {
-            wry::dpi::PhysicalSize { width, .. } => width,
+        let width_of = |r: &wry::Rect| {
+            let wry::dpi::PhysicalSize { width, .. } = r.size.to_physical::<u32>(1.0);
+            width
         };
-        let x_of = |r: &wry::Rect| match r.position.to_physical::<i32>(1.0) {
-            wry::dpi::PhysicalPosition { x, .. } => x,
+        let x_of = |r: &wry::Rect| {
+            let wry::dpi::PhysicalPosition { x, .. } = r.position.to_physical::<i32>(1.0);
+            x
         };
 
         let one = super::pane_bounds(1281, 800, 1);

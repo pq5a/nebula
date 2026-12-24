@@ -1,7 +1,4 @@
-
-use std::{
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use crate::{accounts, setup};
 
@@ -39,17 +36,15 @@ pub fn plan(data_dir: &Path) -> Result<Plan, String> {
     Ok(plan)
 }
 
-/// True when the folder's own name is Nebula.
 pub fn is_nebula_folder(dir: &Path) -> bool {
-    dir.file_name().map_or(false, |name| name.eq_ignore_ascii_case("Nebula"))
+    dir.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("Nebula"))
 }
 
-/// Quotes one path for PowerShell as a single-quoted literal.
 fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-/// One PowerShell line that removes every path, each with -LiteralPath.
 pub fn build_command(paths: &[PathBuf]) -> String {
     let list: Vec<String> = paths.iter().map(|p| quote(p)).collect();
     format!(
@@ -58,8 +53,6 @@ pub fn build_command(paths: &[PathBuf]) -> String {
     )
 }
 
-/// The command the user runs in an administrator PowerShell after closing Nebula.
-/// Covers Roaming and Local app data, the installed exe copies, shortcuts and folders.
 pub fn command(data_dir: &Path) -> Result<String, String> {
     let plan = plan(data_dir)?;
     let mut paths = plan.paths;
@@ -89,8 +82,12 @@ mod tests {
 
     #[test]
     fn only_nebula_named_folders_are_deleted_whole() {
-        assert!(is_nebula_folder(Path::new(r"C:\Users\L\AppData\Local\Nebula")));
-        assert!(is_nebula_folder(Path::new(r"C:\Users\L\AppData\Local\Programs\nebula")));
+        assert!(is_nebula_folder(Path::new(
+            r"C:\Users\L\AppData\Local\Nebula"
+        )));
+        assert!(is_nebula_folder(Path::new(
+            r"C:\Users\L\AppData\Local\Programs\nebula"
+        )));
         assert!(!is_nebula_folder(Path::new(r"C:\Users\L\AppData\Local")));
         assert!(!is_nebula_folder(Path::new(r"C:\Users\L\Documents")));
     }

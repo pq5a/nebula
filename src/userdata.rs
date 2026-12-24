@@ -107,7 +107,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nebula-userdata-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("nebula-userdata-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -126,12 +127,23 @@ mod tests {
         let dir = scratch("round-trip");
         assert_eq!(get(&dir, "glass"), None);
         set(&dir, "glass", "on").unwrap();
-        set(&dir, "custom-theme", r##"{"bg":"#0d0a1f","accent":"#a78bfa"}"##).unwrap();
+        set(
+            &dir,
+            "custom-theme",
+            r##"{"bg":"#0d0a1f","accent":"#a78bfa"}"##,
+        )
+        .unwrap();
         assert_eq!(get(&dir, "glass").as_deref(), Some("on"));
-        assert_eq!(get(&dir, "custom-theme").as_deref(), Some(r##"{"bg":"#0d0a1f","accent":"#a78bfa"}"##));
+        assert_eq!(
+            get(&dir, "custom-theme").as_deref(),
+            Some(r##"{"bg":"#0d0a1f","accent":"#a78bfa"}"##)
+        );
         remove(&dir, "glass").unwrap();
         assert_eq!(get(&dir, "glass"), None);
-        assert_eq!(get(&dir, "custom-theme").as_deref(), Some(r##"{"bg":"#0d0a1f","accent":"#a78bfa"}"##));
+        assert_eq!(
+            get(&dir, "custom-theme").as_deref(),
+            Some(r##"{"bg":"#0d0a1f","accent":"#a78bfa"}"##)
+        );
         assert!(path(&dir).exists());
     }
 

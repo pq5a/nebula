@@ -1,4 +1,3 @@
-
 use std::{
     fs, io,
     path::Path,
@@ -223,7 +222,10 @@ mod tests {
     #[test]
     fn parses_known_requests_only() {
         assert_eq!(parse_request(r#"{"op":"list"}"#), Some(Request::List));
-        assert_eq!(parse_request(r#"{"op":"login-page"}"#), Some(Request::LoginPage));
+        assert_eq!(
+            parse_request(r#"{"op":"login-page"}"#),
+            Some(Request::LoginPage)
+        );
         assert_eq!(
             parse_request(r#"{"op":"remove","id":"a"}"#),
             Some(Request::Remove { id: "a".into() })

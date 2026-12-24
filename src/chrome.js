@@ -22,7 +22,8 @@
   }
   var THEME_CSS = THEMES.map(themeRule);
 
-  var savedCustom = window.__nebulaCustom || null;
+  var prefs = window.__nebulaPrefs || {};
+  var savedCustom = prefs.custom || null;
 
   var STYLE = [
     ":root { --nb-bg:#0d0a1f; --nb-panel:#15112e; --nb-accent:#a78bfa; --nb-text:#ede9ff; --nb-muted:#8b82b5; --nb-glow:#a78bfa59; }"
@@ -116,21 +117,20 @@
     "html.nb-glass { --nb-fill:rgba(255,255,255,.13); --nb-fill-2:rgba(255,255,255,.035); --nb-edge:rgba(255,255,255,.24); }",
     "#nb-ambient { position:fixed; inset:0; z-index:-1; pointer-events:none; display:none; overflow:hidden; }",
     "html.nb-glass #nb-ambient { display:block; }",
-    "#nb-ambient i { position:absolute; width:52vw; height:52vw; border-radius:50%; filter:blur(80px); opacity:.75; background:var(--nb-accent); animation:nb-drift 24s ease-in-out infinite alternate; }",
-    "#nb-ambient i:nth-child(2) { width:42vw; height:42vw; right:-10vw; top:28vh; background:var(--nb-glow); opacity:.6; animation-duration:30s; }",
+    "#nb-ambient i { position:absolute; width:52vw; height:52vw; border-radius:50%; background:radial-gradient(closest-side, var(--nb-accent), transparent); opacity:.75; will-change:transform; animation:nb-drift 24s ease-in-out infinite alternate; }",
+    "#nb-ambient i:nth-child(2) { width:42vw; height:42vw; right:-10vw; top:28vh; background:radial-gradient(closest-side, var(--nb-glow), transparent); opacity:.6; animation-duration:30s; }",
     "#nb-ambient i:nth-child(3) { left:18vw; bottom:-22vw; opacity:.5; animation-duration:36s; }",
     "@keyframes nb-drift { from { transform:translate(0,0) scale(1); } to { transform:translate(6vw,5vh) scale(1.12); } }",
     "html.nb-glass [class*=\"guilds_\"], html.nb-glass [class*=\"sidebar_\"], html.nb-glass [class*=\"panels_\"] { -webkit-backdrop-filter:blur(22px) saturate(170%); backdrop-filter:blur(22px) saturate(170%); }",
     "html.nb-glass #nb-titlebar { background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0)), color-mix(in srgb, var(--nb-panel) 60%, transparent); -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%); border-bottom:1px solid var(--nb-edge); box-shadow:0 1px 0 rgba(255,255,255,.05), 0 6px 18px rgba(0,0,0,.18); }",
     "html.nb-glass #nb-titlebar button:hover { background:rgba(255,255,255,.12); }",
-    "html.nb-glass #nb-menu, html.nb-glass #nb-accounts { border-radius:22px; background:linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) 72%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid var(--nb-edge); box-shadow:0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(255,255,255,.06); }",
+    "html.nb-glass #nb-menu, html.nb-glass #nb-accounts { border-radius:22px; background:linear-gradient(115deg, rgba(255,255,255,.16), rgba(255,255,255,0) 40%), linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) 72%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid var(--nb-edge); box-shadow:0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(255,255,255,.06); }",
     "html.nb-glass #nb-menu .nb-opt:hover, html.nb-glass #nb-accounts .nb-acc-switch:hover { background:rgba(255,255,255,.12); box-shadow:inset 0 1px 0 rgba(255,255,255,.2); border-radius:12px; }",
     "html.nb-glass #nb-menu .nb-cur { border-radius:12px; }",
     "html.nb-glass #nb-menu .nb-cur.active { background:rgba(255,255,255,.08); }",
     "html.nb-glass #nb-menu .nb-toggle, html.nb-glass #nb-menu .nb-toggle:checked { box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }",
     "html.nb-glass #nb-menu .nb-save, html.nb-glass #nb-accounts .nb-acc-save { box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px color-mix(in srgb, var(--nb-accent) 45%, transparent); }",
     "@keyframes nb-sweep { from { transform:translateX(-100%); } to { transform:translateX(260%); } }",
-    /* Liquid glass buttons: a frosted pill with a bright top edge, like the Profile example. */
     ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn { position:relative; flex-shrink:0; overflow:hidden; isolation:isolate; color:var(--nb-text); background:linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 55%, rgba(255,255,255,.07)), color-mix(in srgb, var(--nb-panel) 70%, rgba(12,9,30,.9)); border:1px solid rgba(255,255,255,.2); border-radius:12px; -webkit-backdrop-filter:blur(16px) saturate(175%); backdrop-filter:blur(16px) saturate(175%); box-shadow:inset 0 1px 0 rgba(255,255,255,.42), inset 0 -1px 0 rgba(255,255,255,.05), 0 6px 16px rgba(0,0,0,.3); transition:transform .12s ease, box-shadow .2s ease, filter .2s ease; }",
     ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn::before { content:''; position:absolute; inset:0; z-index:-1; border-radius:inherit; pointer-events:none; background:radial-gradient(140px circle at var(--mx, 50%) var(--my, 0%), rgba(255,255,255,.38), rgba(255,255,255,0) 62%); opacity:0; transition:opacity .25s ease; }",
     ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:hover { filter:brightness(1.1); box-shadow:inset 0 1px 0 rgba(255,255,255,.62), inset 0 -1px 0 rgba(255,255,255,.08), 0 8px 22px rgba(0,0,0,.36), 0 0 0 1px color-mix(in srgb, var(--nb-accent) 40%, transparent); }",
@@ -139,7 +139,6 @@
     ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-primary { color:#0b0716; font-weight:700; background:linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,.08) 60%, rgba(255,255,255,.12)), var(--nb-accent); border-color:rgba(255,255,255,.4); box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 4px 16px color-mix(in srgb, var(--nb-accent) 45%, transparent); }",
     ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-danger { color:#fff; background:linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,.03) 60%), rgba(255,70,105,.55); border-color:rgba(255,160,180,.35); }",
     ":is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:disabled { opacity:.6; cursor:default; transform:none; }",
-    /* Home (DM) button colour */
     "html.nb-home [data-list-item-id=\"guildsnav___home\"] :is(div, a):has(> svg), html.nb-home a[href=\"/channels/@me\"]:has(> svg) { background:var(--nb-home) !important; border-radius:16px !important; }",
     "html.nb-home [data-list-item-id=\"guildsnav___home\"] svg, html.nb-home a[href=\"/channels/@me\"] svg { color:var(--nb-home-fg) !important; fill:var(--nb-home-fg) !important; }",
     "#nb-menu .nb-m-homes { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; padding:0 12px 10px; }",
@@ -153,12 +152,11 @@
     "#nb-menu .nb-home-sw:hover { transform:scale(1.08); }",
     "#nb-menu .nb-home-sw.active { box-shadow:0 0 0 2px var(--nb-panel), 0 0 0 4px var(--nb-accent); }",
     "#nb-menu .nb-home-sw.nb-home-def { background:conic-gradient(#5865f2 0 25%, #ed4245 0 50%, #23a55a 0 75%, #faa61a 0); }",
-    /* Update prompt */
     "#nb-update { position:fixed; inset:0; z-index:2147483645; display:none; align-items:center; justify-content:center; background:rgba(5,4,15,.42); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); font:13px/1.45 'Segoe UI Variable','Segoe UI',sans-serif; color:var(--nb-text); }",
     "#nb-update.open { display:flex; animation:nb-fade .18s ease-out; }",
     "@keyframes nb-fade { from { opacity:0; } to { opacity:1; } }",
     "@keyframes nb-pop { from { opacity:0; transform:translateY(12px) scale(.96); } to { opacity:1; transform:none; } }",
-    "#nb-update .nb-u-card { width:352px; padding:22px 22px 18px; border-radius:24px; background:linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,.04)), color-mix(in srgb, var(--nb-panel) 84%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid rgba(255,255,255,.24); box-shadow:0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.35); animation:nb-pop .28s cubic-bezier(.2,.8,.2,1); }",
+    "#nb-update .nb-u-card { width:352px; padding:22px 22px 18px; border-radius:24px; background:linear-gradient(115deg, rgba(255,255,255,.18), rgba(255,255,255,0) 42%), linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,.04)), color-mix(in srgb, var(--nb-panel) 84%, transparent); -webkit-backdrop-filter:blur(30px) saturate(190%); backdrop-filter:blur(30px) saturate(190%); border:1px solid rgba(255,255,255,.24); box-shadow:0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.35); animation:nb-pop .28s cubic-bezier(.2,.8,.2,1); }",
     "#nb-update .nb-u-badge { width:44px; height:44px; border-radius:14px; display:grid; place-items:center; background:var(--nb-accent); color:#0b0716; box-shadow:0 8px 20px color-mix(in srgb, var(--nb-accent) 40%, transparent); }",
     "#nb-update .nb-u-badge svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }",
     "#nb-update .nb-u-title { margin-top:14px; font-size:17px; font-weight:700; }",
@@ -169,7 +167,19 @@
     "#nb-update .nb-u-bar::after { content:''; display:block; width:40%; height:100%; border-radius:4px; background:var(--nb-accent); animation:nb-sweep 1.1s ease-in-out infinite; }",
     "#nb-update .nb-u-row { display:flex; gap:8px; margin-top:18px; }",
     "#nb-update .nb-u-row .nb-gbtn { flex:1; padding:9px 12px; font-weight:600; font-size:12.5px; text-align:center; cursor:pointer; }",
-    "#nb-update .nb-u-row .nb-gbtn:disabled { cursor:default; }"
+    "#nb-update .nb-u-row .nb-gbtn:disabled { cursor:default; }",
+    "html.nb-glass #nb-menu.open { animation:nb-liquid .34s cubic-bezier(.3,1.3,.6,1); transform-origin:top left; }",
+    "html.nb-glass #nb-accounts.open { animation:nb-liquid .34s cubic-bezier(.3,1.3,.6,1); transform-origin:top right; }",
+    "@keyframes nb-liquid { from { opacity:0; transform:translateY(-8px) scale(.94); } to { opacity:1; transform:none; } }",
+    "html.nb-glass #nb-menu .nb-m-sep { height:1px; background:linear-gradient(90deg, transparent, rgba(255,255,255,.22), transparent); }",
+    "html.nb-glass #nb-menu .nb-opt.active { background:linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.05)); box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 0 0 1px color-mix(in srgb, var(--sw-accent) 35%, transparent); border-radius:12px; }",
+    "html.nb-glass #nb-menu .nb-toggle { background:linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.08)); box-shadow:inset 0 1px 2px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.18); }",
+    "html.nb-glass #nb-menu .nb-toggle:checked { background:linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,0)), var(--nb-accent); box-shadow:inset 0 1px 2px rgba(0,0,0,.2), 0 0 10px color-mix(in srgb, var(--nb-accent) 45%, transparent); }",
+    "html.nb-glass #nb-menu .nb-toggle::after { background:linear-gradient(180deg, #fff, #e9e5ff); box-shadow:0 1px 3px rgba(0,0,0,.35); }",
+    "html.nb-glass #nb-menu .nb-toggle:checked::after { background:#0b0716; }",
+    "html.nb-glass #nb-titlebar .nb-avatar { background:linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,.05)), var(--nb-accent); box-shadow:inset 0 1px 0 rgba(255,255,255,.5); }",
+    "html.nb-glass #nb-titlebar .nb-dot { box-shadow:0 0 10px var(--nb-accent), inset 0 1px 0 rgba(255,255,255,.7); }",
+    "html.nb-glass [class*=\"guilds_\"], html.nb-glass [class*=\"sidebar_\"], html.nb-glass [class*=\"panels_\"] { box-shadow:inset 0 1px 0 rgba(255,255,255,.06); }"
   ]).join("\n");
 
   var ICON = {
@@ -185,13 +195,13 @@
     if (window.ipc) window.ipc.postMessage(cmd);
   }
 
-  var throttleOn = window.__nebulaThrottle !== false;
+  var throttleOn = prefs.throttle !== false;
   var SLOW_MS = 100;
 
-  var dockOn = window.__nebulaDock === true;
+  var dockOn = prefs.dock === true;
   var lastProfile = "";
 
-  var glassOn = window.__nebulaGlass === true;
+  var glassOn = prefs.glass === true;
   var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
   var userStore = null;
   function findUserStore() {
@@ -282,6 +292,15 @@
     lastProfile = json;
     send("profile:" + json);
   }
+  var profileTimer = 0;
+  function syncProfileTimer() {
+    if (dockOn && !profileTimer) profileTimer = setInterval(reportProfile, 3000);
+    else if (!dockOn && profileTimer) {
+      clearInterval(profileTimer);
+      profileTimer = 0;
+    }
+  }
+
   var nativeRaf = window.requestAnimationFrame.bind(window);
   var nativeCaf = window.cancelAnimationFrame.bind(window);
   var slowTimers = {};
@@ -404,7 +423,7 @@
     if (id === "custom" && savedCustom) return makeCustomTheme(savedCustom.bg, savedCustom.accent);
     return THEMES.filter(function (t) { return t.id === id; })[0] || THEMES[0];
   }
-  var current = themeById(window.__nebulaTheme);
+  var current = themeById(prefs.theme);
 
   function retheme(theme, fresh) {
     var names;
@@ -428,8 +447,6 @@
       if (!c) return;
       var hsl = rgbToHsl(c[0], c[1], c[2]);
       var h = hsl[0], s = hsl[1], l = hsl[2];
-      // Blue, violet and pink accents follow the theme, with enough saturation to read.
-      // Status colours (red, green, yellow) are left alone so they keep their meaning.
       if (s > 30 && h >= 170 && h <= 300) { h = theme.accentHue; s = Math.max(s, 62); }
       else if (s <= 30) { h = theme.hue; s = theme.tint; }
       else return;
@@ -481,7 +498,7 @@
   function cursorById(id) {
     return CURSORS.filter(function (c) { return c.id === id; })[0] || CURSORS[0];
   }
-  var currentCursor = cursorById(window.__nebulaCursor);
+  var currentCursor = cursorById(prefs.cursor);
   var cursorEl = null;
   var cursorBox = null;
   var cursorOn = false;
@@ -537,7 +554,6 @@
     markCursors();
   }
 
-  // Discord home (DM) button colour. "default" keeps Discord's own logo.
   var HOMES = [
     { id: "default", name: "Discord logo" },
     { id: "blue", name: "Blue", color: "#3b82f6", fg: "#ffffff" },
@@ -551,7 +567,7 @@
     { id: "white", name: "White", color: "#f5f5f5", fg: "#111111" },
     { id: "black", name: "Black", color: "#111111", fg: "#ffffff" }
   ];
-  var homeId = window.__nebulaHome || "default";
+  var homeId = prefs.home || "default";
   var homeBox = null;
 
   function homeById(id) {
@@ -589,7 +605,6 @@
     markHomes();
   }
 
-  // Update prompt, shown once the Discord page has loaded.
   var updateEl = null;
   function buildUpdate() {
     var panel = el("div", "");
@@ -657,7 +672,7 @@
   var menu = null;
   var accountsPanel = null;
 
-  var savedId = window.__nebulaTheme;
+  var savedId = prefs.theme;
   var previewing = false;
   var listBox = null;
   var pickBg = null;
@@ -875,12 +890,12 @@
     panel.querySelector(".nb-dock-toggle").addEventListener("change", function (e) {
       dockOn = e.target.checked;
       send("dock:" + (dockOn ? "on" : "off"));
+      syncProfileTimer();
       reportProfile();
     });
     return panel;
   }
 
-  // Shows the wipe command once Nebula has prepared it.
   window.__nebulaWipeReady = function (command) {
     var panel = document.getElementById("nb-menu");
     if (!panel) return;
@@ -1139,7 +1154,6 @@
     wireDismiss();
     root.setAttribute("data-nb-theme", current.id);
     applyHome(homeId);
-    // Light follows the pointer across glass buttons.
     document.addEventListener("pointermove", function (e) {
       var btn = e.target.closest ? e.target.closest(".nb-gbtn") : null;
       if (!btn) return;
@@ -1147,7 +1161,6 @@
       btn.style.setProperty("--mx", (e.clientX - box.left) + "px");
       btn.style.setProperty("--my", (e.clientY - box.top) + "px");
     }, { passive: true });
-    // Tells Nebula the page is fully loaded, so it can show the update prompt.
     if (document.readyState === "complete") send("app:ready");
     else window.addEventListener("load", function () { send("app:ready"); }, { once: true });
     var ambient = el("div", "");
@@ -1159,14 +1172,13 @@
     reapply(true);
     sendPalette();
     send(JSON.stringify({ op: "list" }));
-    setInterval(reportProfile, 3000);
+    syncProfileTimer();
     if (location.pathname.indexOf("/login") === 0) send(JSON.stringify({ op: "login-page" }));
 
     var lastClass = root.className;
     new MutationObserver(function () {
       if (root.className === lastClass) return;
-      // Discord rewrites <html>'s class list when it switches menus, which drops
-      // our own classes. Put them back so the chosen home colour sticks.
+      // Discord rewrites <html>'s class list on menu switches, dropping our classes.
       root.classList.toggle("nb-glass", glassOn);
       applyHome(homeId);
       lastClass = root.className;
@@ -1190,6 +1202,32 @@
       if (!e.repeat) send("split");
     }, true);
   }
+
+  function syncToggles() {
+    if (!menu) return;
+    menu.querySelector(".nb-glass-toggle").checked = glassOn;
+    menu.querySelector(".nb-throttle-toggle").checked = throttleOn;
+    menu.querySelector(".nb-dock-toggle").checked = dockOn;
+  }
+
+  window.__nebulaApply = function (p) {
+    savedCustom = p.custom || null;
+    savedId = p.theme;
+    throttleOn = p.throttle !== false;
+    dockOn = p.dock === true;
+    glassOn = p.glass === true;
+    homeId = p.home || "default";
+    previewing = false;
+    root.classList.toggle("nb-glass", glassOn);
+    applyCursor(cursorById(p.cursor), false);
+    applyHome(homeId);
+    applyTheme(themeById(savedId), false);
+    reapply(true);
+    renderOptions();
+    syncPickers();
+    syncToggles();
+    syncProfileTimer();
+  };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build, { once: true });
   else build();

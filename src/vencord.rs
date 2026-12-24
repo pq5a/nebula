@@ -1,20 +1,17 @@
-
 use std::{
+    borrow::Cow,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
 };
 
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
-const RELEASE_API: &str =
-    "https://api.github.com/repos/Vendicated/Vencord/releases/tags/devbuild";
+use crate::updater::{agent, sha256_hex};
+
+const RELEASE_API: &str = "https://api.github.com/repos/Vendicated/Vencord/releases/tags/devbuild";
 const DOWNLOAD_BASE: &str = "https://github.com/Vendicated/Vencord/releases/download/devbuild/";
 const USER_AGENT: &str = "Nebula";
-const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_JSON_BYTES: u64 = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -30,14 +27,14 @@ button, [role="button"], a[role="button"] { transition: none !important; }
 const BUNDLE_GLOBAL_DECL: &str = "var Vencord=";
 
 pub struct Bundle {
-    pub js: String,
-    pub css: String,
+    pub js: Cow<'static, str>,
+    pub css: Cow<'static, str>,
 }
 
 pub fn embedded() -> Bundle {
     Bundle {
-        js: include_str!("../vendor/vencord.browser.js").to_owned(),
-        css: include_str!("../vendor/vencord.browser.css").to_owned(),
+        js: Cow::Borrowed(include_str!("../vendor/vencord.browser.js")),
+        css: Cow::Borrowed(include_str!("../vendor/vencord.browser.css")),
     }
 }
 
@@ -58,17 +55,13 @@ pub fn load_cached(data_dir: &Path) -> Option<Bundle> {
             .flatten()
     };
     Some(Bundle {
-        js: read(JS)?,
-        css: read(CSS)?,
+        js: Cow::Owned(read(JS)?),
+        css: Cow::Owned(read(CSS)?),
     })
 }
 
 pub fn update(data_dir: &Path) -> Result<bool, String> {
-    let tls = native_tls::TlsConnector::new().map_err(|e| format!("TLS unavailable: {e}"))?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout(TIMEOUT)
-        .tls_connector(Arc::new(tls))
-        .build();
+    let agent = agent()?;
 
     let release: Value = serde_json::from_reader(
         agent
@@ -106,8 +99,8 @@ pub fn update(data_dir: &Path) -> Result<bool, String> {
 
     let staging = root.join("versions").join(format!(".staging-{version}"));
     let _ = fs::remove_dir_all(&staging);
-    let result = stage(&agent, &expected, &staging)
-        .and_then(|()| activate(&root, &staging, &version));
+    let result =
+        stage(&agent, &expected, &staging).and_then(|()| activate(&root, &staging, &version));
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
@@ -121,7 +114,9 @@ fn stage(agent: &ureq::Agent, expected: &[(&str, String)], staging: &Path) -> Re
         let bytes = download(agent, &format!("{DOWNLOAD_BASE}{name}"))?;
         let got = sha256_hex(&bytes);
         if got != *want {
-            return Err(format!("{name} failed digest check (expected {want}, got {got})"));
+            return Err(format!(
+                "{name} failed digest check (expected {want}, got {got})"
+            ));
         }
         fs::write(staging.join(name), &bytes).map_err(|e| format!("cannot write {name}: {e}"))?;
         digests.insert((*name).to_owned(), Value::String(got));
@@ -139,7 +134,8 @@ fn activate(root: &Path, staging: &Path, version: &str) -> Result<(), String> {
     let pointer = root.join("current.txt");
     let tmp = root.join("current.txt.tmp");
     let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    file.write_all(version.as_bytes()).map_err(|e| e.to_string())?;
+    file.write_all(version.as_bytes())
+        .map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     drop(file);
     fs::rename(&tmp, &pointer).map_err(|e| format!("cannot activate version: {e}"))?;
@@ -235,13 +231,6 @@ fn js_string(s: &str) -> String {
     out
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,16 +263,12 @@ mod tests {
         assert_eq!(update(&dir), Ok(true));
         let cached = load_cached(&dir).expect("downloaded bundle must verify");
         assert!(cached.js.contains("var Vencord=") || cached.js.contains("window.Vencord="));
-        assert_eq!(update(&dir), Ok(false), "second run should find nothing new");
+        assert_eq!(
+            update(&dir),
+            Ok(false),
+            "second run should find nothing new"
+        );
 
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn sha256_matches_known_value() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
     }
 }

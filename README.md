@@ -124,7 +124,7 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
   `%APPDATA%\Nebula\user-data.txt`, one `key=value` line each (with the other settings:
   cursor, dock, glass, low-power mode and setup progress). Older versions kept these in
   separate files; they are moved into `user-data.txt` the first time this version starts.
-  The webview has no localStorage, so the values are read at startup and injected before the page loads.
+  The webview has no localStorage, so the values are read at startup and injected before the page loads, then sent again each time a Discord page reports ready (so changes made in this session also reach split panes and page reloads).
   The window and webview use the theme's background color until Discord paints, so
   startup never shows a white screen.
 - The client recolors only when Discord's theme class actually changes or a new
