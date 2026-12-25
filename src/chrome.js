@@ -119,6 +119,7 @@
   var nativeRequestFrame = window.requestAnimationFrame.bind(window);
   var nativeCancelFrame = window.cancelAnimationFrame.bind(window);
   var waitingFrames = new Map();
+  var runningFrames = new Map();
   var frameSequence = 0;
   var frameTimer = 0;
   var ambientLayer = null;
@@ -129,9 +130,9 @@
   // Everything that asked for a frame runs together, ten times a second.
   function runWaitingFrames() {
     frameTimer = 0;
-    var callbacks = waitingFrames;
+    runningFrames = waitingFrames;
     waitingFrames = new Map();
-    callbacks.forEach(function (callback) {
+    runningFrames.forEach(function (callback) {
       try {
         callback(performance.now());
       } catch (error) {
@@ -150,8 +151,10 @@
   };
 
   window.cancelAnimationFrame = function (id) {
-    if (id < 0) waitingFrames.delete(id);
-    else nativeCancelFrame(id);
+    if (!(id < 0)) return nativeCancelFrame(id);
+    waitingFrames.delete(id);
+    // One callback may cancel another that is due in the same round.
+    runningFrames.delete(id);
   };
 
   // CSS animations never ask for frames, so they are paused and moved on by hand instead.
@@ -165,7 +168,7 @@
     lastStepAt = now;
     var live = new Set(document.getAnimations());
     heldAnimations.forEach(function (animation) {
-      if (!live.has(animation) || animation.playState !== "paused") {
+      if (!live.has(animation) || animation.playState !== "paused" || !animation.effect) {
         heldAnimations.delete(animation);
         return;
       }
@@ -181,7 +184,7 @@
     });
     live.forEach(function (animation) {
       if (animation.playState !== "running" || animation.timeline !== document.timeline) return;
-      if (!animation.effect || typeof animation.currentTime !== "number") return;
+      if (!animation.effect || !animation.playbackRate || typeof animation.currentTime !== "number") return;
       animation.pause();
       heldAnimations.add(animation);
     });
@@ -206,8 +209,9 @@
     } else {
       clearInterval(stepTimer);
       releaseAnimations();
+      // Runs even when nothing waits, as it also clears the timer for the next slowdown.
       clearTimeout(frameTimer);
-      if (waitingFrames.size) runWaitingFrames();
+      runWaitingFrames();
     }
   }
 
@@ -949,7 +953,7 @@
       setWipeBusy(true);
       send("wipe:all");
     },
-    "nb-copy": function (button) { copyText(inMenu(".nb-cmd-text").textContent, button); },
+    "nb-copy": function (button) { copyText(inMenu(".nb-cmd-text").textContent, button, "Copy"); },
     "nb-close-app": function () { send("wipe:close"); }
   };
 
@@ -989,6 +993,10 @@
     var list = row.querySelector(".nb-place-list");
     var value = row.querySelector(".nb-place-value");
     var timer = 0;
+    // Whether the list answers what is typed now, rather than an earlier query.
+    var isListCurrent = false;
+    // Old results stay up while a new search runs, so the list does not flicker.
+    var hasResults = false;
     row.querySelector(".nb-place-label").textContent = options.label;
 
     function isChosen(place) {
@@ -1023,12 +1031,14 @@
     }
 
     function showDefaults() {
+      hasResults = false;
       list.textContent = "";
       addOption(null, options.automatic, options.automaticDetail, "");
       if (settings[options.setting]) addPlace(settings[options.setting]);
     }
 
     function showMessage(text) {
+      hasResults = false;
       list.textContent = "";
       list.appendChild(createElement("div", "nb-place-empty", text));
     }
@@ -1043,6 +1053,8 @@
           if (!reply.places.length) return showMessage("No places found for “" + query + "”.");
           list.textContent = "";
           reply.places.forEach(addPlace);
+          hasResults = true;
+          isListCurrent = true;
         }
       };
       send("place-search:" + JSON.stringify({ id: id, query: query }));
@@ -1076,14 +1088,13 @@
     input.addEventListener("input", function () {
       clearTimeout(timer);
       pendingSearch = null;
+      isListCurrent = false;
       if (!input.value.trim()) return showDefaults();
-      if (!list.querySelector(".nb-place-opt") || settings[options.setting] === null) showMessage("Searching…");
+      if (!hasResults) showMessage("Searching…");
       timer = setTimeout(search, PLACE_SEARCH_DELAY_MS);
     });
     input.addEventListener("keydown", function (event) {
-      if (event.key !== "Enter") return;
-      var first = list.querySelector(".nb-place-opt");
-      if (first && input.value.trim() && !pendingSearch) first.click();
+      if (event.key === "Enter" && isListCurrent) list.querySelector(".nb-place-opt").click();
     });
     api.sync();
     return api;
@@ -1226,10 +1237,10 @@
     });
   }
 
-  function copyText(text, button) {
+  function copyText(text, button, label) {
     function showResult(didCopy) {
       button.textContent = didCopy ? "Copied" : "Copy failed";
-      setTimeout(function () { button.textContent = "Copy"; }, 1500);
+      setTimeout(function () { button.textContent = label; }, 1500);
     }
     function copyWithSelection() {
       var area = createElement("textarea");
@@ -1362,7 +1373,7 @@
     function findOutsideNebula(selector) {
       var matches = document.querySelectorAll(selector);
       for (var i = 0; i < matches.length; i++) {
-        if (!matches[i].closest("#nb-accounts")) return matches[i];
+        if (!matches[i].closest("#nb-accounts, #nb-menu")) return matches[i];
       }
       return null;
     }
@@ -1603,7 +1614,7 @@
 
     // Extension point for optional scripts, such as the dev menu.
     document.dispatchEvent(new CustomEvent("nebula:ready", {
-      detail: { titlebar: titlebar, createPopover: createPopover, showUpdate: window.__nebulaUpdate }
+      detail: { titlebar: titlebar, createPopover: createPopover, copyText: copyText }
     }));
   }
 

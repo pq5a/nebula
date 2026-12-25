@@ -31,7 +31,8 @@ fn condition(code: u64) -> (&'static str, &'static str) {
     }
 }
 
-fn weather_json(city: &str, is_chosen: bool, forecast: &Value) -> Option<String> {
+/// The dock's weather card as JSON, from an Open-Meteo reply.
+pub fn weather_json(city: &str, is_chosen: bool, forecast: &Value) -> Option<String> {
     let current = forecast.get("current")?;
     let temperature = current.get("temperature_2m")?.as_f64()?;
     let code = current.get("weather_code")?.as_u64()?;

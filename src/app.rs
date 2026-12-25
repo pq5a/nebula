@@ -21,7 +21,7 @@ use crate::{
     backup::{self, Backup},
     dialogs,
     dock::{self, Dock},
-    foreground,
+    flavor, foreground,
     message::{PageMessage, WindowCommand},
     pane,
     places::{self, Place},
@@ -79,14 +79,14 @@ pub enum AppEvent {
 }
 
 pub struct App {
-    window: Window,
-    data_dir: PathBuf,
+    pub window: Window,
+    pub data_dir: PathBuf,
     proxy: EventLoopProxy<AppEvent>,
 
     // Views are declared before their contexts so they are dropped first.
-    panes: Vec<WebView>,
+    pub panes: Vec<WebView>,
     contexts: Vec<WebContext>,
-    dock: Option<Dock>,
+    pub dock: Option<Dock>,
     weather: Weather,
     scripts: Vec<String>,
     is_foreground: bool,
@@ -95,7 +95,7 @@ pub struct App {
 
     // Replayed to the dock whenever it opens.
     dock_profile: Option<String>,
-    dock_weather: Option<String>,
+    pub dock_weather: Option<String>,
     dock_palette: Option<String>,
 
     is_in_setup: bool,
@@ -280,11 +280,13 @@ impl App {
 
     fn on_event(&mut self, event: AppEvent, control_flow: &mut ControlFlow) {
         match event {
-            AppEvent::Page { pane, body } => {
-                if let Some(message) = PageMessage::parse(&body) {
-                    self.on_message(pane, message, control_flow);
+            AppEvent::Page { pane, body } => match PageMessage::parse(&body) {
+                Some(message) => self.on_message(pane, message, control_flow),
+                None if !self.is_in_setup => {
+                    flavor::on_message(self, pane, &body, control_flow);
                 }
-            }
+                None => {}
+            },
             AppEvent::DockReady => self.fill_dock(),
             AppEvent::Weather(report) => {
                 if let Some(dock) = &self.dock {
@@ -519,7 +521,7 @@ impl App {
     }
 
     /// Calls one of the page's `window.__nebula*` functions with a JSON argument.
-    fn call_page(&self, pane: usize, function: &str, argument: &str) {
+    pub fn call_page(&self, pane: usize, function: &str, argument: &str) {
         run_script(
             self.panes.get(pane),
             &format!("window.{function} && window.{function}({argument});"),
@@ -669,14 +671,14 @@ impl App {
         }
     }
 
-    fn send_dock_idle(&self) {
+    pub fn send_dock_idle(&self) {
         if let Some(dock) = &self.dock {
             let is_idle = !self.is_foreground && prefs::throttle(&self.data_dir);
             dock.call("__nebulaIdle", &is_idle.to_string());
         }
     }
 
-    fn open_dock(&mut self) {
+    pub fn open_dock(&mut self) {
         if self.dock.is_none() {
             let background = background_color(&self.data_dir);
             match Dock::open(&self.window, &self.data_dir, background, self.proxy.clone()) {
@@ -700,7 +702,7 @@ impl App {
         self.sync_other_panes(source_pane);
     }
 
-    fn close_dock(&mut self) {
+    pub fn close_dock(&mut self) {
         self.dock = None;
         self.weather.set_visible(false, &self.proxy);
         self.layout();
@@ -768,22 +770,18 @@ impl App {
                 name,
                 email,
                 password,
-            } => match accounts::add(&mut self.saved_accounts, &name, &email, &password) {
-                Ok(_) => {
-                    was_added = true;
-                    if let Err(e) = accounts::save(&self.accounts_file, &self.saved_accounts) {
-                        eprintln!("could not save accounts: {e}");
-                        error = Some("Could not save the account.");
-                    }
+            } => {
+                let mut changed = self.saved_accounts.clone();
+                match accounts::add(&mut changed, &name, &email, &password) {
+                    Ok(_) if self.store_accounts(changed) => was_added = true,
+                    Ok(_) => error = Some("Could not save the account."),
+                    Err(message) => error = Some(message),
                 }
-                Err(message) => error = Some(message),
-            },
+            }
             accounts::Request::Remove { id } => {
-                if accounts::remove(&mut self.saved_accounts, &id) {
-                    if let Err(e) = accounts::save(&self.accounts_file, &self.saved_accounts) {
-                        eprintln!("could not save accounts: {e}");
-                        error = Some("Could not save the account list.");
-                    }
+                let mut changed = self.saved_accounts.clone();
+                if accounts::remove(&mut changed, &id) && !self.store_accounts(changed) {
+                    error = Some("Could not save the account list.");
                 }
             }
             accounts::Request::Switch { id } => {
@@ -806,11 +804,21 @@ impl App {
         let status = json!({ "error": error, "added": was_added });
         let list = accounts::public_json(&self.saved_accounts);
         run_script(
-            Some(view),
+            self.panes.get(pane),
             &format!(
                 "window.__nebulaSetAccounts(Object.assign({status}, {{ accounts: {list} }}));"
             ),
         );
+    }
+
+    /// Keeps the list only once it is on disk, so what is shown always matches the file.
+    fn store_accounts(&mut self, accounts: Vec<accounts::Account>) -> bool {
+        if let Err(e) = accounts::save(&self.accounts_file, &accounts) {
+            eprintln!("could not save accounts: {e}");
+            return false;
+        }
+        self.saved_accounts = accounts;
+        true
     }
 
     /// Clears browser data now, then looks up the files in the background.

@@ -6,7 +6,7 @@ use serde_json::Value;
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{WebContext, WebView, WebViewBuilder, RGBA};
 
-use crate::{app::AppEvent, pane, places, prefs, userdata};
+use crate::{app::AppEvent, flavor, pane, places, prefs, userdata};
 
 const HTML: &str = include_str!("dock.html");
 const PROFILE_DIR: &str = "dock";
@@ -83,6 +83,9 @@ impl Dock {
             .with_html(pane::html_with_startup(HTML, &startup))
             .with_bounds(pane::dock_rect(window))
             .with_background_color(background)
+            .with_devtools(flavor::HAS_DEVTOOLS)
+            // Typing belongs to Discord, so opening the dock must not take the keyboard.
+            .with_focused(false)
             .with_ipc_handler(move |request| {
                 let body = request.body().as_str();
                 if body == "dock:ready" {

@@ -1343,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "nebula"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "aes-gcm",
  "native-tls",

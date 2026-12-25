@@ -610,11 +610,6 @@ body.nb-cursor-on #nb-cursor.nb-show {
   gap: 8px;
 }
 
-#nb-accounts .nb-acc-hint {
-  color: var(--nb-muted);
-  font-size: 11.5px;
-}
-
 #nb-accounts .nb-acc-form {
   display: flex;
   gap: 6px;

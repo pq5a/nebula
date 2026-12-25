@@ -53,9 +53,9 @@ The hash must match the one listed for that release.
   verified download, the copy compiled into the executable is used, so Nebula still
   starts offline.
 - Nebula checks GitHub for a newer release each time it starts, after the window
-  has loaded. If one exists, a Yes/No prompt appears. Choosing **Yes** downloads
+  has loaded. If one exists, a prompt appears. Choosing **Update now** downloads
   `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
-  publishes for it, replaces the running copy and restarts Nebula. **No** keeps the
+  publishes for it, replaces the running copy and restarts Nebula. **Later** keeps the
   current version. Debug builds never check.
 - Press **F12** in Discord to split the window in half, like a tiling window manager.
   The window becomes two Discord clients side by side, each with its own title bar,

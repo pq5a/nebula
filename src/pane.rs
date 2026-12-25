@@ -80,7 +80,7 @@ pub fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
         Value::from(CHROME_STYLE),
     )];
     // Added before the main script so it can listen for `nebula:ready`.
-    scripts.extend(flavor::EXTRA_SCRIPT.map(str::to_owned));
+    scripts.extend(flavor::extra_script());
     scripts.push(CHROME_SCRIPT.to_owned());
     if prefs::vencord(data_dir) {
         let bundle = vencord::load_cached(data_dir).unwrap_or_else(vencord::embedded);
@@ -105,6 +105,7 @@ pub fn build_discord(
         .with_url(DISCORD_URL)
         .with_bounds(bounds)
         .with_background_color(background)
+        .with_devtools(flavor::HAS_DEVTOOLS)
         .with_navigation_handler(|url| {
             let stays = links::is_in_app(&url) || !links::is_web_url(&url);
             if !stays {
@@ -129,10 +130,6 @@ pub fn build_discord(
     #[cfg(target_os = "windows")]
     {
         builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
-    }
-    #[cfg(debug_assertions)]
-    {
-        builder = builder.with_devtools(true);
     }
     for script in scripts {
         builder = builder.with_initialization_script(script);
