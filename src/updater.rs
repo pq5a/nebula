@@ -2,13 +2,19 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::{mpsc::Receiver, Arc},
+    sync::{
+        mpsc::{self, Sender},
+        Arc,
+    },
+    thread,
     time::Duration,
 };
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tao::event_loop::EventLoopProxy;
+
+use crate::{app::AppEvent, flavor};
 
 const RELEASE_API: &str = "https://api.github.com/repos/pq5a/nebula/releases/latest";
 const ASSET_NAME: &str = "Nebula.exe";
@@ -151,19 +157,14 @@ pub fn remove_leftover() {
     }
 }
 
-pub const FOUND_PREFIX: &str = "internal:update-found:";
-pub const FAILED_PREFIX: &str = "internal:update-failed:";
-
-pub fn spawn_check(
-    data_dir: PathBuf,
-    proxy: EventLoopProxy<String>,
-    ready_msg: &'static str,
-    answers: Receiver<bool>,
-) {
-    if cfg!(debug_assertions) {
-        return;
+/// Looks for a newer release in the background. When one exists the app is told,
+/// and the returned channel takes the user's answer (`true` to download it).
+pub fn spawn_check(data_dir: PathBuf, proxy: EventLoopProxy<AppEvent>) -> Sender<bool> {
+    let (answer_sender, answers) = mpsc::channel();
+    if cfg!(debug_assertions) || !flavor::CHECKS_FOR_UPDATES {
+        return answer_sender;
     }
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         let release = match latest_release() {
             Ok(Some(release)) => release,
             Ok(None) => return,
@@ -173,7 +174,7 @@ pub fn spawn_check(
             }
         };
         if proxy
-            .send_event(format!("{FOUND_PREFIX}{}", release.version))
+            .send_event(AppEvent::UpdateFound(release.version.clone()))
             .is_err()
         {
             return;
@@ -182,17 +183,18 @@ pub fn spawn_check(
         while answers.recv() == Ok(true) {
             match agent().and_then(|agent| download(&agent, &release, &data_dir)) {
                 Ok(_) => {
-                    let _ = proxy.send_event(ready_msg.to_owned());
+                    let _ = proxy.send_event(AppEvent::UpdateDownloaded);
                     return;
                 }
                 Err(e) => {
-                    if proxy.send_event(format!("{FAILED_PREFIX}{e}")).is_err() {
+                    if proxy.send_event(AppEvent::UpdateFailed(e)).is_err() {
                         return;
                     }
                 }
             }
         }
     });
+    answer_sender
 }
 
 #[cfg(target_os = "windows")]

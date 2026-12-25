@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -6,7 +7,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{dock, glass, userdata};
+use crate::{dock, prefs, themes, userdata};
 
 pub const HTML: &str = include_str!("setup.html");
 const EXE_NAME: &str = "Nebula.exe";
@@ -153,10 +154,37 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Runs a hidden PowerShell script with the given environment and returns what it printed.
+/// Values are passed through the environment, never pasted into the script.
 #[cfg(target_os = "windows")]
-pub fn scan_installs(known_exes: &[PathBuf]) -> Result<Scan, String> {
+fn run_powershell(script: &str, variables: &[(&str, &OsStr)]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Without this, folder names with accented letters come back garbled.
+    let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8\n{script}");
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+        ])
+        .args(["-Command", &script])
+        .envs(variables.iter().copied())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("could not run PowerShell: {e}"))?;
+    if !output.status.success() {
+        return Err("PowerShell reported an error".into());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_owned())
+}
+
+#[cfg(target_os = "windows")]
+pub fn scan_installs(known_exes: &[PathBuf]) -> Result<Scan, String> {
     let script = r#"
 $ws = New-Object -ComObject WScript.Shell
 $links = @()
@@ -179,25 +207,10 @@ foreach ($e in $exes) {
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    let output = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .env("NEB_KNOWN", known)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("could not run PowerShell: {e}"))?;
-    if !output.status.success() {
-        return Err("could not look for other Nebula installs".into());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let v: Value = serde_json::from_str(text.trim())
-        .map_err(|_| "could not read the install list".to_string())?;
+    let text = run_powershell(script, &[("NEB_KNOWN", OsStr::new(&known))])
+        .map_err(|e| format!("could not look for other Nebula installs: {e}"))?;
+    let v: Value =
+        serde_json::from_str(&text).map_err(|_| "could not read the install list".to_string())?;
     let installs = v["installs"]
         .as_array()
         .map(|list| {
@@ -244,8 +257,6 @@ pub fn install_exe(dir: &Path) -> Result<PathBuf, String> {
 
 #[cfg(target_os = "windows")]
 pub fn create_shortcuts(exe: &Path, desktop: bool, start_menu: bool) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if !desktop && !start_menu {
         return Ok(());
     }
@@ -263,28 +274,19 @@ foreach ($f in $folders) {
   $s.Save()
 }
 "#;
-    let dir = exe.parent().unwrap_or(Path::new(""));
-    let status = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .env("NEB_EXE", exe)
-        .env("NEB_DIR", dir)
-        .env("NEB_DESKTOP", if desktop { "1" } else { "0" })
-        .env("NEB_START", if start_menu { "1" } else { "0" })
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|e| format!("could not run PowerShell: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("could not create the shortcuts".into())
-    }
+    let folder = exe.parent().unwrap_or(Path::new(""));
+    let flag = |is_on: bool| OsStr::new(if is_on { "1" } else { "0" });
+    run_powershell(
+        script,
+        &[
+            ("NEB_EXE", exe.as_os_str()),
+            ("NEB_DIR", folder.as_os_str()),
+            ("NEB_DESKTOP", flag(desktop)),
+            ("NEB_START", flag(start_menu)),
+        ],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("could not create the shortcuts: {e}"))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -314,11 +316,7 @@ pub fn launch(exe: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not start {}: {e}", exe.display()))
 }
 
-pub fn finish(
-    choices: &Choices,
-    data_dir: &Path,
-    save_theme: impl Fn(&Path, &str) -> io::Result<()>,
-) -> Result<PathBuf, String> {
+pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
     let mut known = known_exes(&choices.dir.join(EXE_NAME));
     known.push(me.clone());
@@ -354,15 +352,10 @@ pub fn finish(
 
     let err = |e: io::Error| format!("could not save settings: {e}");
     fs::create_dir_all(data_dir).map_err(err)?;
-    save_theme(data_dir, &choices.theme).map_err(err)?;
-    glass::save(data_dir, choices.glass).map_err(err)?;
+    themes::save_theme(data_dir, &choices.theme).map_err(err)?;
+    prefs::set_switch(data_dir, "glass", choices.glass).map_err(err)?;
     dock::save(data_dir, choices.sidebar).map_err(err)?;
-    userdata::set(
-        data_dir,
-        "throttle",
-        if choices.low_power { "on" } else { "off" },
-    )
-    .map_err(err)?;
+    prefs::set_switch(data_dir, "throttle", choices.low_power).map_err(err)?;
     if choices.vencord {
         userdata::remove(data_dir, "no-vencord").map_err(err)?;
     } else {

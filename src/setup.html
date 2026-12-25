@@ -13,53 +13,136 @@
     --glass-bottom: rgba(255, 255, 255, 0.04);
     --edge: rgba(255, 255, 255, 0.30);
   }
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; height: 100%; overflow: hidden;
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
     color: var(--text);
     font: 14px/1.4 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     background: var(--bg);
-    user-select: none; -webkit-user-select: none; cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
     transition: background 0.6s ease;
   }
-  .wallpaper { position: fixed; inset: 0; overflow: hidden; z-index: 0; }
+
+  .wallpaper {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    z-index: 0;
+  }
+
   .blob {
-    position: absolute; width: 46vw; height: 46vw; border-radius: 50%;
-    opacity: 0.8; will-change: transform;
+    position: absolute;
+    width: 46vw;
+    height: 46vw;
+    border-radius: 50%;
+    opacity: 0.8;
+    will-change: transform;
     animation: drift 20s ease-in-out infinite alternate;
   }
-  .blob.a { background: radial-gradient(closest-side, var(--accent), transparent); top: -12%; left: -8%; }
-  .blob.b { background: radial-gradient(closest-side, #5b21b6, transparent); top: 30%; right: -12%; animation-duration: 26s; }
-  .blob.c { background: radial-gradient(closest-side, var(--accent), transparent); bottom: -18%; left: 20%; animation-duration: 30s; opacity: 0.5; }
+
+  .blob.a {
+    background: radial-gradient(closest-side, var(--accent), transparent);
+    top: -12%;
+    left: -8%;
+  }
+
+  .blob.b {
+    background: radial-gradient(closest-side, #5b21b6, transparent);
+    top: 30%;
+    right: -12%;
+    animation-duration: 26s;
+  }
+
+  .blob.c {
+    background: radial-gradient(closest-side, var(--accent), transparent);
+    bottom: -18%;
+    left: 20%;
+    animation-duration: 30s;
+    opacity: 0.5;
+  }
+
   @keyframes drift {
-    from { transform: translate(0, 0) scale(1); }
-    to { transform: translate(60px, 40px) scale(1.15); }
+    from {
+      transform: translate(0, 0) scale(1);
+    }
+
+    to {
+      transform: translate(60px, 40px) scale(1.15);
+    }
   }
 
   #titlebar {
-    position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 5;
-    display: flex; justify-content: flex-end; align-items: center; padding: 0 6px;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 34px;
+    z-index: 5;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 0 6px;
   }
-  #titlebar .drag { position: absolute; inset: 0; }
+
+  #titlebar .drag {
+    position: absolute;
+    inset: 0;
+  }
+
   #titlebar button {
-    all: unset; position: relative; width: 38px; height: 28px; text-align: center;
-    border-radius: 8px; color: var(--muted);
+    all: unset;
+    position: relative;
+    width: 38px;
+    height: 28px;
+    text-align: center;
+    border-radius: 8px;
+    color: var(--muted);
   }
-  #titlebar button:hover { background: rgba(255,255,255,0.12); color: var(--text); }
+
+  #titlebar button:hover {
+    background: rgba(255,255,255,0.12);
+    color: var(--text);
+  }
 
   .screen {
-    position: absolute; inset: 0; z-index: 1;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     padding: 48px 24px 24px;
-    opacity: 0; pointer-events: none;
+    opacity: 0;
+    pointer-events: none;
     transform: scale(0.97);
     transition: opacity 0.45s ease, transform 0.45s ease;
   }
-  .screen.active { opacity: 1; pointer-events: auto; transform: scale(1); }
-  .screen.pop { opacity: 0; transform: scale(1.06); transition: opacity 0.3s ease, transform 0.3s ease; }
+
+  .screen.active {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+  }
+
+  .screen.pop {
+    opacity: 0;
+    transform: scale(1.06);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
 
   .glass {
-    position: relative; border-radius: 26px;
+    position: relative;
+    border-radius: 26px;
     background: linear-gradient(160deg, var(--glass-top), var(--glass-bottom));
     border: 1px solid var(--edge);
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 24px 60px rgba(0,0,0,0.35);
@@ -68,9 +151,11 @@
   }
 
   .orb {
-    width: 210px; height: 210px; border-radius: 50%; position: relative;
-    background:
-      radial-gradient(circle at 35% 30%, rgba(255,255,255,0.85) 0 2px, transparent 3px),
+    width: 210px;
+    height: 210px;
+    border-radius: 50%;
+    position: relative;
+    background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.85) 0 2px, transparent 3px),
       radial-gradient(circle at 70% 62%, rgba(255,255,255,0.7) 0 1.5px, transparent 2.5px),
       radial-gradient(circle at 28% 70%, rgba(255,255,255,0.6) 0 1px, transparent 2px),
       conic-gradient(from 0deg, #7c3aed, var(--accent), #f0abfc, #1e1b4b, #7c3aed);
@@ -78,95 +163,342 @@
     animation: spin 40s linear infinite;
     overflow: hidden;
   }
+
   .orb::before {
-    content: ""; position: absolute; inset: -20%; border-radius: 50%;
+    content: "";
+    position: absolute;
+    inset: -20%;
+    border-radius: 50%;
     background: radial-gradient(circle, transparent 35%, rgba(13,10,31,0.85) 70%);
     mix-blend-mode: multiply;
   }
-  .orb::after {
-    content: ""; position: absolute; inset: 0; border-radius: 50%;
-    background: radial-gradient(circle at 50% 50%, #fff 0 3px, transparent 6px);
-    filter: blur(2px); opacity: 0.8;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
 
-  h1 { margin: 22px 0 4px; font-size: 30px; font-weight: 700; letter-spacing: 0.5px; }
-  .sub { color: var(--muted); margin: 0 0 28px; }
+  .orb::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, #fff 0 3px, transparent 6px);
+    filter: blur(2px);
+    opacity: 0.8;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  h1 {
+    margin: 22px 0 4px;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .sub {
+    color: var(--muted);
+    margin: 0 0 28px;
+  }
 
   .hold {
-    all: unset; position: relative; cursor: pointer;
-    min-width: 220px; padding: 16px 40px; border-radius: 18px; text-align: center;
-    font-size: 17px; font-weight: 700; color: #0b0716;
+    all: unset;
+    position: relative;
+    cursor: pointer;
+    min-width: 220px;
+    padding: 16px 40px;
+    border-radius: 18px;
+    text-align: center;
+    font-size: 17px;
+    font-weight: 700;
+    color: #0b0716;
     background: linear-gradient(180deg, #fff, #ddd6fe);
     box-shadow: inset 0 1px 0 #fff, 0 10px 30px color-mix(in srgb, var(--accent) 55%, transparent);
-    overflow: hidden; transition: transform 0.15s ease;
+    overflow: hidden;
+    transition: transform 0.15s ease;
   }
-  .hold:active { transform: scale(0.98); }
+
+  .hold:active {
+    transform: scale(0.98);
+  }
+
   .hold .fill {
-    position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
     background: color-mix(in srgb, var(--accent) 70%, white);
     opacity: 0.7;
   }
-  .hold span { position: relative; }
-  .hint { color: var(--muted); font-size: 12px; margin-top: 12px; height: 16px; }
+
+  .hold span {
+    position: relative;
+  }
+
+  .hint {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 12px;
+    height: 16px;
+  }
 
   details.devtools {
-    margin-top: 26px; color: var(--muted); font-size: 12px; width: 300px;
+    margin-top: 26px;
+    color: var(--muted);
+    font-size: 12px;
+    width: 300px;
   }
-  details.devtools summary { cursor: pointer; text-align: center; list-style: none; opacity: 0.7; }
-  details.devtools summary:hover { opacity: 1; }
-  details.devtools summary::-webkit-details-marker { display: none; }
-  .devbox { padding: 14px; margin-top: 10px; border-radius: 16px; }
-  .devbox label { display: block; margin: 6px 0 4px; }
-  select, input[type=text] {
-    width: 100%; padding: 7px 9px; border-radius: 10px; font: inherit;
-    background: rgba(0,0,0,0.3); color: var(--text); border: 1px solid var(--edge);
+
+  details.devtools summary {
+    cursor: pointer;
+    text-align: center;
+    list-style: none;
+    opacity: 0.7;
+  }
+
+  details.devtools summary:hover {
+    opacity: 1;
+  }
+
+  details.devtools summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .devbox {
+    padding: 14px;
+    margin-top: 10px;
+    border-radius: 16px;
+  }
+
+  .devbox label {
+    display: block;
+    margin: 6px 0 4px;
+  }
+
+  select,
+  input[type=text] {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 10px;
+    font: inherit;
+    background: rgba(0,0,0,0.3);
+    color: var(--text);
+    border: 1px solid var(--edge);
     outline: none;
   }
-  select:focus, input[type=text]:focus { border-color: var(--accent); }
-  select option { background: #15112e; color: #ede9ff; }
-  .row-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); }
 
-  .settings { width: min(560px, 100%); padding: 26px 28px; max-height: 100%; overflow: auto; }
-  .settings h2 { margin: 0 0 4px; font-size: 22px; }
-  .section-title { font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); margin: 20px 0 8px; }
-  .themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  select:focus,
+  input[type=text]:focus {
+    border-color: var(--accent);
+  }
+
+  select option {
+    background: #15112e;
+    color: #ede9ff;
+  }
+
+  .row-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    color: var(--text);
+  }
+
+  .settings {
+    width: min(560px, 100%);
+    padding: 26px 28px;
+    max-height: 100%;
+    overflow: auto;
+  }
+
+  .settings h2 {
+    margin: 0 0 4px;
+    font-size: 22px;
+  }
+
+  .section-title {
+    font-size: 11px;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 20px 0 8px;
+  }
+
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+
   .theme-opt {
-    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px;
-    border-radius: 14px; cursor: pointer; border: 1px solid transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 6px;
+    border-radius: 14px;
+    cursor: pointer;
+    border: 1px solid transparent;
     background: rgba(255,255,255,0.06);
   }
-  .theme-opt input { display: none; }
-  .theme-opt .sw { width: 34px; height: 34px; border-radius: 10px; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.25); }
-  .theme-opt .nm { font-size: 12px; }
-  .theme-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+
+  .theme-opt input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .theme-opt:has(input:focus-visible),
+  .hold:focus-visible,
+  .btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .theme-opt .sw {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,0.25);
+  }
+
+  .theme-opt .nm {
+    font-size: 12px;
+  }
+
+  .theme-opt:has(input:checked) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
   .check {
-    display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 8px;
-    border-radius: 14px; cursor: pointer; background: rgba(255,255,255,0.06);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    margin-bottom: 8px;
+    border-radius: 14px;
+    cursor: pointer;
+    background: rgba(255,255,255,0.06);
   }
-  .check input { appearance: none; width: 20px; height: 20px; border-radius: 6px; flex: none;
-    border: 1.5px solid var(--muted); display: grid; place-items: center; margin: 0; }
-  .check input:checked { background: var(--accent); border-color: var(--accent); }
-  .check input:checked::after { content: "✓"; color: #0b0716; font-weight: 800; font-size: 13px; }
-  .check .t { font-weight: 600; }
-  .check .d { color: var(--muted); font-size: 12px; }
-  .nav { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
+
+  .check input {
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    flex: none;
+    border: 1.5px solid var(--muted);
+    display: grid;
+    place-items: center;
+    margin: 0;
+  }
+
+  .check input:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .check input:checked::after {
+    content: "✓";
+    color: #0b0716;
+    font-weight: 800;
+    font-size: 13px;
+  }
+
+  .check .t {
+    font-weight: 600;
+  }
+
+  .check .d {
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 22px;
+  }
+
   .btn {
-    all: unset; cursor: pointer; padding: 11px 22px; border-radius: 14px; font-weight: 700;
-    background: rgba(255,255,255,0.12); color: var(--text);
+    all: unset;
+    cursor: pointer;
+    padding: 11px 22px;
+    border-radius: 14px;
+    font-weight: 700;
+    background: rgba(255,255,255,0.12);
+    color: var(--text);
   }
-  .btn.primary { background: linear-gradient(180deg, #fff, #ddd6fe); color: #0b0716; }
-  .btn:hover { filter: brightness(1.08); }
-  #err { color: #fca5a5; font-size: 12px; min-height: 16px; margin-top: 12px; text-align: center; }
-  .done-title { font-size: 26px; font-weight: 700; margin: 18px 0 6px; }
-  .done-text { color: var(--muted); max-width: 380px; text-align: center; margin: 0 0 26px; }
-  .done-text.small { font-size: 12px; margin-top: -16px; }
-  .begin { min-width: 240px; }
-  .orb.small { width: 150px; height: 150px; }
-  .custom-dir { margin-top: 8px; }
-  .nav.center { justify-content: center; }
-  .btn.ghost { background: none; }
-  #s3 { overflow-y: auto; justify-content: safe center; }
+
+  .btn.primary {
+    background: linear-gradient(180deg, #fff, #ddd6fe);
+    color: #0b0716;
+  }
+
+  .btn:hover {
+    filter: brightness(1.08);
+  }
+
+  #err {
+    color: #fca5a5;
+    font-size: 12px;
+    min-height: 16px;
+    margin-top: 12px;
+    text-align: center;
+  }
+
+  .done-title {
+    font-size: 26px;
+    font-weight: 700;
+    margin: 18px 0 6px;
+  }
+
+  .done-text {
+    color: var(--muted);
+    max-width: 380px;
+    text-align: center;
+    margin: 0 0 26px;
+  }
+
+  .done-text.small {
+    font-size: 12px;
+    margin-top: -16px;
+  }
+
+  .begin {
+    min-width: 240px;
+  }
+
+  .orb.small {
+    width: 150px;
+    height: 150px;
+  }
+
+  .custom-dir {
+    margin-top: 8px;
+  }
+
+  .nav.center {
+    justify-content: center;
+  }
+
+  .btn.ghost {
+    background: none;
+  }
+
+  #s3 {
+    overflow-y: auto;
+    justify-content: safe center;
+  }
 </style>
 </head>
 <body>
@@ -243,6 +575,8 @@
 
 <script>
 (function () {
+  "use strict";
+
   var THEMES = [
     { id: "nebula", name: "Nebula", bg: "#0d0a1f", accent: "#a78bfa" },
     { id: "midnight", name: "Midnight", bg: "#05080f", accent: "#38bdf8" },
@@ -253,122 +587,187 @@
     { id: "solar", name: "Solar", bg: "#15110a", accent: "#fbbf24" },
     { id: "graphite", name: "Graphite", bg: "#0b0c0f", accent: "#94a3b8" }
   ];
+  var OPTION_IDS = ["glass", "sidebar", "lowPower", "vencord"];
   var HOLD_MS = 2000;
-  var send = function (msg) { if (window.ipc) window.ipc.postMessage(msg); };
-  var $ = function (id) { return document.getElementById(id); };
-  var screens = { 1: $("s1"), 2: $("s2"), 3: $("s3"), 4: $("s4") };
-  var current = 1;
 
-  function show(n, pop) {
-    var from = screens[current];
-    if (pop) from.classList.add("pop");
-    from.classList.remove("active");
-    setTimeout(function () { from.classList.remove("pop"); }, 320);
-    current = n;
-    screens[n].classList.add("active");
-    $("err").textContent = "";
+  var config = window.__nebulaSetup || {};
+
+  function send(message) {
+    if (window.ipc) window.ipc.postMessage(message);
   }
 
-  function setTheme(t) {
-    document.documentElement.style.setProperty("--bg", t.bg);
-    document.documentElement.style.setProperty("--accent", t.accent);
-    document.body.style.background = t.bg;
+  function byId(id) {
+    return document.getElementById(id);
   }
 
-  var themeBox = $("themes");
-  THEMES.forEach(function (t, i) {
+  // ------------------------------------------------------------ screens
+
+  var screens = { 1: byId("s1"), 2: byId("s2"), 3: byId("s3"), 4: byId("s4") };
+  var currentScreen = 1;
+
+  function showScreen(number, withPop) {
+    var previous = screens[currentScreen];
+    if (withPop) previous.classList.add("pop");
+    previous.classList.remove("active");
+    previous.inert = true;
+    setTimeout(function () { previous.classList.remove("pop"); }, 320);
+    currentScreen = number;
+    screens[number].inert = false;
+    screens[number].classList.add("active");
+    byId("err").textContent = "";
+  }
+
+  // Hidden screens must not be reachable with Tab and Enter.
+  Object.keys(screens).forEach(function (number) {
+    screens[number].inert = Number(number) !== currentScreen;
+  });
+
+  // ------------------------------------------------------------ themes
+
+  var themeBox = byId("themes");
+  // A saved custom theme stays selected unless a built-in one is picked.
+  var choices = THEMES.slice();
+  if (config.customBackground) {
+    choices.push({ id: "custom", name: "Custom", bg: config.customBackground, accent: config.customAccent });
+  }
+  var selectedTheme = choices.filter(function (theme) { return theme.id === config.theme; })[0] || choices[0];
+
+  function previewTheme(theme) {
+    document.documentElement.style.setProperty("--bg", theme.bg);
+    document.documentElement.style.setProperty("--accent", theme.accent);
+    document.body.style.background = theme.bg;
+  }
+
+  choices.forEach(function (theme) {
     var label = document.createElement("label");
     label.className = "theme-opt";
-    label.innerHTML = '<input type="checkbox" name="theme" value="' + t.id + '"' + (i === 0 ? " checked" : "") + '>' +
-      '<span class="sw" style="background:' + t.bg + ';box-shadow:inset 0 0 0 2px ' + t.accent + '"></span>' +
-      '<span class="nm">' + t.name + '</span>';
+    var input = document.createElement("input");
+    input.type = "radio";
+    input.name = "theme";
+    input.value = theme.id;
+    input.checked = theme === selectedTheme;
+    var swatch = document.createElement("span");
+    swatch.className = "sw";
+    swatch.style.background = theme.bg;
+    swatch.style.boxShadow = "inset 0 0 0 2px " + theme.accent;
+    var name = document.createElement("span");
+    name.className = "nm";
+    name.textContent = theme.name;
+    label.appendChild(input);
+    label.appendChild(swatch);
+    label.appendChild(name);
     themeBox.appendChild(label);
+    input.addEventListener("change", function () {
+      selectedTheme = theme;
+      previewTheme(theme);
+    });
   });
-  function selectedTheme() {
-    var on = themeBox.querySelector("input:checked");
-    return on ? on.value : "nebula";
+  previewTheme(selectedTheme);
+
+  // ------------------------------------------------------------ hold to begin
+
+  var holdButton = byId("holdBtn");
+  var holdFill = byId("fill");
+  var holdStartedAt = 0;
+  var holdFrame = 0;
+  var isHolding = false;
+
+  function releaseHold() {
+    isHolding = false;
+    cancelAnimationFrame(holdFrame);
+    holdFill.style.transition = "width 0.25s ease";
+    holdFill.style.width = "0%";
   }
-  themeBox.addEventListener("change", function (e) {
-    var boxes = themeBox.querySelectorAll("input");
-    boxes.forEach(function (b) { if (b !== e.target) b.checked = false; });
-    if (!e.target.checked) e.target.checked = true;
-    var id = selectedTheme();
-    THEMES.forEach(function (t) { if (t.id === id) setTheme(t); });
-  });
 
-  $("loc").addEventListener("change", function () {
-    $("customDir").hidden = this.value !== "custom";
-  });
-
-  var holdBtn = $("holdBtn"), fill = $("fill"), holdStart = 0, raf = 0, holding = false;
-  function tick(now) {
-    var p = Math.min(1, (now - holdStart) / HOLD_MS);
-    fill.style.width = (p * 100) + "%";
-    if (p >= 1) { holding = false; show(2, true); reset(); return; }
-    raf = requestAnimationFrame(tick);
+  function fillHold(now) {
+    var progress = Math.min(1, Math.max(0, now - holdStartedAt) / HOLD_MS);
+    holdFill.style.width = (progress * 100) + "%";
+    if (progress < 1) {
+      holdFrame = requestAnimationFrame(fillHold);
+      return;
+    }
+    releaseHold();
+    showScreen(2, true);
   }
-  function reset() {
-    holding = false;
-    cancelAnimationFrame(raf);
-    fill.style.transition = "width 0.25s ease";
-    fill.style.width = "0%";
+
+  function startHold() {
+    if (isHolding) return;
+    isHolding = true;
+    holdFill.style.transition = "none";
+    holdStartedAt = performance.now();
+    holdFrame = requestAnimationFrame(fillHold);
   }
-  holdBtn.addEventListener("pointerdown", function (e) {
-    e.preventDefault();
-    holding = true;
-    fill.style.transition = "none";
-    holdStart = performance.now();
-    raf = requestAnimationFrame(tick);
+
+  holdButton.addEventListener("pointerdown", function (event) {
+    event.preventDefault();
+    if (event.button === 0) startHold();
   });
-  ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
-    holdBtn.addEventListener(ev, function () { if (holding) reset(); });
+  holdButton.addEventListener("keydown", function (event) {
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (!event.repeat) startHold();
+  });
+  ["pointerup", "pointerleave", "pointercancel", "keyup", "blur"].forEach(function (name) {
+    holdButton.addEventListener(name, function () {
+      if (isHolding) releaseHold();
+    });
   });
 
-  $("next").addEventListener("click", function () { show(3); });
-  $("back").addEventListener("click", function () { show(1); });
-  $("back3").addEventListener("click", function () { show(2); });
+  // ------------------------------------------------------------ install
 
-  $("finish").addEventListener("click", function () {
-    var btn = this;
-    btn.disabled = true;
-    $("busy").textContent = "Setting things up...";
-    var payload = {
-      theme: selectedTheme(),
-      glass: $("glass").checked,
-      sidebar: $("sidebar").checked,
-      lowPower: $("lowPower").checked,
-      vencord: $("vencord").checked,
-      desktopShortcut: $("desktopShortcut").checked,
-      startMenu: $("startMenu").checked,
-      location: $("loc").value,
-      customDir: $("customDir").value
+  var finishButton = byId("finish");
+
+  OPTION_IDS.forEach(function (id) {
+    if (typeof config[id] === "boolean") byId(id).checked = config[id];
+  });
+  if (config.dir) byId("customDir").placeholder = config.dir;
+
+  byId("loc").addEventListener("change", function () {
+    byId("customDir").hidden = this.value !== "custom";
+  });
+  byId("next").addEventListener("click", function () { showScreen(3); });
+  byId("back").addEventListener("click", function () { showScreen(1); });
+  byId("back3").addEventListener("click", function () { showScreen(2); });
+
+  function setInstalling(isInstalling) {
+    finishButton.disabled = isInstalling;
+    byId("back3").disabled = isInstalling;
+    byId("busy").textContent = isInstalling ? "Setting things up..." : "";
+  }
+
+  finishButton.addEventListener("click", function () {
+    setInstalling(true);
+    byId("err").textContent = "";
+    var choicesMade = {
+      theme: selectedTheme.id,
+      desktopShortcut: byId("desktopShortcut").checked,
+      startMenu: byId("startMenu").checked,
+      location: byId("loc").value,
+      customDir: byId("customDir").value
     };
-    send("setup:finish:" + JSON.stringify(payload));
+    OPTION_IDS.forEach(function (id) { choicesMade[id] = byId(id).checked; });
+    send("setup:finish:" + JSON.stringify(choicesMade));
   });
 
-  window.__nebulaSetupDone = function (dir) {
-    $("installedAt").textContent = "Installed to " + dir;
-    show(4, true);
+  window.__nebulaSetupDone = function (folder) {
+    setInstalling(false);
+    byId("installedAt").textContent = "Installed to " + folder;
+    showScreen(4, true);
   };
-  $("closeSetup").addEventListener("click", function () {
-    this.disabled = true;
-    send("setup:close");
-  });
-
   window.__nebulaSetupError = function (message) {
-    show(3);
-    $("finish").disabled = false;
-    $("busy").textContent = "";
-    $("err").textContent = message;
+    showScreen(3);
+    setInstalling(false);
+    byId("err").textContent = message;
   };
+  byId("closeSetup").addEventListener("click", function () { send("setup:close"); });
 
-  $("drag").addEventListener("mousedown", function (e) { if (e.detail === 1) send("drag"); });
-  $("btn-min").addEventListener("click", function () { send("minimize"); });
-  $("btn-close").addEventListener("click", function () { send("close"); });
+  // ------------------------------------------------------------ window controls
 
-  var cfg = window.__nebulaSetup || {};
-  if (cfg.dir) $("customDir").placeholder = cfg.dir;
-  send("setup:ready");
+  byId("drag").addEventListener("mousedown", function (event) {
+    if (event.button === 0 && event.detail === 1) send("drag");
+  });
+  byId("btn-min").addEventListener("click", function () { send("minimize"); });
+  byId("btn-close").addEventListener("click", function () { send("close"); });
 })();
 </script>
 </body>

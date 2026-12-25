@@ -16,7 +16,7 @@ const THEMES: [(&str, RGBA); 8] = [
     ("graphite", (0x0b, 0x0c, 0x0f, 255)),
 ];
 
-pub const CUSTOM: &str = "custom";
+const CUSTOM: &str = "custom";
 const DEFAULT: &str = "nebula";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,7 +31,7 @@ pub fn known_theme(id: &str) -> Option<&'static str> {
 
 pub fn saved_theme(data_dir: &Path) -> String {
     let id = userdata::get(data_dir, "theme").unwrap_or_default();
-    if known_theme(&id).is_some() || (id == CUSTOM && saved_custom(data_dir).is_some()) {
+    if can_select(&id, data_dir) {
         id
     } else {
         DEFAULT.to_owned()

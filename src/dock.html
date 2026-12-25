@@ -14,8 +14,13 @@
     --glass-bottom: rgba(255, 255, 255, 0.05);
     --edge: rgba(255, 255, 255, 0.32);
   }
-  * { box-sizing: border-box; }
-  html, body {
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
     margin: 0;
     height: 100%;
     overflow: hidden;
@@ -33,6 +38,7 @@
     overflow: hidden;
     z-index: 0;
   }
+
   .blob {
     position: absolute;
     width: 260px;
@@ -42,12 +48,35 @@
     will-change: transform;
     animation: drift 18s ease-in-out infinite alternate;
   }
-  .blob.a { background: radial-gradient(closest-side, var(--accent), transparent); top: -60px; left: -40px; }
-  .blob.b { background: radial-gradient(closest-side, var(--c-muted), transparent); top: 36%; right: -90px; animation-duration: 22s; }
-  .blob.c { background: radial-gradient(closest-side, var(--accent), transparent); bottom: -80px; left: 10%; animation-duration: 26s; }
+
+  .blob.a {
+    background: radial-gradient(closest-side, var(--accent), transparent);
+    top: -60px;
+    left: -40px;
+  }
+
+  .blob.b {
+    background: radial-gradient(closest-side, var(--c-muted), transparent);
+    top: 36%;
+    right: -90px;
+    animation-duration: 22s;
+  }
+
+  .blob.c {
+    background: radial-gradient(closest-side, var(--accent), transparent);
+    bottom: -80px;
+    left: 10%;
+    animation-duration: 26s;
+  }
+
   @keyframes drift {
-    from { transform: translate(0, 0) scale(1); }
-    to { transform: translate(40px, 30px) scale(1.12); }
+    from {
+      transform: translate(0, 0) scale(1);
+    }
+
+    to {
+      transform: translate(40px, 30px) scale(1.12);
+    }
   }
 
   .stack {
@@ -67,14 +96,12 @@
     flex: none;
     padding: 18px 20px;
     border-radius: 30px;
-    background:
-      linear-gradient(145deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent),
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent),
       linear-gradient(145deg, var(--glass-top), var(--glass-bottom));
     -webkit-backdrop-filter: blur(24px) saturate(180%);
     backdrop-filter: blur(24px) saturate(180%);
     border: 1px solid var(--edge);
-    box-shadow:
-      0 14px 34px rgba(0, 0, 0, 0.32),
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32),
       inset 0 1px 0 rgba(255, 255, 255, 0.5),
       inset 0 -1px 0 rgba(255, 255, 255, 0.08);
     overflow: hidden;
@@ -84,6 +111,7 @@
     will-change: transform;
     cursor: grab;
   }
+
   .glass::after {
     content: "";
     position: absolute;
@@ -93,12 +121,28 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0);
     transition: box-shadow 0.25s ease;
   }
-  .glass:hover::after { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
-  .glass.enter { animation: card-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--i, 0) * 80ms); }
-  @keyframes card-in {
-    from { opacity: 0; transform: translateY(18px) scale(0.96); }
-    to { opacity: 1; transform: none; }
+
+  .glass:hover::after {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
   }
+
+  .glass.enter {
+    animation: card-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 80ms);
+  }
+
+  @keyframes card-in {
+    from {
+      opacity: 0;
+      transform: translateY(18px) scale(0.96);
+    }
+
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
   .glass.dragging {
     transition: box-shadow 0.2s ease, opacity 0.2s ease;
     transform: none !important;
@@ -107,6 +151,7 @@
     cursor: grabbing;
     box-shadow: 0 28px 52px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
+
   .label::after {
     content: "\2807\2807";
     float: right;
@@ -115,20 +160,48 @@
     font-size: 13px;
     line-height: 1;
   }
-  body.nb-cursor-on, body.nb-cursor-on * { cursor: none !important; }
-  #nb-cursor {
-    position: fixed; left: 0; top: 0; width: 32px; height: 32px; margin: -16px 0 0 -16px;
-    z-index: 2147483647; display: none; pointer-events: none; color: #fff; mix-blend-mode: difference;
+
+  body.nb-cursor-on,
+  body.nb-cursor-on * {
+    cursor: none !important;
   }
-  #nb-cursor.nb-show { display: block; }
-  #nb-cursor svg { display: block; width: 32px; height: 32px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; }
+
+  #nb-cursor {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 32px;
+    height: 32px;
+    margin: -16px 0 0 -16px;
+    z-index: 2147483647;
+    display: none;
+    pointer-events: none;
+    color: #fff;
+    mix-blend-mode: difference;
+  }
+
+  #nb-cursor.nb-show {
+    display: block;
+  }
+
+  #nb-cursor svg {
+    display: block;
+    width: 32px;
+    height: 32px;
+    overflow: visible;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: square;
+  }
+
   .glass.tilting {
     transition: transform 0.08s linear, box-shadow 0.2s ease;
-    box-shadow:
-      0 22px 44px rgba(0, 0, 0, 0.38),
+    box-shadow: 0 22px 44px rgba(0, 0, 0, 0.38),
       inset 0 1px 0 rgba(255, 255, 255, 0.6),
       inset 0 -1px 0 rgba(255, 255, 255, 0.1);
   }
+
   .glass::before {
     content: "";
     position: absolute;
@@ -143,8 +216,15 @@
     opacity: 0;
     transition: opacity 0.3s ease;
   }
-  .glass.tilting::before { opacity: 1; }
-  html.nb-flat .wallpaper { display: none; }
+
+  .glass.tilting::before {
+    opacity: 1;
+  }
+
+  html.nb-flat .wallpaper {
+    display: none;
+  }
+
   html.nb-flat .glass {
     background: color-mix(in srgb, var(--bg) 80%, var(--accent) 20%);
     -webkit-backdrop-filter: none;
@@ -152,7 +232,10 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   }
-  html.nb-flat .glass::before { display: none; }
+
+  html.nb-flat .glass::before {
+    display: none;
+  }
 
   .label {
     font-size: 11px;
@@ -171,11 +254,33 @@
     line-height: 1;
     text-shadow: 0 2px 14px rgba(0, 0, 0, 0.25);
   }
-  .date { margin-top: 8px; color: var(--muted); font-size: 14px; }
 
-  .weather-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .temp { font-size: 46px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
-  .weather-icon { font-size: 44px; line-height: 1; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.25)); }
+  .date {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .weather-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .temp {
+    font-size: 46px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .weather-icon {
+    font-size: 44px;
+    line-height: 1;
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.25));
+  }
+
   .place {
     margin-top: 10px;
     color: var(--muted);
@@ -185,10 +290,23 @@
     gap: 6px;
     align-items: center;
   }
-  .place .loc { color: var(--text); font-weight: 600; }
-  .place .hint { font-size: 11.5px; opacity: 0.8; }
 
-  .profile { display: flex; align-items: center; gap: 14px; }
+  .place .loc {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .place .hint {
+    font-size: 11.5px;
+    opacity: 0.8;
+  }
+
+  .profile {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
   .avatar {
     width: 64px;
     height: 64px;
@@ -198,7 +316,11 @@
     background: rgba(255, 255, 255, 0.12);
     box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.3);
   }
-  .who { min-width: 0; }
+
+  .who {
+    min-width: 0;
+  }
+
   .name {
     font-size: 19px;
     font-weight: 650;
@@ -206,12 +328,56 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .handle { margin-top: 2px; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .facts { margin-top: 10px; display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
-  .facts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .status { margin-top: 6px; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
-  .empty { color: var(--muted); font-size: 13px; }
+
+  .handle {
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .facts {
+    margin-top: 10px;
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .facts b {
+    color: var(--text);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #34d399;
+    box-shadow: 0 0 8px #34d399;
+  }
+
+  .empty {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  /* Nothing moves while Nebula is in the background. */
+  html.nb-idle .blob {
+    animation-play-state: paused;
+  }
 </style>
 </head>
 <body>
@@ -243,242 +409,293 @@
   (function () {
     "use strict";
 
-    function send(msg) {
-      if (window.ipc) window.ipc.postMessage(msg);
-    }
-    function escapeHtml(text) {
-      return String(text).replace(/[&<>"']/g, function (c) {
-        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-      });
-    }
-
-    var timeEl = document.getElementById("time");
-    var dateEl = document.getElementById("date");
-    function tick() {
-      var now = new Date();
-      var hh = String(now.getHours()).padStart(2, "0");
-      var mm = String(now.getMinutes()).padStart(2, "0");
-      timeEl.textContent = hh + ":" + mm;
-      dateEl.textContent = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-    }
-    tick();
-    setTimeout(function () {
-      tick();
-      setInterval(tick, 60000);
-    }, (60 - new Date().getSeconds()) * 1000);
-
-    var weatherEl = document.getElementById("weather");
-    var lastWeather = null;
-    var locationRevealed = false;
-    function renderWeather() {
-      var w = lastWeather;
-      if (!w || w.error) {
-        weatherEl.innerHTML = '<div class="empty">' + escapeHtml((w && w.error) || "Weather unavailable") + "</div>";
-        return;
-      }
-      var place = locationRevealed
-        ? '<span class="loc">' + escapeHtml(w.city || "Unknown") + "</span>"
-        : '<span class="loc">' + "•••••••" + "</span>";
-      weatherEl.innerHTML =
-        '<div class="weather-row"><div class="temp">' + escapeHtml(w.temp) + escapeHtml(w.unit) + "</div>" +
-        '<div class="weather-icon">' + escapeHtml(w.icon) + "</div></div>" +
-        '<div>' + escapeHtml(w.condition) + "</div>" +
-        '<div class="place" id="place" title="Click to show or hide">' + place +
-        '<span class="hint">' + (locationRevealed ? "hide" : "click to reveal") + "</span></div>";
-    }
-    weatherEl.addEventListener("click", function (e) {
-      if (!e.target.closest("#place")) return;
-      locationRevealed = !locationRevealed;
-      renderWeather();
-    });
-    window.__nebulaWeather = function (w) {
-      lastWeather = w;
-      renderWeather();
-    };
-
-    var profileEl = document.getElementById("profile");
-    var HEX = /^#[0-9a-fA-F]{6}$/;
-    var dateFmt = { day: "numeric", month: "short", year: "numeric" };
-    window.__nebulaProfile = function (p) {
-      if (!p || !p.name) return;
-      var root = document.documentElement.style;
-      if (HEX.test(p.accent || "")) root.setProperty("--accent", p.accent);
-      if (HEX.test(p.bg || "")) root.setProperty("--bg", p.bg);
-      var avatar = p.avatar
-        ? '<img class="avatar" alt="" src="' + escapeHtml(p.avatar) + '">'
-        : '<div class="avatar"></div>';
-      var joined = p.joined ? new Date(p.joined) : null;
-      var facts =
-        '<div class="facts">' +
-        (p.id ? "<div>User ID <b>" + escapeHtml(p.id) + "</b></div>" : "") +
-        (joined && !isNaN(joined) ? "<div>Account created <b>" + escapeHtml(joined.toLocaleDateString(undefined, dateFmt)) + "</b></div>" : "") +
-        "</div>";
-      profileEl.innerHTML =
-        '<div class="profile">' + avatar +
-        '<div class="who"><div class="name">' + escapeHtml(p.name) + "</div>" +
-        (p.username ? '<div class="handle">@' + escapeHtml(p.username) + "</div>" : "") +
-        '<div class="status"><span class="dot"></span>' + escapeHtml(p.status || "Signed in") + "</div></div></div>" +
-        facts;
-    };
-
-    window.__nebulaPalette = function (p) {
-      if (!p) return;
-      var root = document.documentElement;
-      if (HEX.test(p.accent || "")) root.style.setProperty("--accent", p.accent);
-      if (HEX.test(p.bg || "")) root.style.setProperty("--bg", p.bg);
-      root.classList.toggle("nb-flat", p.glass === false);
-    };
-
-    var MAX_TILT = 9;
-    document.querySelectorAll("[data-tilt]").forEach(function (card) {
-      card.addEventListener("pointermove", function (e) {
-        var box = card.getBoundingClientRect();
-        var x = (e.clientX - box.left) / box.width;
-        var y = (e.clientY - box.top) / box.height;
-        card.style.setProperty("--ry", ((x - 0.5) * 2 * MAX_TILT).toFixed(2) + "deg");
-        card.style.setProperty("--rx", ((0.5 - y) * 2 * MAX_TILT).toFixed(2) + "deg");
-        card.style.setProperty("--gx", (x * 100).toFixed(1) + "%");
-        card.style.setProperty("--gy", (y * 100).toFixed(1) + "%");
-        card.classList.add("tilting");
-      });
-      card.addEventListener("pointerleave", function () {
-        card.classList.remove("tilting");
-        card.style.setProperty("--rx", "0deg");
-        card.style.setProperty("--ry", "0deg");
-      });
-    });
-
-    var SHAPES = {
+    var MAX_TILT_DEGREES = 9;
+    var DRAG_THRESHOLD_PX = 6;
+    var HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+    var JOINED_DATE_FORMAT = { day: "numeric", month: "short", year: "numeric" };
+    var TODAY_FORMAT = { weekday: "long", day: "numeric", month: "long" };
+    var CURSOR_SHAPES = {
       cross: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>',
       dot: '<circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/>',
       ring: '<circle cx="16" cy="16" r="9"/>',
       corners: '<path d="M5 12V5h7M20 5h7v7M27 20v7h-7M12 27H5v-7"/>'
     };
-    var cursorEl = document.createElement("div");
-    cursorEl.id = "nb-cursor";
-    cursorEl.setAttribute("aria-hidden", "true");
-    document.body.appendChild(cursorEl);
-    var cursorOn = false;
-    window.__nebulaSetCursor = function (id) {
-      cursorOn = !!SHAPES[id];
-      document.body.classList.toggle("nb-cursor-on", cursorOn);
-      if (cursorOn) cursorEl.innerHTML = '<svg viewBox="0 0 32 32">' + SHAPES[id] + "</svg>";
-      else cursorEl.classList.remove("nb-show");
-    };
-    window.__nebulaSetCursor(window.__nebulaCursor || "system");
-    document.addEventListener("mousemove", function (e) {
-      if (!cursorOn) return;
-      cursorEl.style.transform = "translate(" + e.clientX + "px," + e.clientY + "px)";
-      cursorEl.classList.add("nb-show");
-    }, { passive: true });
-    document.documentElement.addEventListener("mouseleave", function () {
-      cursorEl.classList.remove("nb-show");
+
+    var root = document.documentElement;
+    var stack = document.querySelector(".stack");
+
+    function send(message) {
+      if (window.ipc) window.ipc.postMessage(message);
+    }
+
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, function (character) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character];
+      });
+    }
+
+    // ------------------------------------------------------------ clock
+
+    var timeElement = document.getElementById("time");
+    var dateElement = document.getElementById("date");
+
+    // Wakes once a minute, on the minute, and stays accurate after sleep.
+    function updateClock() {
+      var now = new Date();
+      timeElement.textContent =
+        String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+      dateElement.textContent = now.toLocaleDateString(undefined, TODAY_FORMAT);
+      setTimeout(updateClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 20);
+    }
+
+    // ------------------------------------------------------------ weather
+
+    var weatherElement = document.getElementById("weather");
+    var latestWeather = null;
+    var isLocationShown = false;
+
+    function renderWeather() {
+      var weather = latestWeather;
+      if (!weather || weather.error) {
+        var reason = (weather && weather.error) || "Weather unavailable";
+        weatherElement.innerHTML = '<div class="empty">' + escapeHtml(reason) + "</div>";
+        return;
+      }
+      var city = isLocationShown ? escapeHtml(weather.city || "Unknown") : "•••••••";
+      weatherElement.innerHTML =
+        '<div class="weather-row"><div class="temp">' + escapeHtml(weather.temp) + escapeHtml(weather.unit) + "</div>" +
+        '<div class="weather-icon">' + escapeHtml(weather.icon) + "</div></div>" +
+        "<div>" + escapeHtml(weather.condition) + "</div>" +
+        '<div class="place" id="place" title="Click to show or hide"><span class="loc">' + city + "</span>" +
+        '<span class="hint">' + (isLocationShown ? "hide" : "click to reveal") + "</span></div>";
+    }
+
+    weatherElement.addEventListener("click", function (event) {
+      if (!event.target.closest("#place")) return;
+      isLocationShown = !isLocationShown;
+      renderWeather();
     });
 
-    var stack = document.querySelector(".stack");
+    window.__nebulaWeather = function (weather) {
+      latestWeather = weather;
+      renderWeather();
+    };
+
+    // ------------------------------------------------------------ profile and colours
+
+    var profileElement = document.getElementById("profile");
+
+    function setColors(accent, background) {
+      if (HEX_COLOR.test(accent || "")) root.style.setProperty("--accent", accent);
+      if (HEX_COLOR.test(background || "")) root.style.setProperty("--bg", background);
+    }
+
+    window.__nebulaProfile = function (profile) {
+      if (!profile || !profile.name) return;
+      setColors(profile.accent, profile.bg);
+      var avatar = profile.avatar
+        ? '<img class="avatar" alt="" src="' + escapeHtml(profile.avatar) + '">'
+        : '<div class="avatar"></div>';
+      var joined = profile.joined ? new Date(profile.joined) : null;
+      var facts = "";
+      if (profile.id) facts += "<div>User ID <b>" + escapeHtml(profile.id) + "</b></div>";
+      if (joined && !isNaN(joined)) {
+        facts += "<div>Account created <b>" + escapeHtml(joined.toLocaleDateString(undefined, JOINED_DATE_FORMAT)) + "</b></div>";
+      }
+      profileElement.innerHTML =
+        '<div class="profile">' + avatar +
+        '<div class="who"><div class="name">' + escapeHtml(profile.name) + "</div>" +
+        (profile.username ? '<div class="handle">@' + escapeHtml(profile.username) + "</div>" : "") +
+        '<div class="status"><span class="dot"></span>' + escapeHtml(profile.status || "Signed in") + "</div></div></div>" +
+        '<div class="facts">' + facts + "</div>";
+    };
+
+    window.__nebulaPalette = function (palette) {
+      if (!palette) return;
+      setColors(palette.accent, palette.bg);
+      root.classList.toggle("nb-flat", palette.glass === false);
+    };
+
+    // ------------------------------------------------------------ resting in the background
+
+    var isAppIdle = false;
+
+    function updateAnimationState() {
+      root.classList.toggle("nb-idle", isAppIdle && !document.hasFocus());
+    }
+
+    window.__nebulaIdle = function (isIdle) {
+      isAppIdle = isIdle;
+      updateAnimationState();
+    };
+    window.addEventListener("focus", updateAnimationState);
+    window.addEventListener("blur", updateAnimationState);
+
+    // ------------------------------------------------------------ custom cursor
+
+    var cursorElement = document.createElement("div");
+    cursorElement.id = "nb-cursor";
+    cursorElement.setAttribute("aria-hidden", "true");
+    document.body.appendChild(cursorElement);
+    var isCustomCursor = false;
+
+    function hideCursor() {
+      cursorElement.classList.remove("nb-show");
+    }
+
+    window.__nebulaSetCursor = function (id) {
+      isCustomCursor = !!CURSOR_SHAPES[id];
+      document.body.classList.toggle("nb-cursor-on", isCustomCursor);
+      if (isCustomCursor) cursorElement.innerHTML = '<svg viewBox="0 0 32 32">' + CURSOR_SHAPES[id] + "</svg>";
+      else hideCursor();
+    };
+    document.addEventListener("mousemove", function (event) {
+      if (!isCustomCursor) return;
+      cursorElement.style.transform = "translate(" + event.clientX + "px," + event.clientY + "px)";
+      cursorElement.classList.add("nb-show");
+    }, { passive: true });
+    root.addEventListener("mouseleave", hideCursor);
+
+    // ------------------------------------------------------------ card tilt
+
+    function flatten(card) {
+      card.classList.remove("tilting");
+      card.style.setProperty("--rx", "0deg");
+      card.style.setProperty("--ry", "0deg");
+    }
+
+    document.querySelectorAll("[data-tilt]").forEach(function (card) {
+      card.addEventListener("pointermove", function (event) {
+        var box = card.getBoundingClientRect();
+        var x = (event.clientX - box.left) / box.width;
+        var y = (event.clientY - box.top) / box.height;
+        card.style.setProperty("--ry", ((x - 0.5) * 2 * MAX_TILT_DEGREES).toFixed(2) + "deg");
+        card.style.setProperty("--rx", ((0.5 - y) * 2 * MAX_TILT_DEGREES).toFixed(2) + "deg");
+        card.style.setProperty("--gx", (x * 100).toFixed(1) + "%");
+        card.style.setProperty("--gy", (y * 100).toFixed(1) + "%");
+        card.classList.add("tilting");
+      });
+      card.addEventListener("pointerleave", function () { flatten(card); });
+    });
+
+    // ------------------------------------------------------------ drag to reorder
+
+    function cards() {
+      return Array.prototype.slice.call(stack.querySelectorAll("[data-card]"));
+    }
+
+    function orderOf(list) {
+      return list.map(function (card) { return card.dataset.card; }).join(",");
+    }
+
+    // Cards: saved order first, then drag up or down to reorder.
     (window.__nebulaDockOrder || []).forEach(function (id) {
       var card = stack.querySelector('[data-card="' + id + '"]');
       if (card) stack.appendChild(card);
     });
-    function cards() {
-      return Array.prototype.slice.call(stack.querySelectorAll("[data-card]"));
-    }
-    cards().forEach(function (card, i) {
-      card.style.setProperty("--i", String(i));
+    cards().forEach(function (card, index) {
+      card.style.setProperty("--i", String(index));
       card.classList.add("enter");
       card.addEventListener("animationend", function () { card.classList.remove("enter"); });
     });
 
     var drag = null;
-    var justDragged = false;
-    var GRAB_PX = 6;
-    stack.addEventListener("pointerdown", function (e) {
-      justDragged = false;
-      if (e.button !== 0) return;
-      var card = e.target.closest("[data-card]");
-      if (!card) return;
-      drag = { card: card, startY: e.clientY, active: false };
-    });
-    function beginDrag(d) {
-      var list = cards();
-      d.active = true;
-      d.list = list;
-      d.before = list.map(function (c) { return c.dataset.card; }).join(",");
-      d.from = list.indexOf(d.card);
-      d.gap = parseFloat(getComputedStyle(stack).rowGap) || 14;
-      d.span = d.card.offsetHeight + d.gap;
-      d.card.classList.add("dragging");
-      d.card.classList.remove("tilting");
-      d.card.style.setProperty("--rx", "0deg");
-      d.card.style.setProperty("--ry", "0deg");
-      document.documentElement.style.cursor = "grabbing";
+    var hasJustDragged = false;
+
+    function beginDrag() {
+      drag.isActive = true;
+      drag.cards = cards();
+      drag.orderBefore = orderOf(drag.cards);
+      drag.from = drag.cards.indexOf(drag.card);
+      drag.target = drag.from;
+      var gap = parseFloat(getComputedStyle(stack).rowGap) || 14;
+      drag.span = drag.card.offsetHeight + gap;
+      flatten(drag.card);
+      drag.card.classList.add("dragging");
+      root.style.cursor = "grabbing";
     }
-    function slotFor(d, dy) {
-      var centre = d.card.offsetTop + d.card.offsetHeight / 2 + dy;
-      var others = d.list.filter(function (c) { return c !== d.card; });
-      var index = others.filter(function (c) {
-        return c.offsetTop + c.offsetHeight / 2 < centre;
+
+    // The slot under the dragged card, judged by where its centre now sits.
+    function slotFor(offsetY) {
+      var centre = drag.card.offsetTop + drag.card.offsetHeight / 2 + offsetY;
+      return drag.cards.filter(function (card) {
+        return card !== drag.card && card.offsetTop + card.offsetHeight / 2 < centre;
       }).length;
-      return index;
     }
-    window.addEventListener("pointermove", function (e) {
+
+    stack.addEventListener("pointerdown", function (event) {
+      hasJustDragged = false;
+      if (event.button !== 0) return;
+      var card = event.target.closest("[data-card]");
+      if (card) drag = { card: card, startY: event.clientY, isActive: false };
+    });
+
+    window.addEventListener("pointermove", function (event) {
       if (!drag) return;
-      var dy = e.clientY - drag.startY;
-      if (!drag.active) {
-        if (Math.abs(dy) < GRAB_PX) return;
-        beginDrag(drag);
+      // The button was released outside the dock, so no pointerup arrived.
+      if (!(event.buttons & 1)) return endDrag();
+      var offsetY = event.clientY - drag.startY;
+      if (!drag.isActive) {
+        if (Math.abs(offsetY) < DRAG_THRESHOLD_PX) return;
+        beginDrag();
       }
       drag.card.style.transition = "none";
-      drag.card.style.translate = "0 " + dy + "px";
-      var target = slotFor(drag, dy);
-      drag.target = target;
-      drag.list.forEach(function (c, i) {
-        if (c === drag.card) return;
+      drag.card.style.translate = "0 " + offsetY + "px";
+      drag.target = slotFor(offsetY);
+      drag.cards.forEach(function (card, index) {
+        if (card === drag.card) return;
         var shift = 0;
-        if (target > drag.from && i > drag.from && i <= target) shift = -drag.span;
-        if (target < drag.from && i >= target && i < drag.from) shift = drag.span;
-        c.style.translate = shift ? "0 " + shift + "px" : "";
+        if (drag.target > drag.from && index > drag.from && index <= drag.target) shift = -drag.span;
+        if (drag.target < drag.from && index >= drag.target && index < drag.from) shift = drag.span;
+        card.style.translate = shift ? "0 " + shift + "px" : "";
       });
     });
+
     function endDrag() {
       if (!drag) return;
-      var d = drag;
+      var finished = drag;
       drag = null;
-      document.documentElement.style.cursor = "";
-      if (!d.active) return;
-      justDragged = true;
-      var list = cards();
-      var oldTops = list.map(function (c) { return c.getBoundingClientRect().top; });
-      list.forEach(function (c) { c.style.transition = "none"; c.style.translate = ""; });
-      d.card.classList.remove("dragging");
-      var others = list.filter(function (c) { return c !== d.card; });
-      var before = others[d.target];
-      if (before) stack.insertBefore(d.card, before);
-      else stack.appendChild(d.card);
+      root.style.cursor = "";
+      if (!finished.isActive) return;
+      hasJustDragged = true;
+
+      // Note where each card is on screen, reorder, then slide it from there to its new spot.
+      var before = cards();
+      var oldTops = before.map(function (card) { return card.getBoundingClientRect().top; });
+      before.forEach(function (card) {
+        card.style.transition = "none";
+        card.style.translate = "";
+      });
+      finished.card.classList.remove("dragging");
+      var others = before.filter(function (card) { return card !== finished.card; });
+      stack.insertBefore(finished.card, others[finished.target] || null);
+
       var after = cards();
-      var moves = after.map(function (c) {
-        return oldTops[list.indexOf(c)] - c.getBoundingClientRect().top;
+      after.forEach(function (card) {
+        var distance = oldTops[before.indexOf(card)] - card.getBoundingClientRect().top;
+        if (distance) card.style.translate = "0 " + distance + "px";
       });
-      after.forEach(function (c, i) {
-        if (moves[i]) c.style.translate = "0 " + moves[i] + "px";
+      void stack.offsetHeight; // apply the offsets before animating back to zero
+      after.forEach(function (card) {
+        card.style.transition = "";
+        card.style.translate = "";
       });
-      void stack.offsetHeight;
-      after.forEach(function (c) {
-        c.style.transition = "";
-        c.style.translate = "";
-      });
-      var order = after.map(function (c) { return c.dataset.card; }).join(",");
-      if (order !== d.before) send("dock-order:" + order);
+      var order = orderOf(after);
+      if (order !== finished.orderBefore) send("dock-order:" + order);
     }
+
     window.addEventListener("pointerup", endDrag);
     window.addEventListener("pointercancel", endDrag);
-    window.addEventListener("click", function (e) {
-      if (!justDragged) return;
-      e.stopPropagation();
-      e.preventDefault();
+    // A drag that ends over the weather card must not also toggle the location.
+    window.addEventListener("click", function (event) {
+      if (!hasJustDragged) return;
+      event.stopPropagation();
+      event.preventDefault();
     }, true);
 
-    send("internal:dock-ready");
+    updateClock();
+    window.__nebulaSetCursor(window.__nebulaCursor || "system");
+    send("dock:ready");
   })();
 </script>
 </body>

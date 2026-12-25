@@ -1,172 +1,111 @@
-use std::{
-    io,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-    thread,
-    time::Duration,
-};
+//! The right dock: its saved state, card order and web view.
 
-use serde_json::{json, Value};
-use tao::event_loop::EventLoopProxy;
+use std::{io, path::Path};
 
-use crate::userdata;
+use serde_json::Value;
+use tao::{event_loop::EventLoopProxy, window::Window};
+use wry::{WebContext, WebView, WebViewBuilder, RGBA};
 
-pub const HTML: &str = include_str!("dock.html");
+use crate::{app::AppEvent, pane, prefs, userdata};
 
+const HTML: &str = include_str!("dock.html");
+const PROFILE_DIR: &str = "dock";
+const CARDS: [&str; 3] = ["time", "weather", "discord"];
+const MAX_NAME_CHARS: usize = 200;
+
+/// Logical pixels.
 pub const WIDTH: f64 = 320.0;
 
-const WEATHER_EVERY: Duration = Duration::from_secs(30 * 60);
-const LOCATION_URL: &str = "https://ipapi.co/json/";
-const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
-
-static WEATHER_STARTED: AtomicBool = AtomicBool::new(false);
-
-pub fn parse(text: &str) -> bool {
-    text.trim() == "on"
-}
-
 pub fn saved(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "dock").is_some_and(|s| parse(&s))
+    userdata::get(data_dir, "dock").is_some_and(|value| value == "on")
 }
 
-pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
-    userdata::set(data_dir, "dock", if on { "on" } else { "off" })
+pub fn save(data_dir: &Path, is_on: bool) -> io::Result<()> {
+    prefs::set_switch(data_dir, "dock", is_on)
 }
 
-pub const CARDS: [&str; 3] = ["time", "weather", "discord"];
-
-pub fn parse_order(text: &str) -> Option<Vec<&'static str>> {
-    let mut order: Vec<&'static str> = Vec::new();
+/// Reads a card order like `weather,time,discord`. It must name every card exactly once.
+fn parse_order(text: &str) -> Option<Vec<&'static str>> {
+    let mut order = Vec::with_capacity(CARDS.len());
     for part in text.trim().split(',') {
-        let id = CARDS.iter().copied().find(|card| *card == part)?;
-        if order.contains(&id) {
+        let card = CARDS.iter().copied().find(|card| *card == part)?;
+        if order.contains(&card) {
             return None;
         }
-        order.push(id);
+        order.push(card);
     }
     (order.len() == CARDS.len()).then_some(order)
 }
 
-pub fn saved_order(data_dir: &Path) -> Vec<&'static str> {
+fn saved_order(data_dir: &Path) -> Vec<&'static str> {
     userdata::get(data_dir, "dock-order")
-        .and_then(|s| parse_order(&s))
+        .and_then(|text| parse_order(&text))
         .unwrap_or_else(|| CARDS.to_vec())
 }
 
-pub fn save_order(data_dir: &Path, order: &[&str]) -> io::Result<()> {
-    userdata::set(data_dir, "dock-order", &order.join(","))
-}
-
+/// Checks a profile reported by the page before it is shown in the dock.
 pub fn clean_profile(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
-    let object = value.as_object()?;
-    let name = object.get("name")?.as_str()?;
-    if name.trim().is_empty() || name.chars().count() > 200 {
+    let name = value.as_object()?.get("name")?.as_str()?;
+    if name.trim().is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return None;
     }
     Some(value.to_string())
 }
 
-fn condition(code: u64) -> (&'static str, &'static str) {
-    match code {
-        0 => ("Clear", "☀️"),
-        1 | 2 => ("Partly cloudy", "⛅"),
-        3 => ("Overcast", "☁️"),
-        45 | 48 => ("Fog", "🌫️"),
-        51..=57 => ("Drizzle", "🌦️"),
-        61..=67 | 80..=82 => ("Rain", "🌧️"),
-        71..=77 | 85 | 86 => ("Snow", "🌨️"),
-        95..=99 => ("Thunderstorm", "⛈️"),
-        _ => ("Unknown", "🌡️"),
-    }
+pub struct Dock {
+    // Declared first so the view is dropped before the context it uses.
+    pub view: WebView,
+    _context: WebContext,
 }
 
-pub fn weather_json(city: &str, forecast: &Value) -> Option<String> {
-    let current = forecast.get("current")?;
-    let temp = current.get("temperature_2m")?.as_f64()?;
-    let code = current.get("weather_code")?.as_u64()?;
-    let (text, icon) = condition(code);
-    Some(
-        json!({
-            "city": city,
-            "temp": temp.round() as i64,
-            "unit": "°C",
-            "condition": text,
-            "icon": icon,
+impl Dock {
+    pub fn open(
+        window: &Window,
+        data_dir: &Path,
+        background: RGBA,
+        proxy: EventLoopProxy<AppEvent>,
+    ) -> wry::Result<Self> {
+        let mut context = WebContext::new(Some(data_dir.join(PROFILE_DIR)));
+        let startup = format!(
+            "window.__nebulaCursor = {};\nwindow.__nebulaDockOrder = {};",
+            Value::from(prefs::cursor(data_dir)),
+            Value::from(saved_order(data_dir)),
+        );
+        let save_dir = data_dir.to_path_buf();
+        let view = WebViewBuilder::with_web_context(&mut context)
+            .with_html(HTML)
+            .with_bounds(pane::dock_rect(window))
+            .with_background_color(background)
+            .with_initialization_script(&startup)
+            .with_ipc_handler(move |request| {
+                let body = request.body().as_str();
+                if body == "dock:ready" {
+                    let _ = proxy.send_event(AppEvent::DockReady);
+                } else if let Some(order) = body.strip_prefix("dock-order:").and_then(parse_order) {
+                    if let Err(e) = userdata::set(&save_dir, "dock-order", &order.join(",")) {
+                        eprintln!("could not save the dock order: {e}");
+                    }
+                }
+            })
+            .build_as_child(window)?;
+        Ok(Self {
+            view,
+            _context: context,
         })
-        .to_string(),
-    )
-}
-
-fn get_json(request: ureq::Request, what: &str) -> Result<Value, String> {
-    let text = request
-        .call()
-        .map_err(|e| format!("{what} failed: {e}"))?
-        .into_string()
-        .map_err(|e| format!("{what}: could not read reply: {e}"))?;
-    serde_json::from_str(&text).map_err(|e| format!("{what}: bad reply: {e}"))
-}
-
-fn fetch_weather() -> Result<String, String> {
-    let agent = crate::updater::agent()?;
-    let location = get_json(agent.get(LOCATION_URL), "location lookup")?;
-    let lat = location
-        .get("latitude")
-        .and_then(Value::as_f64)
-        .ok_or("no latitude")?;
-    let lon = location
-        .get("longitude")
-        .and_then(Value::as_f64)
-        .ok_or("no longitude")?;
-    let city = location
-        .get("city")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-
-    let request = agent
-        .get(FORECAST_URL)
-        .query("latitude", &lat.to_string())
-        .query("longitude", &lon.to_string())
-        .query("current", "temperature_2m,weather_code")
-        .query("temperature_unit", "celsius");
-    let forecast = get_json(request, "forecast")?;
-    weather_json(&city, &forecast).ok_or_else(|| "forecast had no current weather".to_string())
-}
-
-pub fn spawn_weather(proxy: EventLoopProxy<String>) {
-    if WEATHER_STARTED.swap(true, Ordering::SeqCst) {
-        return;
     }
-    thread::spawn(move || loop {
-        let body = match fetch_weather() {
-            Ok(json) => json,
-            Err(e) => {
-                eprintln!("weather: {e}");
-                json!({ "error": "Weather unavailable" }).to_string()
-            }
-        };
-        if proxy
-            .send_event(format!("internal:weather:{body}"))
-            .is_err()
-        {
-            return;
-        }
-        thread::sleep(WEATHER_EVERY);
-    });
+
+    /// Calls one of the dock page's `window.__nebula*` functions.
+    pub fn call(&self, function: &str, argument: &str) {
+        let _ = self.view.evaluate_script(&format!(
+            "window.{function} && window.{function}({argument});"
+        ));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dock_is_off_unless_saved_on() {
-        assert!(parse("on\n"));
-        assert!(!parse("off"));
-        assert!(!parse("garbage"));
-        assert!(!parse(""));
-    }
 
     #[test]
     fn card_order_must_name_every_card_once() {
@@ -189,22 +128,5 @@ mod tests {
         assert_eq!(clean_profile(r#"{"avatar":"x"}"#), None);
         assert_eq!(clean_profile(r#"["kil"]"#), None);
         assert_eq!(clean_profile("not json"), None);
-    }
-
-    #[test]
-    fn weather_is_read_from_forecast() {
-        let forecast = json!({ "current": { "temperature_2m": 7.6, "weather_code": 61 } });
-        let text = weather_json("Leeds", &forecast).unwrap();
-        let value: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["city"], "Leeds");
-        assert_eq!(value["temp"], 8);
-        assert_eq!(value["condition"], "Rain");
-        assert_eq!(weather_json("", &json!({})), None);
-    }
-
-    #[test]
-    fn unknown_weather_code_still_has_text() {
-        assert_eq!(condition(1234).0, "Unknown");
-        assert_eq!(condition(0).0, "Clear");
     }
 }

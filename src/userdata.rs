@@ -25,7 +25,9 @@ fn path(data_dir: &Path) -> PathBuf {
 }
 
 fn parse(text: &str) -> BTreeMap<String, String> {
-    text.lines()
+    // Notepad and PowerShell may start a hand-written file with a byte order mark.
+    text.trim_start_matches('\u{feff}')
+        .lines()
         .filter_map(|line| {
             let (key, value) = line.split_once('=')?;
             let key = key.trim();
@@ -62,11 +64,11 @@ fn migrate(data_dir: &Path) -> BTreeMap<String, String> {
     map
 }
 
-fn load(data_dir: &Path) -> BTreeMap<String, String> {
+fn load(data_dir: &Path) -> io::Result<BTreeMap<String, String>> {
     match fs::read_to_string(path(data_dir)) {
-        Ok(text) => parse(&text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => migrate(data_dir),
-        Err(_) => BTreeMap::new(),
+        Ok(text) => Ok(parse(&text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(migrate(data_dir)),
+        Err(e) => Err(e),
     }
 }
 
@@ -80,14 +82,14 @@ fn write_all(data_dir: &Path, map: &BTreeMap<String, String>) -> io::Result<()> 
 fn update(data_dir: &Path, change: impl FnOnce(&mut BTreeMap<String, String>)) -> io::Result<()> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     fs::create_dir_all(data_dir)?;
-    let mut map = load(data_dir);
+    let mut map = load(data_dir)?;
     change(&mut map);
     write_all(data_dir, &map)
 }
 
 pub fn get(data_dir: &Path, key: &str) -> Option<String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    load(data_dir).remove(key)
+    load(data_dir).ok()?.remove(key)
 }
 
 pub fn set(data_dir: &Path, key: &str, value: &str) -> io::Result<()> {
@@ -120,6 +122,12 @@ mod tests {
         assert_eq!(map.get("theme").map(String::as_str), Some("midnight"));
         assert_eq!(map.get("cursor").map(String::as_str), Some("ring"));
         assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn parse_ignores_a_byte_order_mark() {
+        let map = parse("\u{feff}no-vencord=yes\r\n");
+        assert_eq!(map.get("no-vencord").map(String::as_str), Some("yes"));
     }
 
     #[test]

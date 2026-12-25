@@ -106,27 +106,37 @@ pub fn public_json(accounts: &[Account]) -> String {
     Value::Array(list).to_string()
 }
 
+fn decode(blob: &[u8]) -> Option<Vec<Account>> {
+    let plain = dpapi::unprotect(blob)?;
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&plain) else {
+        return None;
+    };
+    let accounts = items
+        .iter()
+        .filter_map(|item| {
+            let field = |key: &str| Some(item.get(key)?.as_str()?.to_owned());
+            Some(Account {
+                id: field("id")?,
+                name: field("name")?,
+                email: field("email")?,
+                password: field("password")?,
+            })
+        })
+        .collect();
+    Some(accounts)
+}
+
 pub fn load(path: &Path) -> Vec<Account> {
     let Ok(blob) = fs::read(path) else {
         return Vec::new();
     };
-    let Some(plain) = dpapi::unprotect(&blob) else {
-        return Vec::new();
-    };
-    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&plain) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            Some(Account {
-                id: item.get("id")?.as_str()?.to_owned(),
-                name: item.get("name")?.as_str()?.to_owned(),
-                email: item.get("email")?.as_str()?.to_owned(),
-                password: item.get("password")?.as_str()?.to_owned(),
-            })
-        })
-        .collect()
+    decode(&blob).unwrap_or_else(|| {
+        // Keep the unreadable file, so the next save does not destroy it.
+        if let Err(e) = fs::copy(path, path.with_extension("bak")) {
+            eprintln!("could not back up the unreadable account list: {e}");
+        }
+        Vec::new()
+    })
 }
 
 pub fn save(path: &Path, accounts: &[Account]) -> io::Result<()> {

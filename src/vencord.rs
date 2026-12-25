@@ -89,7 +89,9 @@ pub fn update(data_dir: &Path) -> Result<bool, String> {
         expected.push((name, digest.to_owned()));
     }
 
-    let version = expected[0].1.clone();
+    // The version covers every file, so a release that only changes the CSS is picked up.
+    let all_digests: String = expected.iter().map(|(_, digest)| digest.as_str()).collect();
+    let version = sha256_hex(all_digests.as_bytes());
     let root = data_dir.join("vencord");
     if fs::read_to_string(root.join("current.txt")).ok().as_deref() == Some(version.as_str())
         && load_cached(data_dir).is_some()
@@ -195,7 +197,7 @@ pub fn init_script(bundle: &Bundle) -> Result<String, String> {
 {bundle_js}
 }})();
 "#,
-        css = js_string(&css),
+        css = Value::from(css),
     ))
 }
 
@@ -211,24 +213,6 @@ fn globalize(js: &str) -> Result<String, String> {
         &js[..pos],
         &js[pos + BUNDLE_GLOBAL_DECL.len()..]
     ))
-}
-
-fn js_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]
@@ -247,11 +231,6 @@ mod tests {
         assert!(globalize("no declaration here").is_err());
         assert!(globalize(&format!("{}{}", "x".repeat(600), BUNDLE_GLOBAL_DECL)).is_err());
         assert!(globalize("var Vencord=1;var Vencord=2;").is_err());
-    }
-
-    #[test]
-    fn js_string_escapes_quotes_and_newlines() {
-        assert_eq!(js_string("a\"b\nc"), "\"a\\\"b\\nc\"");
     }
 
     #[test]

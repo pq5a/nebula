@@ -1,0 +1,196 @@
+//! Building the web views that fill the window, and placing them.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+use tao::{event_loop::EventLoopProxy, window::Window};
+#[cfg(target_os = "windows")]
+use wry::WebViewBuilderExtWindows;
+use wry::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    Rect, WebContext, WebView, WebViewBuilder, RGBA,
+};
+
+use crate::{app::AppEvent, dock, flavor, links, prefs, setup, themes, vencord};
+
+const CHROME_SCRIPT: &str = include_str!("chrome.js");
+const CHROME_STYLE: &str = include_str!("chrome.css");
+const DISCORD_URL: &str = "https://discord.com/app";
+pub const LOGIN_URL: &str = "https://discord.com/login";
+const SPLIT_GAP: u32 = 2;
+
+#[cfg(target_os = "windows")]
+const WEBVIEW_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,OptimizationHints \
+    --disable-background-networking --disable-component-update --disable-sync \
+    --disable-breakpad --metrics-recording-only --no-first-run --disable-default-apps";
+#[cfg(not(target_os = "windows"))]
+const WEBVIEW_ARGS: &str = "";
+
+fn pane_rects(width: u32, height: u32, count: usize) -> Vec<Rect> {
+    let rect = |x: u32, pane_width: u32| Rect {
+        position: PhysicalPosition::new(x as i32, 0).into(),
+        size: PhysicalSize::new(pane_width, height).into(),
+    };
+    if count < 2 {
+        return vec![rect(0, width)];
+    }
+    let left_width = width.saturating_sub(SPLIT_GAP) / 2;
+    let right_x = left_width + SPLIT_GAP;
+    vec![
+        rect(0, left_width),
+        rect(right_x, width.saturating_sub(right_x)),
+    ]
+}
+
+fn dock_width(window: &Window) -> u32 {
+    let width = (dock::WIDTH * window.scale_factor()).round() as u32;
+    width.min(window.inner_size().width)
+}
+
+pub fn dock_rect(window: &Window) -> Rect {
+    let size = window.inner_size();
+    let width = dock_width(window);
+    Rect {
+        position: PhysicalPosition::new((size.width - width) as i32, 0).into(),
+        size: PhysicalSize::new(width, size.height).into(),
+    }
+}
+
+/// Where each of `count` panes goes, leaving room for the dock if it is open.
+pub fn rects(window: &Window, has_dock: bool, count: usize) -> Vec<Rect> {
+    let size = window.inner_size();
+    let reserved = if has_dock { dock_width(window) } else { 0 };
+    pane_rects(size.width.saturating_sub(reserved), size.height, count)
+}
+
+/// The scripts every Discord pane runs before the page loads.
+pub fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
+    let mut scripts = vec![format!(
+        "window.__nebulaPrefs = {};\nwindow.__nebulaStyle = {};",
+        prefs::page_settings(data_dir, dock_on),
+        Value::from(CHROME_STYLE),
+    )];
+    // Added before the main script so it can listen for `nebula:ready`.
+    scripts.extend(flavor::EXTRA_SCRIPT.map(str::to_owned));
+    scripts.push(CHROME_SCRIPT.to_owned());
+    if prefs::vencord(data_dir) {
+        let bundle = vencord::load_cached(data_dir).unwrap_or_else(vencord::embedded);
+        match vencord::init_script(&bundle) {
+            Ok(script) => scripts.push(script),
+            Err(e) => eprintln!("Vencord disabled: {e}"),
+        }
+    }
+    scripts
+}
+
+pub fn build_discord(
+    window: &Window,
+    context: &mut WebContext,
+    scripts: &[String],
+    background: RGBA,
+    pane: usize,
+    proxy: EventLoopProxy<AppEvent>,
+    bounds: Rect,
+) -> wry::Result<WebView> {
+    let mut builder = WebViewBuilder::with_web_context(context)
+        .with_url(DISCORD_URL)
+        .with_bounds(bounds)
+        .with_background_color(background)
+        .with_navigation_handler(|url| {
+            let stays = links::is_in_app(&url) || !links::is_web_url(&url);
+            if !stays {
+                links::open_in_browser(&url);
+            }
+            stays
+        })
+        .with_new_window_req_handler(|url| {
+            let stays = links::is_in_app(&url);
+            if !stays {
+                links::open_in_browser(&url);
+            }
+            stays
+        })
+        .with_ipc_handler(move |request| {
+            if links::is_in_app(&request.uri().to_string()) {
+                let body = request.into_body();
+                let _ = proxy.send_event(AppEvent::Page { pane, body });
+            }
+        });
+
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
+    }
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.with_devtools(true);
+    }
+    for script in scripts {
+        builder = builder.with_initialization_script(script);
+    }
+    builder.build_as_child(window)
+}
+
+/// The setup page, prefilled with whatever was chosen before.
+pub fn build_setup(
+    window: &Window,
+    context: &mut WebContext,
+    data_dir: &Path,
+    background: RGBA,
+    proxy: EventLoopProxy<AppEvent>,
+    bounds: Rect,
+) -> wry::Result<WebView> {
+    let custom = themes::saved_custom(data_dir);
+    let current = json!({
+        "dir": setup::default_dir().display().to_string(),
+        "theme": themes::saved_theme(data_dir),
+        "customBackground": custom.as_ref().map(|colors| &colors.bg),
+        "customAccent": custom.as_ref().map(|colors| &colors.accent),
+        "glass": prefs::glass(data_dir),
+        "sidebar": dock::saved(data_dir),
+        "lowPower": prefs::throttle(data_dir),
+        "vencord": prefs::vencord(data_dir),
+    });
+    let builder = WebViewBuilder::with_web_context(context)
+        .with_html(setup::HTML)
+        .with_bounds(bounds)
+        .with_background_color(background)
+        .with_initialization_script(&format!("window.__nebulaSetup = {current};"))
+        .with_ipc_handler(move |request| {
+            let body = request.into_body();
+            let _ = proxy.send_event(AppEvent::Page { pane: 0, body });
+        });
+
+    #[cfg(target_os = "windows")]
+    let builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
+    builder.build_as_child(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(rect: &Rect) -> (i32, u32) {
+        (
+            rect.position.to_physical::<i32>(1.0).x,
+            rect.size.to_physical::<u32>(1.0).width,
+        )
+    }
+
+    #[test]
+    fn split_panes_share_the_window_with_a_gap() {
+        let one = pane_rects(1281, 800, 1);
+        assert_eq!(one.len(), 1);
+        assert_eq!(span(&one[0]), (0, 1281));
+
+        let two = pane_rects(1281, 800, 2);
+        assert_eq!(two.len(), 2);
+        let (left_x, left_width) = span(&two[0]);
+        let (right_x, right_width) = span(&two[1]);
+        assert_eq!(left_x, 0);
+        assert_eq!(right_x, (left_width + SPLIT_GAP) as i32);
+        assert_eq!(left_width + SPLIT_GAP + right_width, 1281);
+        assert!(left_width.abs_diff(right_width) <= 1);
+    }
+}

@@ -37,11 +37,7 @@ run this in PowerShell from the folder with the download:
 Get-FileHash .\Nebula.exe -Algorithm SHA256
 ```
 
-The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
-
-```
-762f4e7f5b4f677bddac4b94bebd48ae635b15f129ef5320511dad847d188926
-```
+The hash must match the one listed for that release.
 
 ## Behaviour
 
@@ -73,7 +69,8 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
   the signed-in Discord user's name and avatar. The Discord panes share the rest of the
   window. Weather comes from [Open-Meteo](https://open-meteo.com) and the approximate
   location from [ipapi.co](https://ipapi.co) (looked up from your IP address, refreshed
-  every 30 minutes). Nebula does not read or send anything else for the dock. The choice
+  every 30 minutes, and only while the dock is open). Nebula does not read or send anything
+  else for the dock. The dock's animations rest while Nebula is in the background. The choice
   is saved to `%APPDATA%\Nebula\user-data.txt`.
 - **Liquid glass** (Look section of the settings menu, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
@@ -110,6 +107,11 @@ The hash must match the one listed for that release. v0.6.0 `Nebula.exe`:
     at the display rate, which cuts background CPU and GPU use. Turn it off to keep
     full frame rate in the background. The choice is saved to
     `%APPDATA%\Nebula\user-data.txt`.
+  - **Setup:** "Restart set up" runs the first-run screens again, with your current
+    choices already filled in.
+  - **Data:** "Wipe all data" shows a PowerShell command that removes Nebula and what it
+    saved. A folder is only deleted as a whole if it is named `Nebula` and holds nothing but
+    Nebula's own files; anywhere else, just those files are removed.
 - An account button (person icon) sits in the top-right title bar. It opens a
   dropdown of saved accounts. To add one, enter a name, email and password and press
   Save. To switch, click the account: Nebula signs out the current session and opens
@@ -145,14 +147,19 @@ The build does not download anything.
 
 ## Layout
 
-- `src/main.rs` — window, webview setup, navigation rules, default-browser handoff.
-- `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
+- `src/main.rs` — entry point.
+- `src/app.rs` — the window, its panes and the event loop.
+- `src/pane.rs` — webview setup, injected scripts and pane layout.
+- `src/message.rs`, `src/links.rs` — page messages, navigation rules, default-browser handoff.
+- `src/prefs.rs`, `src/userdata.rs`, `src/themes.rs` — saved settings, themes and colours.
 - `src/accounts.rs` — saved accounts, DPAPI encryption, and account requests from the page.
-- `src/themes.rs` — saved theme and custom colors, validation, and the window background color.
-- `src/chrome.js` — title bar, settings menu (themes, custom theme, liquid glass, cursor, low-power mode and right dock), account dropdown, custom cursor overlay, theme recoloring, liquid-glass styling and the 10 FPS background throttle (injected). It also reads the signed-in user for the dock.
-- `src/glass.rs` — the saved liquid-glass choice.
-- `src/dock.rs` — right dock: saved setting, profile checks, weather lookup and refresh.
-- `src/dock.html` — the right dock page (clock, weather and profile cards).
+- `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
+- `src/updater.rs` — release check, verified download and replacement.
+- `src/setup.rs`, `src/setup.html` — first-run setup, installs and shortcuts.
+- `src/wipe.rs` — the command that removes Nebula and its data.
+- `src/chrome.js`, `src/chrome.css` — title bar, menus, cursor, theming and background throttle (injected).
+- `src/dock.rs`, `src/dock.html`, `src/weather.rs` — right dock and its weather lookup.
+- `src/flavor.rs` — what differs between builds.
 - `build.rs` — embeds the Windows icon.
 - `vendor/` — third-party Vencord files (fallback copy).
 - `assets/icon.ico`, `Logo.png` — application icon and logo.
