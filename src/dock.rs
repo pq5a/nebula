@@ -6,7 +6,7 @@ use serde_json::Value;
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{WebContext, WebView, WebViewBuilder, RGBA};
 
-use crate::{app::AppEvent, pane, prefs, userdata};
+use crate::{app::AppEvent, pane, places, prefs, userdata};
 
 const HTML: &str = include_str!("dock.html");
 const PROFILE_DIR: &str = "dock";
@@ -25,7 +25,7 @@ pub fn save(data_dir: &Path, is_on: bool) -> io::Result<()> {
 }
 
 /// Reads a card order like `weather,time,discord`. It must name every card exactly once.
-fn parse_order(text: &str) -> Option<Vec<&'static str>> {
+pub fn parse_order(text: &str) -> Option<Vec<&'static str>> {
     let mut order = Vec::with_capacity(CARDS.len());
     for part in text.trim().split(',') {
         let card = CARDS.iter().copied().find(|card| *card == part)?;
@@ -41,6 +41,11 @@ fn saved_order(data_dir: &Path) -> Vec<&'static str> {
     userdata::get(data_dir, "dock-order")
         .and_then(|text| parse_order(&text))
         .unwrap_or_else(|| CARDS.to_vec())
+}
+
+/// The clock's place, or `null` for this PC's own time.
+pub fn clock_json(data_dir: &Path) -> Value {
+    places::saved(data_dir, places::CLOCK_KEY).map_or(Value::Null, |place| place.to_json())
 }
 
 /// Checks a profile reported by the page before it is shown in the dock.
@@ -68,16 +73,16 @@ impl Dock {
     ) -> wry::Result<Self> {
         let mut context = WebContext::new(Some(data_dir.join(PROFILE_DIR)));
         let startup = format!(
-            "window.__nebulaCursor = {};\nwindow.__nebulaDockOrder = {};",
+            "window.__nebulaCursor = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaClockPlace = {};",
             Value::from(prefs::cursor(data_dir)),
             Value::from(saved_order(data_dir)),
+            clock_json(data_dir),
         );
         let save_dir = data_dir.to_path_buf();
         let view = WebViewBuilder::with_web_context(&mut context)
-            .with_html(HTML)
+            .with_html(pane::html_with_startup(HTML, &startup))
             .with_bounds(pane::dock_rect(window))
             .with_background_color(background)
-            .with_initialization_script(&startup)
             .with_ipc_handler(move |request| {
                 let body = request.body().as_str();
                 if body == "dock:ready" {

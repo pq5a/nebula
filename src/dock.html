@@ -202,6 +202,11 @@
       inset 0 -1px 0 rgba(255, 255, 255, 0.1);
   }
 
+  /* Leaning toward the pointer must not cut a card's slide into its slot short. */
+  .glass.tilting:not(.dragging) {
+    transition: transform 0.08s linear, translate 0.42s cubic-bezier(0.22, 0.9, 0.24, 1), box-shadow 0.2s ease;
+  }
+
   .glass::before {
     content: "";
     position: absolute;
@@ -389,7 +394,7 @@
 
   <div class="stack">
     <section class="glass" data-tilt data-card="time">
-      <div class="label">Time</div>
+      <div class="label"><span id="clock-label">Time</span></div>
       <div class="time" id="time">--:--</div>
       <div class="date" id="date"></div>
     </section>
@@ -439,28 +444,55 @@
     var timeElement = document.getElementById("time");
     var dateElement = document.getElementById("date");
 
+    var clockLabel = document.getElementById("clock-label");
+    var clockPlace = null;
+    var clockTimer = 0;
+
+    function formatNow(now, timeZone) {
+      var time = { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timeZone };
+      timeElement.textContent = now.toLocaleTimeString("en-GB", time);
+      dateElement.textContent = now.toLocaleDateString(undefined, Object.assign({ timeZone: timeZone }, TODAY_FORMAT));
+    }
+
     // Wakes once a minute, on the minute, and stays accurate after sleep.
     function updateClock() {
       var now = new Date();
-      timeElement.textContent =
-        String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
-      dateElement.textContent = now.toLocaleDateString(undefined, TODAY_FORMAT);
-      setTimeout(updateClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 20);
+      try {
+        formatNow(now, clockPlace ? clockPlace.timezone : undefined);
+      } catch (error) {
+        // This Windows does not know the time zone, so show the PC's own time.
+        clockPlace = null;
+        formatNow(now);
+      }
+      clockLabel.textContent = clockPlace ? "Time · " + clockPlace.name : "Time";
+      clearTimeout(clockTimer);
+      clockTimer = setTimeout(updateClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 20);
     }
+
+    window.__nebulaClock = function (place) {
+      clockPlace = place;
+      updateClock();
+    };
 
     // ------------------------------------------------------------ weather
 
     var weatherElement = document.getElementById("weather");
     var latestWeather = null;
-    var isLocationShown = false;
+    // Unset until clicked: a guessed location starts hidden, a chosen one starts shown.
+    var locationChoice = null;
+
+    function isLocationVisible() {
+      return locationChoice === null ? !!(latestWeather && latestWeather.chosen) : locationChoice;
+    }
 
     function renderWeather() {
       var weather = latestWeather;
       if (!weather || weather.error) {
-        var reason = (weather && weather.error) || "Weather unavailable";
+        var reason = weather ? weather.error : "Loading weather…";
         weatherElement.innerHTML = '<div class="empty">' + escapeHtml(reason) + "</div>";
         return;
       }
+      var isLocationShown = isLocationVisible();
       var city = isLocationShown ? escapeHtml(weather.city || "Unknown") : "•••••••";
       weatherElement.innerHTML =
         '<div class="weather-row"><div class="temp">' + escapeHtml(weather.temp) + escapeHtml(weather.unit) + "</div>" +
@@ -472,7 +504,7 @@
 
     weatherElement.addEventListener("click", function (event) {
       if (!event.target.closest("#place")) return;
-      isLocationShown = !isLocationShown;
+      locationChoice = !isLocationVisible();
       renderWeather();
     });
 
@@ -521,15 +553,13 @@
     var isAppIdle = false;
 
     function updateAnimationState() {
-      root.classList.toggle("nb-idle", isAppIdle && !document.hasFocus());
+      root.classList.toggle("nb-idle", isAppIdle);
     }
 
     window.__nebulaIdle = function (isIdle) {
       isAppIdle = isIdle;
       updateAnimationState();
     };
-    window.addEventListener("focus", updateAnimationState);
-    window.addEventListener("blur", updateAnimationState);
 
     // ------------------------------------------------------------ custom cursor
 
@@ -566,6 +596,7 @@
 
     document.querySelectorAll("[data-tilt]").forEach(function (card) {
       card.addEventListener("pointermove", function (event) {
+        if (drag && drag.isActive) return;
         var box = card.getBoundingClientRect();
         var x = (event.clientX - box.left) / box.width;
         var y = (event.clientY - box.top) / box.height;
@@ -693,7 +724,7 @@
       event.preventDefault();
     }, true);
 
-    updateClock();
+    window.__nebulaClock(window.__nebulaClockPlace || null);
     window.__nebulaSetCursor(window.__nebulaCursor || "system");
     send("dock:ready");
   })();

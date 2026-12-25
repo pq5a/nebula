@@ -67,9 +67,10 @@ The hash must match the one listed for that release.
   panel along the right edge of the window. It has three glass-style cards that lean
   toward the pointer: the time and date, the current temperature and conditions, and
   the signed-in Discord user's name and avatar. The Discord panes share the rest of the
-  window. Weather comes from [Open-Meteo](https://open-meteo.com) and the approximate
-  location from [ipapi.co](https://ipapi.co) (looked up from your IP address, refreshed
-  every 30 minutes, and only while the dock is open). Nebula does not read or send anything
+  window. Cards can be dragged into any order, which is
+  remembered. Weather comes from [Open-Meteo](https://open-meteo.com), refreshed every 30
+  minutes and only while the dock is open. Unless you pick a city under **Locations**, the
+  approximate location comes from [ipapi.co](https://ipapi.co), looked up from your IP address. Nebula does not read or send anything
   else for the dock. The dock's animations rest while Nebula is in the background. The choice
   is saved to `%APPDATA%\Nebula\user-data.txt`.
 - **Liquid glass** (Look section of the settings menu, off by default): frosted,
@@ -89,8 +90,9 @@ The hash must match the one listed for that release.
   sections:
   - **Theme:** eight built-in themes: Nebula, Midnight, Ember, Aurora, Rose, Forest,
     Solar and Graphite. A theme recolors the whole Discord client: backgrounds, text,
-    and the brand accent. Lightness is kept from Discord's palette, and light text is
-    lifted to at least 4.5:1 contrast against the surfaces. Red, green and yellow are
+    and the brand accent. Discord's darkest surface becomes the theme's background, its main
+    surface the panel colour and its brand colour the accent, with the shades between placed
+    in proportion. Light text is lifted to at least 4.5:1 contrast against the surfaces. Red, green and yellow are
     unchanged.
   - **Make your own:** pick a background and an accent colour. The preview updates
     the whole client as you pick. **Save theme** keeps the pair as a custom theme,
@@ -103,13 +105,20 @@ The hash must match the one listed for that release.
     `mix-blend-mode: difference`, so each one shows the inverse of the colour beneath
     it. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
   - **Power:** "Slow to 10 FPS when tabbed out", on by default. While the Nebula
-    window is hidden or not focused, animation frames run 10 times a second instead of
-    at the display rate, which cuts background CPU and GPU use. Turn it off to keep
+    window is not the one in front, script and CSS animations run 10 times a second instead
+    of at the display rate, which cuts background CPU and GPU use. Videos and calls are not
+    slowed. Turn it off to keep
     full frame rate in the background. The choice is saved to
     `%APPDATA%\Nebula\user-data.txt`.
+  - **Locations:** where the dock's weather and time come from. Search for a city, or keep
+    "Automatic" weather and this PC's clock. Searches go to Open-Meteo's geocoding service.
   - **Setup:** "Restart set up" runs the first-run screens again, with your current
     choices already filled in.
-  - **Data:** "Wipe all data" shows a PowerShell command that removes Nebula and what it
+  - **Data:** "Export data" saves your settings, card order, locations and saved accounts to
+    one JSON file, and "Import data" applies such a file straight away. Accounts are encrypted
+    with a password you choose (AES-256-GCM), or left out if you give none. Importing replaces
+    settings and adds accounts to the ones you have. Discord logins are not included.
+    "Wipe all data" shows a PowerShell command that removes Nebula and what it
     saved. A folder is only deleted as a whole if it is named `Nebula` and holds nothing but
     Nebula's own files; anywhere else, just those files are removed.
 - An account button (person icon) sits in the top-right title bar. It opens a
@@ -154,6 +163,9 @@ The build does not download anything.
 - `src/prefs.rs`, `src/userdata.rs`, `src/themes.rs` — saved settings, themes and colours.
 - `src/accounts.rs` — saved accounts, DPAPI encryption, and account requests from the page.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
+- `src/places.rs` — city search, and the places chosen for weather and time.
+- `src/backup.rs`, `src/dialogs.rs` — export and import, and the Windows file dialogs.
+- `src/foreground.rs` — notices when Nebula is tabbed out.
 - `src/updater.rs` — release check, verified download and replacement.
 - `src/setup.rs`, `src/setup.html` — first-run setup, installs and shortcuts.
 - `src/wipe.rs` — the command that removes Nebula and its data.

@@ -15,7 +15,6 @@ pub enum PageMessage<'a> {
     Window(WindowCommand),
     AppReady,
     Split,
-    Idle(bool),
     UpdateAnswer(bool),
     Theme(&'a str),
     CustomTheme(&'a str),
@@ -27,6 +26,15 @@ pub enum PageMessage<'a> {
     Dock(bool),
     Profile(&'a str),
     Account(accounts::Request),
+    PlaceSearch(&'a str),
+    /// A place as JSON, or `auto`.
+    WeatherPlace(&'a str),
+    ClockPlace(&'a str),
+    /// The password that locks the saved accounts. Empty leaves them out.
+    Export(&'a str),
+    Import,
+    ImportUnlock(&'a str),
+    ImportCancel,
     WipeAll,
     WipeClose,
     SetupRestart,
@@ -56,6 +64,8 @@ impl<'a> PageMessage<'a> {
             "split" => Self::Split,
             "update:yes" => Self::UpdateAnswer(true),
             "update:no" => Self::UpdateAnswer(false),
+            "import" => Self::Import,
+            "import-cancel" => Self::ImportCancel,
             "wipe:all" => Self::WipeAll,
             "wipe:close" => Self::WipeClose,
             "setup:restart" => Self::SetupRestart,
@@ -66,7 +76,6 @@ impl<'a> PageMessage<'a> {
                 }
                 let (kind, value) = text.split_once(':')?;
                 match kind {
-                    "idle" => Self::Idle(switch(value)?),
                     "theme" => Self::Theme(value),
                     "custom" => Self::CustomTheme(value),
                     "palette" => Self::Palette(value),
@@ -75,6 +84,11 @@ impl<'a> PageMessage<'a> {
                     "cursor" => Self::Cursor(value),
                     "home" => Self::HomeColor(value),
                     "dock" => Self::Dock(switch(value)?),
+                    "place-search" => Self::PlaceSearch(value),
+                    "weather-place" => Self::WeatherPlace(value),
+                    "clock-place" => Self::ClockPlace(value),
+                    "export" => Self::Export(value),
+                    "import-unlock" => Self::ImportUnlock(value),
                     "profile" => Self::Profile(value),
                     _ => return None,
                 }
@@ -122,6 +136,16 @@ mod tests {
             Some(PageMessage::Glass(false))
         );
         assert_eq!(PageMessage::parse("throttle:maybe"), None);
+    }
+
+    #[test]
+    fn backup_passwords_are_kept_exactly() {
+        assert_eq!(PageMessage::parse("export:"), Some(PageMessage::Export("")));
+        assert_eq!(
+            PageMessage::parse("import-unlock: a:b "),
+            Some(PageMessage::ImportUnlock(" a:b "))
+        );
+        assert_eq!(PageMessage::parse("import"), Some(PageMessage::Import));
     }
 
     #[test]

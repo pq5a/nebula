@@ -143,6 +143,12 @@ body.nb-cursor-on * {
   cursor: none !important;
 }
 
+/* Windows takes the mouse over native drag areas, which would freeze the drawn cursor. */
+body.nb-cursor-on,
+body.nb-cursor-on * {
+  app-region: no-drag !important;
+}
+
 #nb-cursor {
   position: fixed;
   left: 0;
@@ -1130,4 +1136,247 @@ html.nb-glass [class*="panels_"] {
 body.nb-cursor-on :fullscreen,
 body.nb-cursor-on :fullscreen * {
   cursor: auto !important;
+}
+
+/* The login page's artwork keeps its shapes and takes its colours from the theme. */
+#app-mount [class*="characterBackground_"] {
+  isolation: isolate;
+  background: color-mix(in srgb, var(--nb-accent) 45%, var(--nb-bg));
+}
+
+#app-mount [class*="characterBackground_"] > [class*="artwork_"] {
+  mix-blend-mode: luminosity;
+  /* It is pinned to the window, so without this it would show through the title bar. */
+  clip-path: inset(32px 0 0);
+}
+
+#nb-menu .nb-m-places {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+#nb-menu .nb-place {
+  border-radius: 12px;
+  background: rgba(255,255,255,.05);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.07);
+  transition: box-shadow .2s ease;
+}
+
+#nb-menu .nb-place.open {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nb-accent) 55%, transparent);
+}
+
+#nb-menu :is(.nb-place-head, .nb-place-opt) {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+#nb-menu .nb-place-head {
+  padding: 9px 10px;
+  border-radius: 12px;
+}
+
+#nb-menu :is(.nb-place-head, .nb-place-opt):hover {
+  background: rgba(255,255,255,.06);
+}
+
+#nb-menu :is(.nb-place-head, .nb-place-opt):focus-visible {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: -2px;
+}
+
+#nb-menu .nb-place svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#nb-menu .nb-place-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--nb-accent);
+  background: color-mix(in srgb, var(--nb-accent) 16%, transparent);
+}
+
+#nb-menu .nb-place-text {
+  flex: 1;
+  min-width: 0;
+}
+
+#nb-menu .nb-place-text > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#nb-menu :is(.nb-place-label, .nb-place-detail) {
+  color: var(--nb-muted);
+  font-size: 11px;
+}
+
+#nb-menu .nb-place-value {
+  font-weight: 600;
+}
+
+#nb-menu .nb-place-chevron {
+  color: var(--nb-muted);
+  transition: transform .25s cubic-bezier(.2,.8,.2,1);
+}
+
+#nb-menu .nb-place.open .nb-place-chevron {
+  transform: rotate(180deg);
+}
+
+#nb-menu .nb-place-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows .25s cubic-bezier(.2,.8,.2,1);
+}
+
+#nb-menu .nb-place.open .nb-place-body {
+  grid-template-rows: 1fr;
+}
+
+#nb-menu .nb-place-inner {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 6px;
+}
+
+#nb-menu .nb-place-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 2px 6px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--nb-muted);
+  background: rgba(0,0,0,.25);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+}
+
+#nb-menu .nb-place-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--nb-accent);
+}
+
+#nb-menu .nb-place-search input {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  color: var(--nb-text);
+}
+
+#nb-menu .nb-place-search input::placeholder {
+  color: var(--nb-muted);
+}
+
+#nb-menu .nb-place-list {
+  max-height: 212px;
+  padding-bottom: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.2) transparent;
+}
+
+#nb-menu .nb-place-opt {
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+#nb-menu .nb-place-name {
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+#nb-menu .nb-place-note {
+  color: var(--nb-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#nb-menu .nb-place-tick {
+  display: none;
+  color: var(--nb-accent);
+  font-weight: 800;
+}
+
+#nb-menu .nb-place-opt.active .nb-place-tick {
+  display: block;
+}
+
+#nb-menu .nb-place-empty {
+  padding: 8px 8px 10px;
+  color: var(--nb-muted);
+  font-size: 12px;
+}
+
+#nb-menu .nb-data-btns {
+  display: flex;
+  gap: 8px;
+  margin: 0 14px 10px;
+}
+
+#nb-menu .nb-data-btns button {
+  flex: 1;
+  cursor: pointer;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#nb-menu .nb-data-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 14px 12px;
+  font-size: 12px;
+}
+
+#nb-menu :is(.nb-data-btns, .nb-data-form, .nb-data-status)[hidden] {
+  display: none;
+}
+
+#nb-menu .nb-data-pass {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid rgba(255,255,255,.1);
+}
+
+#nb-menu .nb-data-pass:focus {
+  border-color: var(--nb-accent);
+}
+
+#nb-menu .nb-data-status {
+  margin: 0;
+  padding: 0 14px 10px;
+  color: var(--nb-muted);
+  font-size: 12px;
+}
+
+#nb-menu .nb-data-status.nb-error {
+  color: #fca5a5;
 }

@@ -104,6 +104,22 @@ pub fn remove(data_dir: &Path, key: &str) -> io::Result<()> {
     })
 }
 
+/// Sets every key in `keys` to its value in `values`, removing the ones that have none.
+pub fn replace(
+    data_dir: &Path,
+    keys: &[&str],
+    values: &BTreeMap<String, String>,
+) -> io::Result<()> {
+    update(data_dir, |map| {
+        for key in keys {
+            match values.get(*key) {
+                Some(value) => map.insert((*key).to_owned(), clean(value)),
+                None => map.remove(*key),
+            };
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

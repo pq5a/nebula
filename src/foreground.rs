@@ -1,0 +1,89 @@
+//! Tells the app when Nebula stops or starts being the program in front.
+//!
+//! The pages cannot work this out themselves: each web view only knows its own focus, so
+//! clicking the dock looks the same to Discord as switching to another program.
+
+#[cfg(target_os = "windows")]
+mod hook {
+    use std::{cell::RefCell, ptr};
+
+    use tao::event_loop::EventLoopProxy;
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        System::Threading::GetCurrentProcessId,
+        UI::{
+            Accessibility::{SetWinEventHook, HWINEVENTHOOK},
+            WindowsAndMessaging::{
+                GetForegroundWindow, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_MINIMIZEEND, WINEVENT_OUTOFCONTEXT,
+            },
+        },
+    };
+
+    use crate::app::AppEvent;
+
+    thread_local! {
+        /// The hook calls back on the thread that set it, which is the event loop's.
+        static PROXY: RefCell<Option<EventLoopProxy<AppEvent>>> = const { RefCell::new(None) };
+    }
+
+    pub fn is_foreground() -> bool {
+        let mut process = 0;
+        // SAFETY: a null or stale window only leaves `process` at zero.
+        unsafe {
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
+            process == GetCurrentProcessId()
+        }
+    }
+
+    unsafe extern "system" fn on_change(
+        _: HWINEVENTHOOK,
+        _: u32,
+        _: HWND,
+        _: i32,
+        _: i32,
+        _: u32,
+        _: u32,
+    ) {
+        PROXY.with_borrow(|proxy| {
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(AppEvent::ForegroundChanged);
+            }
+        });
+    }
+
+    /// Call once, from the event loop's thread. The hook lives as long as the program.
+    pub fn watch(proxy: EventLoopProxy<AppEvent>) {
+        PROXY.set(Some(proxy));
+        // SAFETY: `on_change` matches WINEVENTPROC and is a plain function.
+        let hook = unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_MINIMIZEEND,
+                ptr::null_mut(),
+                Some(on_change),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if hook.is_null() {
+            eprintln!("could not watch for the foreground window");
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod hook {
+    use tao::event_loop::EventLoopProxy;
+
+    use crate::app::AppEvent;
+
+    pub fn is_foreground() -> bool {
+        true
+    }
+
+    pub fn watch(_: EventLoopProxy<AppEvent>) {}
+}
+
+pub use hook::{is_foreground, watch};

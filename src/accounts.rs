@@ -106,9 +106,17 @@ pub fn public_json(accounts: &[Account]) -> String {
     Value::Array(list).to_string()
 }
 
-fn decode(blob: &[u8]) -> Option<Vec<Account>> {
-    let plain = dpapi::unprotect(blob)?;
-    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&plain) else {
+/// The list with its passwords. Only ever encrypt this, never write it as it is.
+pub fn to_plain_json(accounts: &[Account]) -> String {
+    let list: Vec<Value> = accounts
+        .iter()
+        .map(|a| json!({ "id": a.id, "name": a.name, "email": a.email, "password": a.password }))
+        .collect();
+    Value::Array(list).to_string()
+}
+
+pub fn from_plain_json(plain: &[u8]) -> Option<Vec<Account>> {
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(plain) else {
         return None;
     };
     let accounts = items
@@ -126,6 +134,10 @@ fn decode(blob: &[u8]) -> Option<Vec<Account>> {
     Some(accounts)
 }
 
+fn decode(blob: &[u8]) -> Option<Vec<Account>> {
+    from_plain_json(&dpapi::unprotect(blob)?)
+}
+
 pub fn load(path: &Path) -> Vec<Account> {
     let Ok(blob) = fs::read(path) else {
         return Vec::new();
@@ -140,12 +152,7 @@ pub fn load(path: &Path) -> Vec<Account> {
 }
 
 pub fn save(path: &Path, accounts: &[Account]) -> io::Result<()> {
-    let list: Vec<Value> = accounts
-        .iter()
-        .map(|a| json!({ "id": a.id, "name": a.name, "email": a.email, "password": a.password }))
-        .collect();
-    let plain = serde_json::to_vec(&Value::Array(list))?;
-    let blob = dpapi::protect(&plain)
+    let blob = dpapi::protect(to_plain_json(accounts).as_bytes())
         .ok_or_else(|| io::Error::other("could not encrypt the account list"))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;

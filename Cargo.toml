@@ -1,6 +1,6 @@
 ﻿[package]
 name = "nebula"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2021"
 
 [dependencies]
@@ -10,12 +10,18 @@ ureq = { version = "2", default-features = false, features = ["native-tls"] }
 serde_json = "1"
 sha2 = "0.10"
 native-tls = "0.2"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winres = "0.1"
+
+# The backup key takes 600,000 hash rounds, which is too slow unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = "s"

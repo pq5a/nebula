@@ -18,9 +18,14 @@ use wry::{WebContext, WebView, RGBA};
 
 use crate::{
     accounts,
+    backup::{self, Backup},
+    dialogs,
     dock::{self, Dock},
+    foreground,
     message::{PageMessage, WindowCommand},
-    pane, prefs, setup, themes, updater, userdata, vencord,
+    pane,
+    places::{self, Place},
+    prefs, setup, themes, updater, userdata, vencord,
     weather::Weather,
     wipe, APP_NAME,
 };
@@ -29,6 +34,7 @@ use crate::{
 const RIGHT_PANE_PROFILE: &str = "right-pane";
 /// Gives Discord time to forget the old session before the login page loads.
 const SIGN_OUT_DELAY: Duration = Duration::from_millis(1500);
+const EXPORT_NAME: &str = "nebula-export.json";
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -39,6 +45,26 @@ pub enum AppEvent {
     },
     DockReady,
     Weather(String),
+    ForegroundChanged,
+    /// The JSON answer to a place search.
+    PlacesFound {
+        pane: usize,
+        answer: String,
+    },
+    /// `false` means the user closed the dialog.
+    Exported {
+        pane: usize,
+        result: Result<bool, String>,
+    },
+    BackupRead {
+        pane: usize,
+        result: Result<Option<Backup>, String>,
+    },
+    BackupUnlocked {
+        pane: usize,
+        backup: Backup,
+        result: Result<Vec<accounts::Account>, String>,
+    },
     LoadLogin {
         pane: usize,
     },
@@ -63,7 +89,8 @@ pub struct App {
     dock: Option<Dock>,
     weather: Weather,
     scripts: Vec<String>,
-    pane_idle: [bool; 2],
+    is_foreground: bool,
+    pending_backup: Option<Backup>,
     is_maximized: bool,
 
     // Replayed to the dock whenever it opens.
@@ -168,9 +195,10 @@ impl App {
             panes: vec![first_pane],
             contexts: vec![context],
             dock: None,
-            weather: Weather::default(),
+            weather: Weather::new(places::saved(&data_dir, places::WEATHER_KEY)),
             scripts,
-            pane_idle: [false; 2],
+            is_foreground: true,
+            pending_backup: None,
             is_maximized: false,
             dock_profile: None,
             dock_weather: None,
@@ -188,6 +216,7 @@ impl App {
         if dock_on {
             app.open_dock();
         }
+        foreground::watch(app.proxy.clone());
         Ok(app)
     }
 
@@ -263,6 +292,32 @@ impl App {
                 }
                 self.dock_weather = Some(report);
             }
+            AppEvent::ForegroundChanged => self.on_foreground_changed(),
+            AppEvent::PlacesFound { pane, answer } => {
+                self.call_page(pane, "__nebulaPlaces", &answer)
+            }
+            AppEvent::Exported { pane, result } => {
+                let status = match result {
+                    Ok(true) => json!({ "done": "Exported." }),
+                    Ok(false) => json!({}),
+                    Err(e) => json!({ "error": e }),
+                };
+                self.call_page(pane, "__nebulaData", &status.to_string());
+            }
+            AppEvent::BackupRead { pane, result } => self.on_backup_read(pane, result),
+            AppEvent::BackupUnlocked {
+                pane,
+                backup,
+                result,
+            } => match result {
+                Ok(accounts) => self.restore(pane, &backup, &accounts),
+                Err(e) => {
+                    // Kept, so the password can be tried again.
+                    self.pending_backup = Some(backup);
+                    let status = json!({ "locked": true, "error": e });
+                    self.call_page(pane, "__nebulaData", &status.to_string());
+                }
+            },
             AppEvent::LoadLogin { pane: index } => {
                 let is_pending = self
                     .pending_login
@@ -316,7 +371,6 @@ impl App {
             PageMessage::Window(command) => self.on_window_command(command, control_flow),
             PageMessage::AppReady => self.on_page_ready(pane),
             PageMessage::Split => self.split(),
-            PageMessage::Idle(is_idle) => self.set_idle(pane, is_idle),
             PageMessage::UpdateAnswer(wants_update) => {
                 if !wants_update {
                     // Do not ask again when the page reloads.
@@ -356,6 +410,7 @@ impl App {
                     prefs::set_switch(data_dir, "throttle", is_on),
                 );
                 self.sync_other_panes(pane);
+                self.send_dock_idle();
             }
             PageMessage::Cursor(id) => {
                 if let Some(id) = prefs::known_cursor(id) {
@@ -373,6 +428,43 @@ impl App {
                 }
             }
             PageMessage::Dock(is_on) => self.set_dock(pane, is_on),
+            PageMessage::PlaceSearch(request) => {
+                let request = request.to_owned();
+                let proxy = self.proxy.clone();
+                thread::spawn(move || {
+                    if let Some(answer) = places::answer(&request) {
+                        let _ = proxy.send_event(AppEvent::PlacesFound { pane, answer });
+                    }
+                });
+            }
+            PageMessage::WeatherPlace(choice) => {
+                let place = Place::parse(choice);
+                if place.is_some() || choice == "auto" {
+                    report(
+                        "the weather location",
+                        places::save(data_dir, places::WEATHER_KEY, place.as_ref()),
+                    );
+                    self.use_weather_place(place);
+                    self.sync_other_panes(pane);
+                }
+            }
+            PageMessage::ClockPlace(choice) => {
+                let place = Place::parse(choice);
+                if place.is_some() || choice == "auto" {
+                    report(
+                        "the clock location",
+                        places::save(data_dir, places::CLOCK_KEY, place.as_ref()),
+                    );
+                    if let Some(dock) = &self.dock {
+                        dock.call("__nebulaClock", &dock::clock_json(data_dir).to_string());
+                    }
+                    self.sync_other_panes(pane);
+                }
+            }
+            PageMessage::Export(password) => self.export(pane, password.to_owned()),
+            PageMessage::Import => self.choose_backup(pane),
+            PageMessage::ImportUnlock(password) => self.unlock_backup(pane, password.to_owned()),
+            PageMessage::ImportCancel => self.pending_backup = None,
             PageMessage::Profile(json) => {
                 if pane == 0 {
                     if let Some(profile) = dock::clean_profile(json) {
@@ -403,6 +495,8 @@ impl App {
     }
 
     fn on_page_ready(&mut self, pane: usize) {
+        // Nebula may have been sent to the back before the page could be told.
+        self.on_foreground_changed();
         if pane == 0 {
             self.is_page_ready = true;
             self.show_update_prompt();
@@ -421,6 +515,142 @@ impl App {
                  window.__nebulaMaximized && window.__nebulaMaximized({is_maximized});"
             ),
         );
+        self.send_foreground(pane);
+    }
+
+    /// Calls one of the page's `window.__nebula*` functions with a JSON argument.
+    fn call_page(&self, pane: usize, function: &str, argument: &str) {
+        run_script(
+            self.panes.get(pane),
+            &format!("window.{function} && window.{function}({argument});"),
+        );
+    }
+
+    fn send_foreground(&self, pane: usize) {
+        self.call_page(pane, "__nebulaForeground", &self.is_foreground.to_string());
+    }
+
+    fn on_foreground_changed(&mut self) {
+        let is_foreground = foreground::is_foreground();
+        if is_foreground == self.is_foreground {
+            return;
+        }
+        self.is_foreground = is_foreground;
+        for pane in 0..self.panes.len() {
+            self.send_foreground(pane);
+        }
+        self.send_dock_idle();
+    }
+
+    fn use_weather_place(&mut self, place: Option<Place>) {
+        self.dock_weather = None;
+        if let Some(dock) = &self.dock {
+            dock.call("__nebulaWeather", "null");
+        }
+        self.weather.set_place(place);
+    }
+
+    fn window_handle(&self) -> isize {
+        #[cfg(target_os = "windows")]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            self.window.hwnd()
+        }
+        #[cfg(not(target_os = "windows"))]
+        0
+    }
+
+    fn export(&self, pane: usize, password: String) {
+        let owner = self.window_handle();
+        let data_dir = self.data_dir.clone();
+        let accounts = self.saved_accounts.clone();
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let result = match dialogs::save_file(owner, EXPORT_NAME) {
+                Some(file) => backup::export(&data_dir, &file, &accounts, &password).map(|()| true),
+                None => Ok(false),
+            };
+            let _ = proxy.send_event(AppEvent::Exported { pane, result });
+        });
+    }
+
+    fn choose_backup(&self, pane: usize) {
+        let owner = self.window_handle();
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let result = dialogs::open_file(owner)
+                .map(|file| backup::read(&file))
+                .transpose();
+            let _ = proxy.send_event(AppEvent::BackupRead { pane, result });
+        });
+    }
+
+    fn on_backup_read(&mut self, pane: usize, result: Result<Option<Backup>, String>) {
+        let status = match result {
+            Ok(Some(backup)) if backup.has_accounts() => {
+                self.pending_backup = Some(backup);
+                json!({ "locked": true })
+            }
+            Ok(Some(backup)) => return self.restore(pane, &backup, &[]),
+            Ok(None) => json!({}),
+            Err(e) => json!({ "error": e }),
+        };
+        self.call_page(pane, "__nebulaData", &status.to_string());
+    }
+
+    /// An empty password imports the settings and skips the accounts.
+    fn unlock_backup(&mut self, pane: usize, password: String) {
+        let Some(backup) = self.pending_backup.take() else {
+            return;
+        };
+        if password.is_empty() {
+            return self.restore(pane, &backup, &[]);
+        }
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let result = backup.unlock(&password);
+            let _ = proxy.send_event(AppEvent::BackupUnlocked {
+                pane,
+                backup,
+                result,
+            });
+        });
+    }
+
+    /// Applies a backup straight away. Accounts are added to the ones already saved.
+    fn restore(&mut self, pane: usize, backup: &Backup, accounts: &[accounts::Account]) {
+        let mut result = backup.restore_settings(&self.data_dir);
+        if result.is_ok() && !accounts.is_empty() {
+            let mut merged = self.saved_accounts.clone();
+            for account in accounts {
+                let _ = accounts::add(
+                    &mut merged,
+                    &account.name,
+                    &account.email,
+                    &account.password,
+                );
+            }
+            result = accounts::save(&self.accounts_file, &merged)
+                .map_err(|e| format!("Settings were imported, but not the accounts: {e}"));
+            if result.is_ok() {
+                self.saved_accounts = merged;
+            }
+        }
+
+        self.use_weather_place(places::saved(&self.data_dir, places::WEATHER_KEY));
+        // Reopened, so it starts with the imported order, cursor and clock.
+        self.close_dock();
+        if dock::saved(&self.data_dir) {
+            self.open_dock();
+        }
+        for pane in 0..self.panes.len() {
+            self.sync_pane(pane);
+        }
+        let status = match result {
+            Ok(()) => json!({ "done": "Imported." }),
+            Err(e) => json!({ "error": e }),
+        };
+        self.call_page(pane, "__nebulaData", &status.to_string());
     }
 
     fn sync_other_panes(&self, source: usize) {
@@ -439,18 +669,10 @@ impl App {
         }
     }
 
-    /// The dock rests only when every Discord pane is in the background.
-    fn set_idle(&mut self, pane: usize, is_idle: bool) {
-        if let Some(slot) = self.pane_idle.get_mut(pane) {
-            *slot = is_idle;
-        }
-        self.send_dock_idle();
-    }
-
     fn send_dock_idle(&self) {
         if let Some(dock) = &self.dock {
-            let all_idle = self.pane_idle[..self.panes.len()].iter().all(|idle| *idle);
-            dock.call("__nebulaIdle", &all_idle.to_string());
+            let is_idle = !self.is_foreground && prefs::throttle(&self.data_dir);
+            dock.call("__nebulaIdle", &is_idle.to_string());
         }
     }
 

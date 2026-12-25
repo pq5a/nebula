@@ -64,6 +64,14 @@ pub fn rects(window: &Window, has_dock: bool, count: usize) -> Vec<Rect> {
     pane_rects(size.width.saturating_sub(reserved), size.height, count)
 }
 
+/// Puts `script` at the top of a built-in page. WebView2 runs initialization scripts only
+/// after such a page's own scripts, which is too late for values they read while starting.
+pub fn html_with_startup(html: &str, script: &str) -> String {
+    // The values are JSON strings, where this escape means the same character.
+    let script = script.replace('<', "\\u003c");
+    html.replacen("<head>", &format!("<head>\n<script>{script}</script>"), 1)
+}
+
 /// The scripts every Discord pane runs before the page loads.
 pub fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
     let mut scripts = vec![format!(
@@ -153,10 +161,12 @@ pub fn build_setup(
         "vencord": prefs::vencord(data_dir),
     });
     let builder = WebViewBuilder::with_web_context(context)
-        .with_html(setup::HTML)
+        .with_html(html_with_startup(
+            setup::HTML,
+            &format!("window.__nebulaSetup = {current};"),
+        ))
         .with_bounds(bounds)
         .with_background_color(background)
-        .with_initialization_script(&format!("window.__nebulaSetup = {current};"))
         .with_ipc_handler(move |request| {
             let body = request.into_body();
             let _ = proxy.send_event(AppEvent::Page { pane: 0, body });
@@ -176,6 +186,15 @@ mod tests {
             rect.position.to_physical::<i32>(1.0).x,
             rect.size.to_physical::<u32>(1.0).width,
         )
+    }
+
+    #[test]
+    fn startup_values_cannot_close_their_script() {
+        let page = html_with_startup("<html><head></head></html>", r#"x = "</script>";"#);
+        assert_eq!(
+            page,
+            "<html><head>\n<script>x = \"\\u003c/script>\";</script></head></html>"
+        );
     }
 
     #[test]

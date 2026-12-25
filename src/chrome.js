@@ -51,11 +51,18 @@
     close: '<svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>',
     user: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 14c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4"/></svg>',
     gear: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.4 3.4l1.5 1.5M11.1 11.1l1.5 1.5M3.4 12.6l1.5-1.5M11.1 4.9l1.5-1.5"/></svg>',
+    pin: '<svg viewBox="0 0 16 16"><path d="M8 14.2S3.2 10 3.2 6.6a4.8 4.8 0 0 1 9.6 0C12.8 10 8 14.2 8 14.2z"/><circle cx="8" cy="6.6" r="1.7"/></svg>',
+    clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.5"/></svg>',
+    search: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.4 13.4"/></svg>',
+    chevron: '<svg viewBox="0 0 16 16"><path d="M4.5 6.2 8 9.7l3.5-3.5"/></svg>',
     download: '<svg viewBox="0 0 16 16"><path d="M8 2.5v7.6M4.9 7.1 8 10.2l3.1-3.1M3 13.5h10"/></svg>'
   };
 
   // Discord variables that turn slightly see-through under liquid glass.
   var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
+  // Text and icons drawn on top of the accent colour.
+  var ON_ACCENT = /^--(control-primary|button-filled-brand|badge-primary)-(text|icon)/;
+  var PLACE_SEARCH_DELAY_MS = 250;
   var THROTTLED_FRAME_MS = 100;
   var PROFILE_POLL_MS = 3000;
   var DISCORD_EPOCH_MS = 1420070400000n;
@@ -70,7 +77,9 @@
       cursorId: prefs.cursor || "system",
       glass: prefs.glass === true,
       homeId: prefs.home || "default",
-      dock: prefs.dock === true
+      dock: prefs.dock === true,
+      weatherPlace: prefs.weatherPlace || null,
+      clockPlace: prefs.clockPlace || null
     };
   }
 
@@ -105,47 +114,107 @@
     });
   }
 
-  // ---------------------------------------------------------------- background frame throttle
+  // ---------------------------------------------------------------- slowing down when tabbed out
 
   var nativeRequestFrame = window.requestAnimationFrame.bind(window);
   var nativeCancelFrame = window.cancelAnimationFrame.bind(window);
-  var throttledFrames = {};
-  var throttledSequence = 0;
+  var waitingFrames = new Map();
+  var frameSequence = 0;
+  var frameTimer = 0;
+  var ambientLayer = null;
+  var isSlowed = false;
+  // Nebula reports this. A page only knows its own focus, not whether the app is in front.
+  var isForeground = true;
 
-  function isTabbedOut() {
-    return document.hidden || !document.hasFocus();
+  // Everything that asked for a frame runs together, ten times a second.
+  function runWaitingFrames() {
+    frameTimer = 0;
+    var callbacks = waitingFrames;
+    waitingFrames = new Map();
+    callbacks.forEach(function (callback) {
+      try {
+        callback(performance.now());
+      } catch (error) {
+        setTimeout(function () { throw error; });
+      }
+    });
   }
 
   window.requestAnimationFrame = function (callback) {
-    if (!settings.throttle || !isTabbedOut()) return nativeRequestFrame(callback);
-    // Negative ids keep throttled frames apart from the browser's own.
-    var id = --throttledSequence;
-    throttledFrames[id] = setTimeout(function () {
-      delete throttledFrames[id];
-      callback(performance.now());
-    }, THROTTLED_FRAME_MS);
+    if (!isSlowed) return nativeRequestFrame(callback);
+    // Negative ids keep slowed frames apart from the browser's own.
+    var id = --frameSequence;
+    waitingFrames.set(id, callback);
+    if (!frameTimer) frameTimer = setTimeout(runWaitingFrames, THROTTLED_FRAME_MS);
     return id;
   };
 
   window.cancelAnimationFrame = function (id) {
-    if (id >= 0) return nativeCancelFrame(id);
-    clearTimeout(throttledFrames[id]);
-    delete throttledFrames[id];
+    if (id < 0) waitingFrames.delete(id);
+    else nativeCancelFrame(id);
   };
 
-  // ---------------------------------------------------------------- idle state
+  // CSS animations never ask for frames, so they are paused and moved on by hand instead.
+  var heldAnimations = new Set();
+  var stepTimer = 0;
+  var lastStepAt = 0;
 
-  var ambientLayer = null;
-  var isIdle = false;
-
-  // Pauses decorative animations here and in the dock while Nebula is in the background.
-  function updateIdleState() {
-    var idle = settings.throttle && isTabbedOut();
-    if (idle === isIdle) return;
-    isIdle = idle;
-    if (ambientLayer) ambientLayer.classList.toggle("nb-idle", idle);
-    send("idle:" + (idle ? "on" : "off"));
+  function stepAnimations() {
+    var now = performance.now();
+    var elapsed = now - lastStepAt;
+    lastStepAt = now;
+    var live = new Set(document.getAnimations());
+    heldAnimations.forEach(function (animation) {
+      if (!live.has(animation) || animation.playState !== "paused") {
+        heldAnimations.delete(animation);
+        return;
+      }
+      var next = animation.currentTime + elapsed * animation.playbackRate;
+      var end = animation.effect.getComputedTiming().endTime;
+      if (next <= 0 || next >= end) {
+        // Finishing it properly lets Discord hear that it ended.
+        heldAnimations.delete(animation);
+        animation.finish();
+      } else {
+        animation.currentTime = next;
+      }
+    });
+    live.forEach(function (animation) {
+      if (animation.playState !== "running" || animation.timeline !== document.timeline) return;
+      if (!animation.effect || typeof animation.currentTime !== "number") return;
+      animation.pause();
+      heldAnimations.add(animation);
+    });
   }
+
+  function releaseAnimations() {
+    heldAnimations.forEach(function (animation) {
+      if (animation.playState === "paused") animation.play();
+    });
+    heldAnimations.clear();
+  }
+
+  function updateSlowdown() {
+    var shouldSlow = settings.throttle && (!isForeground || document.hidden);
+    if (shouldSlow === isSlowed) return;
+    isSlowed = shouldSlow;
+    if (ambientLayer) ambientLayer.classList.toggle("nb-idle", isSlowed);
+    if (isSlowed) {
+      lastStepAt = performance.now();
+      stepTimer = setInterval(stepAnimations, THROTTLED_FRAME_MS);
+      stepAnimations();
+    } else {
+      clearInterval(stepTimer);
+      releaseAnimations();
+      clearTimeout(frameTimer);
+      if (waitingFrames.size) runWaitingFrames();
+    }
+  }
+
+  window.__nebulaForeground = function (isInFront) {
+    isForeground = isInFront;
+    updateSlowdown();
+  };
 
   // ---------------------------------------------------------------- colour maths
 
@@ -291,6 +360,8 @@
   var originalColors = {};
   var appliedColors = {};
   var customThemeStyle = null;
+  var nestedThemeStyle = null;
+  var nestedNames = "";
   var styleObserver = null;
 
   function readOriginalColors() {
@@ -306,32 +377,79 @@
     }
   }
 
+  function originalLightness(name, fallback) {
+    var color = originalColors[name];
+    return color ? rgbToHsl(color[0], color[1], color[2])[2] : fallback;
+  }
+
+  // Straight lines through [from, to] pairs, sorted by `from`.
+  function interpolate(points, value) {
+    for (var i = 1; i < points.length; i++) {
+      var low = points[i - 1];
+      var high = points[i];
+      if (value > high[0] && i < points.length - 1) continue;
+      return low[1] + (value - low[0]) * (high[1] - low[1]) / (high[0] - low[0]);
+    }
+    return value;
+  }
+
+  // Where each of Discord's colours lands in the theme. Its darkest surface becomes the
+  // theme's background, its main one the panel colour, and its brand colour the accent.
+  function themeMapping(theme) {
+    var lowest = originalLightness("--background-base-lowest", 7.5);
+    var main = originalLightness("--background-base-low", 13.3);
+    var brand = originalLightness("--brand-500", 64.7);
+    var background = hexToHsl(theme.bg);
+    var panel = hexToHsl(theme.panel);
+    var accent = hexToHsl(theme.accent);
+    // Discord's light mode keeps its own lightness, as Nebula's themes are all dark.
+    var isDark = main < 50;
+    if (main < lowest + 1) main = lowest + 1;
+    var darkPoints = [[0, 0], [lowest, background[2]], [main, Math.max(panel[2], background[2] + 1)], [50, 50]]
+      .filter(function (point, index) { return index !== 1 || lowest > 0; });
+    var accentPoints = [[0, 0], [brand, accent[2]], [100, 100]];
+    return {
+      neutral: function (lightness) {
+        if (!isDark || lightness > 50) return [theme.hue, theme.tint, lightness];
+        var source = lightness < (lowest + main) / 2 ? background : panel;
+        return [source[0], source[1], interpolate(darkPoints, lightness)];
+      },
+      accent: function (lightness) {
+        return [accent[0], accent[1], interpolate(accentPoints, lightness)];
+      }
+    };
+  }
+
   function recolor(theme) {
-    var surfaceLuminance = relativeLuminance(theme.hue, theme.tint, 18);
+    var mapping = themeMapping(theme);
+    var raised = mapping.neutral(originalLightness("--background-surface-highest", 18.4));
+    var surfaceLuminance = relativeLuminance(raised[0], raised[1], raised[2]);
+    var accentLuminance = relativeLuminance.apply(null, hexToHsl(theme.accent));
+    var needsDarkText = contrastRatio(accentLuminance, 1) < contrastRatio(accentLuminance, 0);
     var next = {};
     Object.keys(originalColors).forEach(function (name) {
       var color = originalColors[name];
       var hsl = rgbToHsl(color[0], color[1], color[2]);
-      var hue = hsl[0];
       var saturation = hsl[1];
       var lightness = hsl[2];
-      // Blue, violet and pink accents follow the theme. Status colours keep their meaning.
-      if (saturation > 30 && hue >= 170 && hue <= 300) {
-        hue = theme.accentHue;
-        saturation = Math.max(saturation, 62);
+      var mapped;
+      if (ON_ACCENT.test(name)) {
+        mapped = needsDarkText ? [theme.hue, 40, 6] : [0, 0, 100];
+      } else if (saturation > 30 && hsl[0] >= 170 && hsl[0] <= 300) {
+        // Blue, violet and pink accents follow the theme. Status colours keep their meaning.
+        mapped = mapping.accent(lightness);
       } else if (saturation <= 30) {
-        hue = theme.hue;
-        saturation = theme.tint;
+        mapped = mapping.neutral(lightness);
       } else {
         return;
       }
-      if (lightness > 50) {
-        while (lightness < 100 && contrastRatio(relativeLuminance(hue, saturation, lightness), surfaceLuminance) < 4.5) {
-          lightness += 0.5;
+      if (lightness > 50 && !ON_ACCENT.test(name)) {
+        while (mapped[2] < 100 && contrastRatio(relativeLuminance(mapped[0], mapped[1], mapped[2]), surfaceLuminance) < 4.5) {
+          mapped[2] = Math.min(100, mapped[2] + 0.5);
         }
       }
       var alpha = settings.glass && color[3] >= 0.99 && GLASS_SURFACE.test(name) ? 0.72 : color[3];
-      var wanted = "hsl(" + hue + " " + saturation + "% " + lightness + "% / " + alpha + ")";
+      var wanted = "hsl(" + mapped[0] + " " + mapped[1] + "% " + mapped[2] + "% / " + alpha + ")";
       var previous = appliedColors[name];
       var isIntact = previous &&
         rootElement.style.getPropertyValue(name) === previous.shown &&
@@ -343,6 +461,17 @@
       if (!(name in next)) rootElement.style.removeProperty(name);
     });
     appliedColors = next;
+    themeNestedSections(Object.keys(next));
+  }
+
+  // Parts of Discord carry their own dark theme class, which defines every colour again.
+  // They take the page's colours instead. Profiles with custom colours keep theirs.
+  function themeNestedSections(names) {
+    var joined = names.join();
+    if (joined === nestedNames) return;
+    nestedNames = joined;
+    nestedThemeStyle.textContent = 'html.theme-dark .theme-dark:not([class*="custom-"]) {' +
+      names.map(function (name) { return name + ":inherit!important"; }).join(";") + "}";
   }
 
   // `rescan` re-reads Discord's palette, for when its stylesheets changed.
@@ -387,8 +516,16 @@
   var cursorPicker = null;
   var isCustomCursor = false;
 
+  // Set while Windows moves the window: the page hears nothing then, so the cursor stays put.
+  var isMovingWindow = false;
+
   function hideCursor() {
-    cursorElement.classList.remove("nb-show");
+    if (!isMovingWindow) cursorElement.classList.remove("nb-show");
+  }
+
+  function startWindowDrag() {
+    isMovingWindow = true;
+    send("drag");
   }
 
   function applyCursor(cursor) {
@@ -400,6 +537,18 @@
     markSelected(cursorPicker, ".nb-cur", cursor.id);
   }
 
+  // Asks what the element would be without Nebula's override.
+  function isNativeDragArea(element) {
+    if (element.closest("button, a, input, textarea, [role=button], [contenteditable]")) return false;
+    document.body.classList.remove("nb-cursor-on");
+    var region = "none";
+    for (var node = element; node && region === "none"; node = node.parentElement) {
+      region = getComputedStyle(node).getPropertyValue("app-region") || "none";
+    }
+    document.body.classList.add("nb-cursor-on");
+    return region === "drag";
+  }
+
   function buildCursor() {
     cursorElement = createElement("div");
     cursorElement.id = "nb-cursor";
@@ -407,10 +556,18 @@
     document.body.appendChild(cursorElement);
     document.addEventListener("mousemove", function (event) {
       if (!isCustomCursor) return;
+      isMovingWindow = false;
       cursorElement.style.transform = "translate(" + event.clientX + "px," + event.clientY + "px)";
       cursorElement.classList.add("nb-show");
     }, { passive: true });
     document.documentElement.addEventListener("mouseleave", hideCursor);
+    // Discord marks its own top bar as a native drag area, where Windows takes the mouse and
+    // the page stops hearing it move. chrome.css turns that off while a cursor is drawn, so
+    // dragging the window by that bar is done here instead.
+    document.addEventListener("mousedown", function (event) {
+      if (!isCustomCursor || event.button !== 0 || event.target.closest("#nb-titlebar")) return;
+      if (isNativeDragArea(event.target)) startWindowDrag();
+    });
     // Embedded frames show their own pointer and report no movement.
     document.addEventListener("mouseover", function (event) {
       if (event.target.tagName === "IFRAME") hideCursor();
@@ -655,11 +812,18 @@
     '<div class="nb-m-sep"></div><div class="nb-m-head">Right dock</div>' +
     '<label class="nb-m-row"><span>Show clock, weather and profile</span><input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"></label>' +
     '<p class="nb-m-hint">A panel on the right side of the window.</p>' +
+    '<div class="nb-m-sep"></div><div class="nb-m-head">Locations</div><div class="nb-m-places"></div>' +
     '<div class="nb-m-sep"></div><div class="nb-m-head">Setup</div>' +
     '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
     '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
     '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>' +
     '<div class="nb-m-sep"></div><div class="nb-m-head">Data</div>' +
+    '<div class="nb-data-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
+    '<button class="nb-import nb-gbtn" type="button">Import data</button></div>' +
+    '<form class="nb-data-form" hidden><span class="nb-data-text"></span>' +
+    '<input class="nb-data-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off" aria-label="Password">' +
+    '<div class="nb-confirm-btns"><button class="nb-data-go nb-gbtn nb-primary" type="submit"></button><button class="nb-data-cancel nb-gbtn" type="button">Cancel</button></div></form>' +
+    '<p class="nb-data-status" role="status" hidden></p>' +
     '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
     '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
     '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
@@ -687,6 +851,8 @@
     showConfirmation(".nb-restart", ".nb-restart-confirm", false);
     // Once the wipe command is on screen it stays there.
     if (inMenu(".nb-wipe-cmd").hidden) showConfirmation(".nb-wipe", ".nb-wipe-confirm", false);
+    closeDataForm();
+    placeRows.forEach(function (row) { row.setOpen(false); });
   }
 
   function renderThemeList() {
@@ -766,6 +932,17 @@
       menuPopover.close();
       send("setup:restart");
     },
+    "nb-export": function () {
+      showDataStatus("");
+      if (hasSavedAccounts) return openDataForm("export");
+      send("export:");
+    },
+    "nb-import": function () {
+      closeDataForm();
+      showDataStatus("");
+      send("import");
+    },
+    "nb-data-cancel": closeDataForm,
     "nb-wipe": function () { showConfirmation(".nb-wipe", ".nb-wipe-confirm", true); },
     "nb-wipe-no": function () { showConfirmation(".nb-wipe", ".nb-wipe-confirm", false); },
     "nb-wipe-yes": function () {
@@ -774,6 +951,224 @@
     },
     "nb-copy": function (button) { copyText(inMenu(".nb-cmd-text").textContent, button); },
     "nb-close-app": function () { send("wipe:close"); }
+  };
+
+  // ---------------------------------------------------------------- weather and clock places
+
+  var placeRows = [];
+  var searchSequence = 0;
+  var pendingSearch = null;
+
+  function placeDetail(place) {
+    return [place.region, place.country].filter(function (part, index, parts) {
+      return part && part !== place.name && parts.indexOf(part) === index;
+    }).join(", ");
+  }
+
+  function timeIn(timezone) {
+    try {
+      return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timezone });
+    } catch (error) {
+      return "";
+    }
+  }
+
+  // A row showing the current place, which opens into a search box and its results.
+  function createPlaceRow(options) {
+    var row = createElement("div", "nb-place");
+    row.innerHTML =
+      '<button class="nb-place-head" type="button" aria-expanded="false"><span class="nb-place-icon">' + options.icon + "</span>" +
+      '<span class="nb-place-text"><span class="nb-place-label"></span><span class="nb-place-value"></span></span>' +
+      '<span class="nb-place-chevron">' + ICONS.chevron + "</span></button>" +
+      '<div class="nb-place-body" inert><div class="nb-place-inner"><label class="nb-place-search">' + ICONS.search +
+      '<input type="text" maxlength="80" placeholder="Search for a city" spellcheck="false" autocomplete="off"></label>' +
+      '<div class="nb-place-list" role="listbox"></div></div></div>';
+    var head = row.querySelector(".nb-place-head");
+    var body = row.querySelector(".nb-place-body");
+    var input = row.querySelector("input");
+    var list = row.querySelector(".nb-place-list");
+    var value = row.querySelector(".nb-place-value");
+    var timer = 0;
+    row.querySelector(".nb-place-label").textContent = options.label;
+
+    function isChosen(place) {
+      var chosen = settings[options.setting];
+      if (!place || !chosen) return !place && !chosen;
+      return place.latitude === chosen.latitude && place.longitude === chosen.longitude;
+    }
+
+    function addOption(place, name, detail, note) {
+      var option = createElement("button", "nb-place-opt" + (isChosen(place) ? " active" : ""));
+      option.type = "button";
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(isChosen(place)));
+      var text = createElement("span", "nb-place-text");
+      text.appendChild(createElement("span", "nb-place-name", name));
+      if (detail) text.appendChild(createElement("span", "nb-place-detail", detail));
+      option.appendChild(text);
+      if (note) option.appendChild(createElement("span", "nb-place-note", note));
+      option.appendChild(createElement("span", "nb-place-tick", "✓"));
+      option.addEventListener("click", function () {
+        settings[options.setting] = place;
+        send(options.message + ":" + (place ? JSON.stringify(place) : "auto"));
+        api.sync();
+        api.setOpen(false);
+        head.focus();
+      });
+      list.appendChild(option);
+    }
+
+    function addPlace(place) {
+      addOption(place, place.name, placeDetail(place), options.showsTime ? timeIn(place.timezone) : "");
+    }
+
+    function showDefaults() {
+      list.textContent = "";
+      addOption(null, options.automatic, options.automaticDetail, "");
+      if (settings[options.setting]) addPlace(settings[options.setting]);
+    }
+
+    function showMessage(text) {
+      list.textContent = "";
+      list.appendChild(createElement("div", "nb-place-empty", text));
+    }
+
+    function search() {
+      var query = input.value.trim();
+      var id = ++searchSequence;
+      pendingSearch = {
+        id: id,
+        show: function (reply) {
+          if (reply.error) return showMessage(reply.error);
+          if (!reply.places.length) return showMessage("No places found for “" + query + "”.");
+          list.textContent = "";
+          reply.places.forEach(addPlace);
+        }
+      };
+      send("place-search:" + JSON.stringify({ id: id, query: query }));
+    }
+
+    var api = {
+      element: row,
+      sync: function () {
+        var place = settings[options.setting];
+        value.textContent = place ? [place.name, place.country].filter(Boolean).join(", ") : options.automatic;
+        if (!input.value.trim()) showDefaults();
+      },
+      setOpen: function (isOpen) {
+        row.classList.toggle("open", isOpen);
+        head.setAttribute("aria-expanded", String(isOpen));
+        body.inert = !isOpen;
+        clearTimeout(timer);
+        pendingSearch = null;
+        if (!isOpen) return;
+        input.value = "";
+        showDefaults();
+        input.focus({ preventScroll: true });
+      }
+    };
+
+    head.addEventListener("click", function () {
+      var shouldOpen = !row.classList.contains("open");
+      placeRows.forEach(function (other) { if (other !== api) other.setOpen(false); });
+      api.setOpen(shouldOpen);
+    });
+    input.addEventListener("input", function () {
+      clearTimeout(timer);
+      pendingSearch = null;
+      if (!input.value.trim()) return showDefaults();
+      if (!list.querySelector(".nb-place-opt") || settings[options.setting] === null) showMessage("Searching…");
+      timer = setTimeout(search, PLACE_SEARCH_DELAY_MS);
+    });
+    input.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") return;
+      var first = list.querySelector(".nb-place-opt");
+      if (first && input.value.trim() && !pendingSearch) first.click();
+    });
+    api.sync();
+    return api;
+  }
+
+  window.__nebulaPlaces = function (reply) {
+    // Answers to searches that have since changed are ignored.
+    if (!pendingSearch || pendingSearch.id !== reply.id) return;
+    var search = pendingSearch;
+    pendingSearch = null;
+    search.show(reply);
+  };
+
+  function buildPlaceRows() {
+    placeRows = [
+      createPlaceRow({
+        setting: "weatherPlace", message: "weather-place", label: "Weather", icon: ICONS.pin,
+        automatic: "Automatic", automaticDetail: "Near you, from your connection"
+      }),
+      createPlaceRow({
+        setting: "clockPlace", message: "clock-place", label: "Time", icon: ICONS.clock, showsTime: true,
+        automatic: "This PC", automaticDetail: "Same as the Windows clock"
+      })
+    ];
+    placeRows.forEach(function (row) { inMenu(".nb-m-places").appendChild(row.element); });
+  }
+
+  // ---------------------------------------------------------------- export and import
+
+  var hasSavedAccounts = false;
+  var dataFormMode = "";
+
+  function showDataStatus(text, isError) {
+    var status = inMenu(".nb-data-status");
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle("nb-error", !!isError);
+  }
+
+  function syncDataForm() {
+    var hasPassword = !!inMenu(".nb-data-pass").value;
+    inMenu(".nb-data-go").textContent = dataFormMode === "export"
+      ? (hasPassword ? "Export" : "Without accounts")
+      : (hasPassword ? "Import" : "Skip accounts");
+  }
+
+  function openDataForm(mode) {
+    dataFormMode = mode;
+    inMenu(".nb-data-text").textContent = mode === "export"
+      ? "Choose a password to lock your saved accounts in the file. You need it to import them. Leave it empty to leave accounts out."
+      : "This file has saved accounts. Enter the password it was exported with, or leave it empty to skip them.";
+    inMenu(".nb-data-btns").hidden = true;
+    inMenu(".nb-data-form").hidden = false;
+    inMenu(".nb-data-pass").value = "";
+    syncDataForm();
+    inMenu(".nb-data-pass").focus();
+  }
+
+  function closeDataForm() {
+    if (dataFormMode === "import") send("import-cancel");
+    dataFormMode = "";
+    inMenu(".nb-data-pass").value = "";
+    inMenu(".nb-data-form").hidden = true;
+    inMenu(".nb-data-btns").hidden = false;
+  }
+
+  function submitDataForm(event) {
+    event.preventDefault();
+    var message = dataFormMode === "export" ? "export:" : "import-unlock:";
+    var password = inMenu(".nb-data-pass").value;
+    var isUnlocking = dataFormMode === "import" && password;
+    dataFormMode = "";
+    closeDataForm();
+    showDataStatus(isUnlocking ? "Unlocking accounts…" : "");
+    send(message + password);
+  }
+
+  window.__nebulaData = function (status) {
+    if (!menuPanel) return;
+    // The file dialog may have closed the menu; bring it back for the answer.
+    if (status.locked || status.error || status.done) menuPopover.open();
+    if (status.locked) openDataForm("import");
+    showDataStatus(status.error || status.done || "", !!status.error);
+    if (status.done) send(JSON.stringify({ op: "list" }));
+    inMenu(".nb-data-status").scrollIntoView({ block: "nearest" });
   };
 
   function buildMenu(trigger) {
@@ -793,6 +1188,9 @@
     renderHomePicker();
     syncColorPickers();
     syncToggles();
+    buildPlaceRows();
+    inMenu(".nb-data-form").addEventListener("submit", submitDataForm);
+    inMenu(".nb-data-pass").addEventListener("input", syncDataForm);
 
     menuPanel.addEventListener("click", function (event) {
       var button = event.target.closest("button");
@@ -810,7 +1208,7 @@
     inMenu(".nb-throttle-toggle").addEventListener("change", function (event) {
       settings.throttle = event.target.checked;
       send("throttle:" + (settings.throttle ? "on" : "off"));
-      updateIdleState();
+      updateSlowdown();
     });
     inMenu(".nb-dock-toggle").addEventListener("change", function (event) {
       settings.dock = event.target.checked;
@@ -908,6 +1306,7 @@
 
     window.__nebulaSetAccounts = function (status) {
       var accounts = status.accounts || [];
+      hasSavedAccounts = accounts.length > 0;
       showError(status.error);
       if (status.added) {
         nameInput.value = "";
@@ -1090,7 +1489,8 @@
 
     bar.addEventListener("mousedown", function (event) {
       if (event.button !== 0 || event.target.closest("button")) return;
-      send(event.detail === 2 ? "maximize" : "drag");
+      if (event.detail === 2) send("maximize");
+      else startWindowDrag();
     });
     bar.querySelectorAll(".nb-wc").forEach(function (button) {
       button.addEventListener("click", function () { send(button.dataset.act); });
@@ -1113,8 +1513,9 @@
     renderThemeList();
     syncColorPickers();
     syncToggles();
+    placeRows.forEach(function (row) { row.sync(); });
     syncProfileTimer();
-    updateIdleState();
+    updateSlowdown();
   };
 
   function addStyle(id, css) {
@@ -1164,6 +1565,7 @@
     // Theme rules come last so they win over the default colours.
     addStyle("nb-chrome-css", window.__nebulaStyle + "\n" + THEMES.map(themeRule).join("\n"));
     customThemeStyle = addStyle("nb-custom-css", currentTheme.id === "custom" ? themeRule(currentTheme) : "");
+    nestedThemeStyle = addStyle("nb-nested-css", "");
     rootElement.setAttribute("data-nb-theme", currentTheme.id);
     rootElement.classList.toggle("nb-glass", settings.glass);
 
@@ -1191,9 +1593,7 @@
     if (document.readyState === "complete") reportReady();
     else window.addEventListener("load", reportReady, { once: true });
 
-    window.addEventListener("focus", updateIdleState);
-    window.addEventListener("blur", updateIdleState);
-    document.addEventListener("visibilitychange", updateIdleState);
+    document.addEventListener("visibilitychange", updateSlowdown);
     // F12 splits the window into two clients.
     document.addEventListener("keydown", function (event) {
       if (event.key !== "F12") return;

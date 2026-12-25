@@ -9,7 +9,7 @@ use std::{
 use serde_json::{json, Value};
 use tao::event_loop::EventLoopProxy;
 
-use crate::{app::AppEvent, updater};
+use crate::{app::AppEvent, places::Place, updater};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Sooner after a failure, so a network that was not up yet is picked up.
@@ -31,7 +31,7 @@ fn condition(code: u64) -> (&'static str, &'static str) {
     }
 }
 
-fn weather_json(city: &str, forecast: &Value) -> Option<String> {
+fn weather_json(city: &str, is_chosen: bool, forecast: &Value) -> Option<String> {
     let current = forecast.get("current")?;
     let temperature = current.get("temperature_2m")?.as_f64()?;
     let code = current.get("weather_code")?.as_u64()?;
@@ -39,6 +39,7 @@ fn weather_json(city: &str, forecast: &Value) -> Option<String> {
     Some(
         json!({
             "city": city,
+            "chosen": is_chosen,
             "temp": temperature.round() as i64,
             "unit": "°C",
             "condition": description,
@@ -57,8 +58,8 @@ fn get_json(request: ureq::Request, what: &str) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{what}: bad reply: {e}"))
 }
 
-fn fetch() -> Result<String, String> {
-    let agent = updater::agent()?;
+/// Looks up roughly where this PC is from its IP address.
+fn locate(agent: &ureq::Agent) -> Result<(String, f64, f64), String> {
     let location = get_json(agent.get(LOCATION_URL), "location lookup")?;
     let coordinate = |key: &str| {
         location
@@ -69,6 +70,15 @@ fn fetch() -> Result<String, String> {
     let latitude = coordinate("latitude")?;
     let longitude = coordinate("longitude")?;
     let city = location.get("city").and_then(Value::as_str).unwrap_or("");
+    Ok((city.to_owned(), latitude, longitude))
+}
+
+fn fetch(place: Option<&Place>) -> Result<String, String> {
+    let agent = updater::agent()?;
+    let (city, latitude, longitude) = match place {
+        Some(place) => (place.name.clone(), place.latitude, place.longitude),
+        None => locate(&agent)?,
+    };
 
     let request = agent
         .get(FORECAST_URL)
@@ -77,15 +87,21 @@ fn fetch() -> Result<String, String> {
         .query("current", "temperature_2m,weather_code")
         .query("temperature_unit", "celsius");
     let forecast = get_json(request, "forecast")?;
-    weather_json(city, &forecast).ok_or_else(|| "forecast had no current weather".to_string())
+    weather_json(&city, place.is_some(), &forecast)
+        .ok_or_else(|| "forecast had no current weather".to_string())
 }
 
-fn run(visibility: Receiver<bool>, proxy: EventLoopProxy<AppEvent>) {
+enum Command {
+    Show(bool),
+    Place(Option<Place>),
+}
+
+fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopProxy<AppEvent>) {
     let mut is_visible = true;
     let mut next_fetch = Instant::now();
     loop {
         if is_visible && Instant::now() >= next_fetch {
-            let (report, wait) = match fetch() {
+            let (report, wait) = match fetch(place.as_ref()) {
                 Ok(report) => (report, REFRESH_EVERY),
                 Err(e) => {
                     eprintln!("weather: {e}");
@@ -101,12 +117,16 @@ fn run(visibility: Receiver<bool>, proxy: EventLoopProxy<AppEvent>) {
 
         // While hidden, sleep until the dock is shown again.
         let update = if is_visible {
-            visibility.recv_timeout(next_fetch.saturating_duration_since(Instant::now()))
+            commands.recv_timeout(next_fetch.saturating_duration_since(Instant::now()))
         } else {
-            visibility.recv().map_err(RecvTimeoutError::from)
+            commands.recv().map_err(RecvTimeoutError::from)
         };
         match update {
-            Ok(visible) => is_visible = visible,
+            Ok(Command::Show(visible)) => is_visible = visible,
+            Ok(Command::Place(chosen)) => {
+                place = chosen;
+                next_fetch = Instant::now();
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -114,22 +134,38 @@ fn run(visibility: Receiver<bool>, proxy: EventLoopProxy<AppEvent>) {
 }
 
 /// Handle to the weather thread, which starts the first time the dock is shown.
-#[derive(Default)]
 pub struct Weather {
-    visibility: Option<Sender<bool>>,
+    commands: Option<Sender<Command>>,
+    place: Option<Place>,
 }
 
 impl Weather {
+    pub fn new(place: Option<Place>) -> Self {
+        Self {
+            commands: None,
+            place,
+        }
+    }
+
+    /// `None` follows this PC's approximate location.
+    pub fn set_place(&mut self, place: Option<Place>) {
+        self.place = place.clone();
+        if let Some(sender) = &self.commands {
+            let _ = sender.send(Command::Place(place));
+        }
+    }
+
     pub fn set_visible(&mut self, is_visible: bool, proxy: &EventLoopProxy<AppEvent>) {
-        match &self.visibility {
+        match &self.commands {
             Some(sender) => {
-                let _ = sender.send(is_visible);
+                let _ = sender.send(Command::Show(is_visible));
             }
             None if is_visible => {
                 let (sender, receiver) = mpsc::channel();
                 let proxy = proxy.clone();
-                thread::spawn(move || run(receiver, proxy));
-                self.visibility = Some(sender);
+                let place = self.place.clone();
+                thread::spawn(move || run(receiver, place, proxy));
+                self.commands = Some(sender);
             }
             None => {}
         }
@@ -143,12 +179,12 @@ mod tests {
     #[test]
     fn weather_is_read_from_forecast() {
         let forecast = json!({ "current": { "temperature_2m": 7.6, "weather_code": 61 } });
-        let text = weather_json("Leeds", &forecast).unwrap();
+        let text = weather_json("Leeds", true, &forecast).unwrap();
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["city"], "Leeds");
         assert_eq!(value["temp"], 8);
         assert_eq!(value["condition"], "Rain");
-        assert_eq!(weather_json("", &json!({})), None);
+        assert_eq!(weather_json("", false, &json!({})), None);
     }
 
     #[test]
