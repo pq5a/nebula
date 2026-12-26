@@ -73,6 +73,8 @@
   // Below this contrast the light account symbol is hard to see on the accent colour.
   var MIN_SYMBOL_CONTRAST = 3;
   var PLACE_SEARCH_DELAY_MS = 250;
+  // How long a colour picker rests before the whole page takes its colour.
+  var COLOR_SETTLE_MS = 250;
   var THROTTLED_FRAME_MS = 100;
   var IDLE_CHECK_MS = 1000;
   var PROFILE_POLL_MS = 3000;
@@ -405,10 +407,54 @@
     return findById(THEMES, id);
   }
 
+  function themeVariables(theme) {
+    return {
+      "--nb-bg": theme.bg,
+      "--nb-panel": theme.panel,
+      "--nb-accent": theme.accent,
+      "--nb-text": theme.text,
+      "--nb-muted": theme.muted,
+      "--nb-glow": theme.accent + "59"
+    };
+  }
+
   function themeRule(theme) {
-    return '[data-nb-theme="' + theme.id + '"] { --nb-bg:' + theme.bg + "; --nb-panel:" + theme.panel +
-      "; --nb-accent:" + theme.accent + "; --nb-text:" + theme.text + "; --nb-muted:" + theme.muted +
-      "; --nb-glow:" + theme.accent + "59; }" + accountSymbolRule(theme);
+    var variables = themeVariables(theme);
+    return '[data-nb-theme="' + theme.id + '"] { ' + Object.keys(variables).map(function (name) {
+      return name + ":" + variables[name];
+    }).join("; ") + "; }" + accountSymbolRule(theme);
+  }
+
+  // A colour on the root element restyles all of Discord, which can take a quarter of a second.
+  // Pickers report every mouse move, so meanwhile only the given parts of Nebula take the colour.
+  // `settle` then gives it to the whole page, once the picker rests or closes.
+  function createColorPreview(surfaces, settle) {
+    var timer = 0;
+    var shown = [];
+    var preview = {
+      show: function (variables) {
+        shown = Object.keys(variables);
+        surfaces.forEach(function (surface) {
+          shown.forEach(function (name) { surface.style.setProperty(name, variables[name]); });
+        });
+        clearTimeout(timer);
+        timer = setTimeout(preview.finish, COLOR_SETTLE_MS);
+      },
+      finish: function () {
+        if (!timer) return;
+        preview.cancel();
+        settle();
+      },
+      cancel: function () {
+        clearTimeout(timer);
+        timer = 0;
+        surfaces.forEach(function (surface) {
+          shown.forEach(function (name) { surface.style.removeProperty(name); });
+        });
+        shown = [];
+      }
+    };
+    return preview;
   }
 
   // Picking two similar light colours leaves a light symbol on a light circle, so the
@@ -710,6 +756,7 @@
   }
 
   function applyTheme(theme, shouldSave) {
+    if (pickerPreview) pickerPreview.cancel();
     currentTheme = theme;
     if (theme.id === "custom") customThemeStyle.textContent = themeRule(theme);
     rootElement.setAttribute("data-nb-theme", theme.id);
@@ -1160,6 +1207,7 @@
   var menuPanel = null;
   var menuPopover = null;
   var themeList = null;
+  var pickerPreview = null;
   var backgroundPicker = null;
   var accentPicker = null;
 
@@ -1346,9 +1394,13 @@
     accentPicker.value = colors.accent;
   }
 
+  function pickedTheme() {
+    return makeCustomTheme(backgroundPicker.value, accentPicker.value);
+  }
+
   function previewPickedColors() {
     isPreviewingTheme = true;
-    applyTheme(makeCustomTheme(backgroundPicker.value, accentPicker.value), false);
+    pickerPreview.show(themeVariables(pickedTheme()));
   }
 
   function revertPreview() {
@@ -1359,7 +1411,7 @@
   }
 
   function saveCustomTheme() {
-    var theme = makeCustomTheme(backgroundPicker.value, accentPicker.value);
+    var theme = pickedTheme();
     settings.customColors = { bg: theme.bg, accent: theme.accent };
     isPreviewingTheme = false;
     send("custom:" + JSON.stringify(settings.customColors));
@@ -1685,8 +1737,13 @@
         if (action) return action(button);
       }
     });
-    backgroundPicker.addEventListener("input", previewPickedColors);
-    accentPicker.addEventListener("input", previewPickedColors);
+    pickerPreview = createColorPreview([menuPanel, document.getElementById("nb-titlebar")], function () {
+      applyTheme(pickedTheme(), false);
+    });
+    [backgroundPicker, accentPicker].forEach(function (picker) {
+      picker.addEventListener("input", previewPickedColors);
+      picker.addEventListener("change", pickerPreview.finish);
+    });
     inMenu(".nb-glass-toggle").addEventListener("change", function (event) {
       setGlass(event.target.checked);
     });
@@ -2135,7 +2192,7 @@
 
     // Extension point for optional scripts, such as the dev menu.
     document.dispatchEvent(new CustomEvent("nebula:ready", {
-      detail: { titlebar: titlebar, createPopover: createPopover, copyText: copyText }
+      detail: { titlebar: titlebar, createPopover: createPopover, createColorPreview: createColorPreview, copyText: copyText }
     }));
   }
 

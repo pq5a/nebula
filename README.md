@@ -106,8 +106,8 @@ The hash must match the one listed for that release.
     surface the panel colour and its brand colour the accent, with the shades between placed
     in proportion. Light text is lifted to at least 4.5:1 contrast against the surfaces. Red, green and yellow are
     unchanged.
-  - **Make your own:** pick a background and an accent colour. The preview updates
-    the whole client as you pick. **Save theme** keeps the pair as a custom theme,
+  - **Make your own:** pick a background and an accent colour. The settings
+    window follows as you pick, and the whole client once the picker rests. **Save theme** keeps the pair as a custom theme,
     which then appears in the theme list. The background is kept dark (lighter picks
     are darkened to a dark shade of the same hue), and the accent's lightness is kept
     within a range that reads on dark surfaces. Closing the settings without saving goes back to the saved
