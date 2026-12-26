@@ -1,15 +1,22 @@
 use std::{
     fs, io,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+
+use crate::userdata;
 
 pub const FILE_NAME: &str = "accounts.dat";
 const MAX_NAME_CHARS: usize = 32;
 const MAX_EMAIL_CHARS: usize = 254;
 const MAX_PASSWORD_CHARS: usize = 1024;
+const MAX_VENCORD_BYTES: usize = 1024 * 1024;
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(20);
+/// Five seconds, as a busy PC can take a while to write the list. The wait is normally none.
+const LOCK_RETRIES: u32 = 250;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -32,6 +39,8 @@ pub enum Request {
     },
     Switch {
         id: String,
+        /// Vencord's settings, which signing out would otherwise clear.
+        vencord: Option<String>,
     },
     LoginPage,
 }
@@ -47,7 +56,13 @@ pub fn parse_request(msg: &str) -> Option<Request> {
             password: field("password")?,
         }),
         "remove" => Some(Request::Remove { id: field("id")? }),
-        "switch" => Some(Request::Switch { id: field("id")? }),
+        "switch" => Some(Request::Switch {
+            id: field("id")?,
+            vencord: field("vencord").filter(|text| {
+                text.len() <= MAX_VENCORD_BYTES
+                    && serde_json::from_str::<Map<String, Value>>(text).is_ok()
+            }),
+        }),
         "login-page" => Some(Request::LoginPage),
         _ => None,
     }
@@ -138,28 +153,64 @@ fn decode(blob: &[u8]) -> Option<Vec<Account>> {
     from_plain_json(&dpapi::unprotect(blob)?)
 }
 
-pub fn load(path: &Path) -> Vec<Account> {
-    let Ok(blob) = fs::read(path) else {
-        return Vec::new();
+/// A missing file is an empty list. A file that cannot be read is an error, never an empty list.
+pub fn load(path: &Path) -> io::Result<Vec<Account>> {
+    let blob = match fs::read(path) {
+        Ok(blob) => blob,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
-    decode(&blob).unwrap_or_else(|| {
-        // Keep the unreadable file, so the next save does not destroy it.
-        if let Err(e) = fs::copy(path, path.with_extension("bak")) {
-            eprintln!("could not back up the unreadable account list: {e}");
-        }
-        Vec::new()
-    })
+    if let Some(accounts) = decode(&blob) {
+        return Ok(accounts);
+    }
+    // Keep the undecodable file, so the next save does not destroy it.
+    fs::copy(path, path.with_extension("bak"))?;
+    Ok(Vec::new())
 }
 
-pub fn save(path: &Path, accounts: &[Account]) -> io::Result<()> {
+/// Held while the list changes, so two running copies cannot overwrite each other.
+fn lock(path: &Path) -> io::Result<fs::File> {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let file = path.with_extension("lock");
+    let mut retries_left = LOCK_RETRIES;
+    loop {
+        match options.open(&file) {
+            Err(e) if retries_left > 0 && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                retries_left -= 1;
+                thread::sleep(LOCK_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Changes the list that is on disk now, not a copy read earlier, and returns the new list.
+pub fn update(
+    path: &Path,
+    change: impl FnOnce(&mut Vec<Account>) -> Result<(), String>,
+) -> Result<Vec<Account>, String> {
+    let failed = |e: io::Error| format!("Could not save the account list: {e}");
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let _lock = lock(path).map_err(failed)?;
+    let mut accounts = load(path).map_err(failed)?;
+    change(&mut accounts)?;
+    save(path, &accounts).map_err(failed)?;
+    Ok(accounts)
+}
+
+fn save(path: &Path, accounts: &[Account]) -> io::Result<()> {
     let blob = dpapi::protect(to_plain_json(accounts).as_bytes())
         .ok_or_else(|| io::Error::other("could not encrypt the account list"))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, blob)?;
-    fs::rename(&tmp, path)
+    userdata::replace_file(path, &path.with_extension("tmp"), &blob)
 }
 
 #[cfg(windows)]
@@ -249,7 +300,10 @@ mod tests {
         );
         assert_eq!(
             parse_request(r#"{"op":"switch","id":"a"}"#),
-            Some(Request::Switch { id: "a".into() })
+            Some(Request::Switch {
+                id: "a".into(),
+                vencord: None
+            })
         );
         assert_eq!(parse_request(r#"{"op":"add","name":"x"}"#), None);
         assert_eq!(parse_request(r#"{"op":"exec"}"#), None);
@@ -299,6 +353,80 @@ mod tests {
         assert!(list.is_empty());
     }
 
+    #[test]
+    fn only_a_json_object_is_kept_as_vencord_settings() {
+        let kept = |vencord: &str| {
+            let request = json!({ "op": "switch", "id": "a", "vencord": vencord }).to_string();
+            match parse_request(&request) {
+                Some(Request::Switch { vencord, .. }) => vencord,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            kept(r#"{"plugins":{}}"#).as_deref(),
+            Some(r#"{"plugins":{}}"#)
+        );
+        assert_eq!(kept("[1]"), None);
+        assert_eq!(kept("alert(1)"), None);
+    }
+
+    #[cfg(windows)]
+    fn scratch_file(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("nebula-acc-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join(FILE_NAME)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copies_running_side_by_side_keep_each_others_accounts() {
+        let path = scratch_file("two");
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let path = path.clone();
+                thread::spawn(move || {
+                    update(&path, |list| {
+                        add(list, "x", &format!("{n}@b.c"), "pw")?;
+                        Ok(())
+                    })
+                    .unwrap();
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(load(&path).unwrap().len(), 8);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_list_is_never_replaced_by_an_empty_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = scratch_file("busy");
+        update(&path, |list| {
+            add(list, "x", "a@b.c", "pw")
+                .map(|_| ())
+                .map_err(Into::into)
+        })
+        .unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(load(&path).is_err());
+        assert!(update(&path, |_| Ok(())).is_err());
+        drop(held);
+        assert_eq!(load(&path).unwrap().len(), 1);
+
+        fs::write(&path, "damaged").unwrap();
+        assert!(load(&path).unwrap().is_empty());
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), b"damaged");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[cfg(windows)]
     #[test]
     fn stored_file_round_trips_and_is_not_plain_text() {
@@ -310,7 +438,7 @@ mod tests {
 
         let raw = fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&raw).contains("hunter2-secret"));
-        assert_eq!(load(&path), list);
+        assert_eq!(load(&path).unwrap(), list);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -15,7 +15,7 @@ use crate::{app::AppEvent, dock, flavor, links, prefs, setup, themes, vencord};
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
 const CHROME_STYLE: &str = include_str!("chrome.css");
-const DISCORD_URL: &str = "https://discord.com/app";
+pub const DISCORD_URL: &str = "https://discord.com/app";
 pub const LOGIN_URL: &str = "https://discord.com/login";
 const SPLIT_GAP: u32 = 2;
 
@@ -115,17 +115,34 @@ pub fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
     scripts
 }
 
+/// Which Discord client to open, and where it starts.
+pub struct Client<'a> {
+    pub pane: usize,
+    pub url: &'a str,
+    /// Runs before every other script.
+    pub first_script: Option<String>,
+}
+
+/// Puts Vencord's settings back after signing out cleared them, before Vencord reads them.
+pub fn restore_vencord(settings: &str) -> String {
+    format!(
+        r#"if (location.origin === "https://discord.com" && localStorage.getItem("VencordSettings") === null) localStorage.setItem("VencordSettings", {});"#,
+        Value::from(settings)
+    )
+}
+
 pub fn build_discord(
     window: &Window,
     context: &mut WebContext,
     scripts: &[String],
     background: RGBA,
-    pane: usize,
+    client: Client,
     proxy: EventLoopProxy<AppEvent>,
     bounds: Rect,
 ) -> wry::Result<WebView> {
+    let pane = client.pane;
     let mut builder = WebViewBuilder::with_web_context(context)
-        .with_url(DISCORD_URL)
+        .with_url(client.url)
         .with_bounds(bounds)
         .with_background_color(background)
         .with_devtools(flavor::HAS_DEVTOOLS)
@@ -155,7 +172,7 @@ pub fn build_discord(
         // Gives the second client its close button.
         builder = builder.with_initialization_script("window.__nebulaIsSplit = true;");
     }
-    for script in scripts {
+    for script in client.first_script.iter().chain(scripts) {
         builder = builder.with_initialization_script(script);
     }
     builder.build_as_child(window)
@@ -171,7 +188,10 @@ pub fn build_setup(
     bounds: Rect,
 ) -> wry::Result<WebView> {
     let custom = themes::saved_custom(data_dir);
+    let (location, custom_dir) = setup::current_location(data_dir);
     let current = json!({
+        "location": location,
+        "customDir": custom_dir,
         "dir": setup::default_dir().display().to_string(),
         "theme": themes::saved_theme(data_dir),
         "customBackground": custom.as_ref().map(|colors| &colors.bg),
@@ -188,6 +208,8 @@ pub fn build_setup(
         ))
         .with_bounds(bounds)
         .with_background_color(background)
+        // A link or file dropped on the page must not replace it.
+        .with_navigation_handler(|url| !links::is_web_url(&url) && !url.starts_with("file:"))
         .with_ipc_handler(move |request| {
             let body = request.into_body();
             let _ = proxy.send_event(AppEvent::Page { pane: 0, body });
@@ -212,6 +234,15 @@ mod tests {
         assert_eq!(
             page,
             "<html><head>\n<script>x = \"\\u003c/script>\";</script></head></html>"
+        );
+    }
+
+    #[test]
+    fn vencord_settings_are_restored_as_text() {
+        let script = restore_vencord(r#"{"a":"\");alert(1)//"}"#);
+        assert!(
+            script.ends_with(r#""{\"a\":\"\\\");alert(1)//\"}");"#),
+            "{script}"
         );
     }
 

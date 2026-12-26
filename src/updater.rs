@@ -179,12 +179,13 @@ pub fn spawn_check(data_dir: PathBuf, proxy: EventLoopProxy<AppEvent>) -> Sender
         {
             return;
         }
-        // A failed download keeps the loop waiting, so "Try again" downloads again.
+        // Keeps waiting, so "Try again" works after a failed download or a failed install.
         while answers.recv() == Ok(true) {
             match agent().and_then(|agent| download(&agent, &release, &data_dir)) {
                 Ok(_) => {
-                    let _ = proxy.send_event(AppEvent::UpdateDownloaded);
-                    return;
+                    if proxy.send_event(AppEvent::UpdateDownloaded).is_err() {
+                        return;
+                    }
                 }
                 Err(e) => {
                     if proxy.send_event(AppEvent::UpdateFailed(e)).is_err() {

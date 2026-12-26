@@ -18,7 +18,8 @@ struct Plan {
 
 fn plan(data_dir: &Path) -> Result<Plan, String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
-    let scan = setup::scan_installs(&setup::known_exes(&me))?;
+    let known = setup::known_exes(&me);
+    let scan = setup::scan_installs(&known)?.only_nebula(&known);
 
     let mut plan = Plan::default();
     plan.paths.push(data_dir.join(accounts::FILE_NAME));
@@ -26,9 +27,11 @@ fn plan(data_dir: &Path) -> Result<Plan, String> {
     plan.paths
         .extend(scan.links.iter().map(|link| link.path.clone()));
 
-    let documents = setup::documents_dir();
-    if is_removable_folder(&documents) {
-        plan.dirs.push(documents);
+    // No version kept data in the second folder, so it may belong to another app.
+    for dir in [setup::documents_dir(), setup::default_dir().join("Nebula")] {
+        if is_removable_folder(&dir) {
+            plan.dirs.push(dir);
+        }
     }
 
     let mut exes: Vec<PathBuf> = scan.installs.into_iter().map(|i| i.exe).collect();
@@ -70,8 +73,17 @@ fn is_removable_folder(dir: &Path) -> bool {
     })
 }
 
+/// PowerShell also ends a quoted text at a curly apostrophe, so those are doubled as well.
 fn quote(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', "''"))
+    let mut quoted = String::from("'");
+    for c in path.display().to_string().chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn build_command(paths: &[PathBuf]) -> String {
@@ -86,12 +98,6 @@ fn build_command(paths: &[PathBuf]) -> String {
 pub fn command(data_dir: &Path) -> Result<String, String> {
     let plan = plan(data_dir)?;
     let mut paths = plan.paths;
-    // Nebula's own data folders.
-    for variable in ["APPDATA", "LOCALAPPDATA"] {
-        if let Some(base) = std::env::var_os(variable) {
-            paths.push(PathBuf::from(base).join("Nebula"));
-        }
-    }
     paths.extend(plan.dirs);
     paths.sort();
     paths.dedup();
@@ -121,6 +127,14 @@ mod tests {
             cmd,
             r"Remove-Item -LiteralPath 'C:\Users\O''Neil\AppData\Roaming\Nebula' -Recurse -Force -ErrorAction SilentlyContinue"
         );
+    }
+
+    #[test]
+    fn curly_apostrophes_cannot_end_the_quoted_path() {
+        for c in ['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'] {
+            let path = PathBuf::from(format!(r"C:\O{c}; x"));
+            assert_eq!(quote(&path), format!(r"'C:\O{c}{c}; x'"));
+        }
     }
 
     #[test]

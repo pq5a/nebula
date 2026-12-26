@@ -741,6 +741,8 @@
       clearTimeout(lookupTimer);
       pendingId = "";
       if (!/^\d{15,20}$/.test(id)) return showFoundMessage("A user ID is a number with 15 to 20 digits.");
+      // Discord's IDs are 64-bit numbers.
+      if (BigInt(id) > 18446744073709551615n) return showFoundMessage("No account has that ID.");
       pendingId = id;
       showFoundMessage("Looking…");
       send("lookup:" + id);
@@ -788,7 +790,9 @@
       wallUrl = "";
       if (dataUrl) {
         var parts = dataUrl.split(",");
-        var bytes = Uint8Array.from(atob(parts[1]), function (character) { return character.charCodeAt(0); });
+        var binary = atob(parts[1]);
+        var bytes = new Uint8Array(binary.length);
+        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         wallUrl = URL.createObjectURL(new Blob([bytes], { type: parts[0].slice(5).split(";")[0] }));
       }
       wallImage.style.backgroundImage = wallUrl ? 'url("' + wallUrl + '")' : "";
@@ -962,6 +966,8 @@
       root.style.cursor = "";
       if (!finished.isActive) return;
       hasJustDragged = true;
+      // The click that ends the drag comes at once. Later ones are meant.
+      setTimeout(function () { hasJustDragged = false; }, 0);
 
       // Note where each card is on screen, reorder, then slide it from there to its new spot.
       var before = cards();

@@ -721,6 +721,9 @@
     if (typeof config[id] === "boolean") byId(id).checked = config[id];
   });
   if (config.dir) byId("customDir").placeholder = config.dir;
+  if (config.location) byId("loc").value = config.location;
+  byId("customDir").value = config.customDir || "";
+  byId("customDir").hidden = byId("loc").value !== "custom";
 
   byId("loc").addEventListener("change", function () {
     byId("customDir").hidden = this.value !== "custom";

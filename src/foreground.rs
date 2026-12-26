@@ -15,7 +15,7 @@ mod hook {
             Accessibility::{SetWinEventHook, HWINEVENTHOOK},
             WindowsAndMessaging::{
                 GetForegroundWindow, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND,
-                EVENT_SYSTEM_MINIMIZEEND, WINEVENT_OUTOFCONTEXT,
+                EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_SWITCHSTART, WINEVENT_OUTOFCONTEXT,
             },
         },
     };
@@ -52,23 +52,30 @@ mod hook {
         });
     }
 
-    /// Call once, from the event loop's thread. The hook lives as long as the program.
+    /// Call once, from the event loop's thread. The hooks live as long as the program.
+    /// The events between these two ranges, such as every mouse capture, menu and drag in any
+    /// program, would only wake Nebula for nothing.
     pub fn watch(proxy: EventLoopProxy<AppEvent>) {
         PROXY.set(Some(proxy));
-        // SAFETY: `on_change` matches WINEVENTPROC and is a plain function.
-        let hook = unsafe {
-            SetWinEventHook(
-                EVENT_SYSTEM_FOREGROUND,
-                EVENT_SYSTEM_MINIMIZEEND,
-                ptr::null_mut(),
-                Some(on_change),
-                0,
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            )
-        };
-        if hook.is_null() {
-            eprintln!("could not watch for the foreground window");
+        for (first, last) in [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_SWITCHSTART, EVENT_SYSTEM_MINIMIZEEND),
+        ] {
+            // SAFETY: `on_change` matches WINEVENTPROC and is a plain function.
+            let hook = unsafe {
+                SetWinEventHook(
+                    first,
+                    last,
+                    ptr::null_mut(),
+                    Some(on_change),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+            if hook.is_null() {
+                eprintln!("could not watch for the foreground window");
+            }
         }
     }
 }

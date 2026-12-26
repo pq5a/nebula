@@ -145,8 +145,8 @@ body.nb-cursor-on * {
 }
 
 /* Windows takes the mouse over native drag areas, which would freeze the drawn cursor. */
-body.nb-cursor-on,
-body.nb-cursor-on * {
+body.nb-cursor-on:where(:not([data-nb-probe])),
+body.nb-cursor-on :where(:not([data-nb-probe])) {
   app-region: no-drag !important;
 }
 

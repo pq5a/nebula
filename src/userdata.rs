@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -24,10 +25,28 @@ fn path(data_dir: &Path) -> PathBuf {
     data_dir.join(FILE_NAME)
 }
 
+/// Reads UTF-8 or UTF-16 text. Notepad and PowerShell can save a hand-edited file as either.
+/// Bytes that are neither are replaced, so one bad character cannot lose every setting.
+fn decode(bytes: &[u8]) -> String {
+    let utf16 = |to_unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| to_unit(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    let text = match bytes {
+        [0xff, 0xfe, ..] => utf16(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => utf16(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.trim_start_matches('\u{feff}').to_owned()
+}
+
 fn parse(text: &str) -> BTreeMap<String, String> {
-    // Notepad and PowerShell may start a hand-written file with a byte order mark.
-    text.trim_start_matches('\u{feff}')
-        .lines()
+    text.lines()
         .filter_map(|line| {
             let (key, value) = line.split_once('=')?;
             let key = key.trim();
@@ -51,7 +70,7 @@ fn migrate(data_dir: &Path) -> BTreeMap<String, String> {
         let value = if flag {
             "yes".to_owned()
         } else {
-            clean(&fs::read_to_string(&old).unwrap_or_default())
+            clean(&decode(&fs::read(&old).unwrap_or_default()))
         };
         map.insert(key.to_owned(), value);
         found.push(old);
@@ -65,18 +84,27 @@ fn migrate(data_dir: &Path) -> BTreeMap<String, String> {
 }
 
 fn load(data_dir: &Path) -> io::Result<BTreeMap<String, String>> {
-    match fs::read_to_string(path(data_dir)) {
-        Ok(text) => Ok(parse(&text)),
+    match fs::read(path(data_dir)) {
+        Ok(bytes) => Ok(parse(&decode(&bytes))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(migrate(data_dir)),
         Err(e) => Err(e),
     }
 }
 
+/// Replaces a file in one step. The new contents reach the disk first, so losing power
+/// leaves the old file or the new one, never an empty one.
+pub fn replace_file(file: &Path, staged: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut staged_file = fs::File::create(staged)?;
+    staged_file.write_all(contents)?;
+    staged_file.sync_all()?;
+    drop(staged_file);
+    fs::rename(staged, file)
+}
+
 fn write_all(data_dir: &Path, map: &BTreeMap<String, String>) -> io::Result<()> {
     let text: String = map.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
     let tmp = data_dir.join(format!("{FILE_NAME}.tmp"));
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path(data_dir))
+    replace_file(&path(data_dir), &tmp, text.as_bytes())
 }
 
 fn update(data_dir: &Path, change: impl FnOnce(&mut BTreeMap<String, String>)) -> io::Result<()> {
@@ -142,8 +170,24 @@ mod tests {
 
     #[test]
     fn parse_ignores_a_byte_order_mark() {
-        let map = parse("\u{feff}no-vencord=yes\r\n");
+        let map = parse(&decode("\u{feff}no-vencord=yes\r\n".as_bytes()));
         assert_eq!(map.get("no-vencord").map(String::as_str), Some("yes"));
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_is_read_and_can_be_changed() {
+        let text = "\u{feff}setup-done=yes\r\ntheme=rose\r\n";
+        let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let ansi = b"city=K\xf6ln\nsetup-done=yes\ntheme=rose\n".to_vec();
+        for (name, bytes) in [("le", le), ("be", be), ("ansi", ansi)] {
+            let dir = scratch(name);
+            fs::write(path(&dir), bytes).unwrap();
+            assert_eq!(get(&dir, "setup-done").as_deref(), Some("yes"), "{name}");
+            set(&dir, "glass", "on").unwrap();
+            assert_eq!(get(&dir, "theme").as_deref(), Some("rose"), "{name}");
+            assert!(fs::read_to_string(path(&dir)).is_ok(), "{name}");
+        }
     }
 
     #[test]

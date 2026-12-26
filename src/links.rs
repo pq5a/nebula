@@ -2,6 +2,8 @@
 
 use std::process::Command;
 
+use crate::{pane, setup};
+
 const IN_APP_HOSTS: [&str; 2] = ["discord.com", "discordapp.com"];
 
 fn http_host(url: &str) -> Option<&str> {
@@ -23,6 +25,12 @@ pub fn is_in_app(url: &str) -> bool {
     })
 }
 
+/// Only Discord's own login page may be given a saved password.
+pub fn is_login_page(url: &str) -> bool {
+    url.strip_prefix(pane::LOGIN_URL)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
 pub fn is_web_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
@@ -32,7 +40,7 @@ pub fn open_in_browser(url: &str) {
         return;
     }
     #[cfg(target_os = "windows")]
-    let result = Command::new("rundll32")
+    let result = Command::new(setup::system_exe("rundll32.exe"))
         .arg("url.dll,FileProtocolHandler")
         .arg(url)
         .spawn();
@@ -66,6 +74,20 @@ mod tests {
         assert!(!is_in_app("https://evil.com?discord.com"));
         assert!(!is_in_app("https://user@evil.com/@discord.com"));
         assert!(!is_in_app("about:blank"));
+    }
+
+    #[test]
+    fn passwords_only_go_to_the_login_page() {
+        assert!(is_login_page("https://discord.com/login"));
+        assert!(is_login_page(
+            "https://discord.com/login?redirect_to=%2Fapp"
+        ));
+        assert!(!is_login_page("https://discord.com/loginx"));
+        assert!(!is_login_page("https://discord.com/app"));
+        assert!(!is_login_page("http://discord.com/login"));
+        assert!(!is_login_page("https://cdn.discordapp.com/login"));
+        assert!(!is_login_page("https://discord.com.evil.net/login"));
+        assert!(!is_login_page("about:blank"));
     }
 
     #[test]

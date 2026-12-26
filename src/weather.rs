@@ -94,11 +94,12 @@ fn fetch(place: Option<&Place>) -> Result<String, String> {
 
 enum Command {
     Show(bool),
-    Place(Option<Place>),
+    Place(Option<Place>, u32),
 }
 
 fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopProxy<AppEvent>) {
     let mut is_visible = true;
+    let mut choice = 0;
     let mut next_fetch = Instant::now();
     loop {
         if is_visible && Instant::now() >= next_fetch {
@@ -111,7 +112,10 @@ fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopPr
                 }
             };
             next_fetch = Instant::now() + wait;
-            if proxy.send_event(AppEvent::Weather(report)).is_err() {
+            if proxy
+                .send_event(AppEvent::Weather { report, choice })
+                .is_err()
+            {
                 return;
             }
         }
@@ -124,8 +128,9 @@ fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopPr
         };
         match update {
             Ok(Command::Show(visible)) => is_visible = visible,
-            Ok(Command::Place(chosen)) => {
+            Ok(Command::Place(chosen, number)) => {
                 place = chosen;
+                choice = number;
                 next_fetch = Instant::now();
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -138,6 +143,8 @@ fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopPr
 pub struct Weather {
     commands: Option<Sender<Command>>,
     place: Option<Place>,
+    /// Counts the places chosen since the thread started.
+    choice: u32,
 }
 
 impl Weather {
@@ -145,6 +152,7 @@ impl Weather {
         Self {
             commands: None,
             place,
+            choice: 0,
         }
     }
 
@@ -152,8 +160,14 @@ impl Weather {
     pub fn set_place(&mut self, place: Option<Place>) {
         self.place = place.clone();
         if let Some(sender) = &self.commands {
-            let _ = sender.send(Command::Place(place));
+            self.choice = self.choice.wrapping_add(1);
+            let _ = sender.send(Command::Place(place, self.choice));
         }
+    }
+
+    /// Whether a report is for the place chosen now, not one that was still being fetched.
+    pub fn is_current(&self, choice: u32) -> bool {
+        choice == self.choice
     }
 
     pub fn set_visible(&mut self, is_visible: bool, proxy: &EventLoopProxy<AppEvent>) {

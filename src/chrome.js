@@ -8,6 +8,9 @@
   if (host !== "discord.com" && !host.endsWith(".discord.com")) return;
   if (window.top !== window || window.__nebulaChrome) return;
   window.__nebulaChrome = true;
+  // Discord removes `localStorage` from the page later on.
+  var storage = null;
+  try { storage = window.localStorage; } catch (error) { storage = null; }
 
   // ---------------------------------------------------------------- constants
 
@@ -71,6 +74,7 @@
   var MIN_SYMBOL_CONTRAST = 3;
   var PLACE_SEARCH_DELAY_MS = 250;
   var THROTTLED_FRAME_MS = 100;
+  var IDLE_CHECK_MS = 1000;
   var PROFILE_POLL_MS = 3000;
   var DISCORD_EPOCH_MS = 1420070400000n;
   // Searching all of Discord's code takes a moment, so a failed search waits before the next.
@@ -179,7 +183,19 @@
   // CSS animations never ask for frames, so they are paused and moved on by hand instead.
   var heldAnimations = new Set();
   var stepTimer = 0;
+  var stepPace = 0;
   var lastStepAt = 0;
+
+  function setStepPace(pace) {
+    if (pace === stepPace) return;
+    clearInterval(stepTimer);
+    stepPace = pace;
+    stepTimer = pace ? setInterval(stepAnimations, pace) : 0;
+  }
+
+  function wakeStepping() {
+    if (stepPace === IDLE_CHECK_MS) stepAnimations();
+  }
 
   function stepAnimations() {
     var now = performance.now();
@@ -207,6 +223,8 @@
       animation.pause();
       heldAnimations.add(animation);
     });
+    // With nothing to move on, the events below bring the quick timer back.
+    setStepPace(heldAnimations.size ? THROTTLED_FRAME_MS : IDLE_CHECK_MS);
   }
 
   function releaseAnimations() {
@@ -221,12 +239,15 @@
     if (shouldSlow === isSlowed) return;
     isSlowed = shouldSlow;
     if (ambientLayer) ambientLayer.classList.toggle("nb-idle", isSlowed);
+    ["animationstart", "transitionrun"].forEach(function (type) {
+      if (isSlowed) window.addEventListener(type, wakeStepping, true);
+      else window.removeEventListener(type, wakeStepping, true);
+    });
     if (isSlowed) {
       lastStepAt = performance.now();
-      stepTimer = setInterval(stepAnimations, THROTTLED_FRAME_MS);
       stepAnimations();
     } else {
-      clearInterval(stepTimer);
+      setStepPace(0);
       releaseAnimations();
       // Runs even when nothing waits, as it also clears the timer for the next slowdown.
       clearTimeout(frameTimer);
@@ -318,7 +339,7 @@
   var UNPARSED_SENTINEL = "#010203";
 
   // Any CSS colour to [red, green, blue, alpha], or null if it is not a colour.
-  function parseColor(value) {
+  function readColor(value) {
     colorParser.fillStyle = UNPARSED_SENTINEL;
     colorParser.fillStyle = value;
     var normalized = colorParser.fillStyle;
@@ -334,6 +355,17 @@
     }
     if (normalized.indexOf("color(") === 0) return [numbers[0] * 255, numbers[1] * 255, numbers[2] * 255, alpha];
     return [numbers[0], numbers[1], numbers[2], alpha];
+  }
+
+  var parsedColors = new Map();
+
+  function parseColor(value) {
+    var color = parsedColors.get(value);
+    if (color === undefined) {
+      if (parsedColors.size > 4000) parsedColors.clear();
+      parsedColors.set(value, color = readColor(value));
+    }
+    return color;
   }
 
   // ---------------------------------------------------------------- themes
@@ -398,6 +430,79 @@
   var nestedNames = "";
   var styleObserver = null;
 
+  // Palettes already read, by everything about the page that decides them.
+  var knownPalettes = new Map();
+  // Discord's stylesheets, and whether each one can set colours on the root element.
+  var knownSheets = null;
+  var PAGE_QUERIES = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)", "(forced-colors: active)",
+    "(prefers-reduced-motion: reduce)"].map(function (query) { return window.matchMedia(query); });
+
+  function setsRootVariables(rules) {
+    return Array.prototype.some.call(rules, function (rule) {
+      if (rule instanceof CSSStyleRule) {
+        var isOnRoot = true;
+        try { isOnRoot = rootElement.matches(rule.selectorText); } catch (error) { /* assume it is */ }
+        if (!isOnRoot) return false;
+        return (rule.cssRules && rule.cssRules.length > 0) || Array.prototype.some.call(rule.style, function (name) {
+          return name === "color-scheme" || (name.indexOf("--") === 0 && name.indexOf("--nb-") !== 0);
+        });
+      }
+      if (rule instanceof CSSKeyframesRule || rule instanceof CSSFontFaceRule) return false;
+      if (rule.cssRules) return setsRootVariables(rule.cssRules);
+      return true;
+    });
+  }
+
+  function describeSheet(sheet, previous) {
+    var rules = null;
+    try { rules = sheet.cssRules; } catch (error) { /* another site's sheet cannot be read */ }
+    var mark = (rules ? rules.length : -1) + "|" + sheet.disabled + "|" + sheet.media.mediaText;
+    if (previous && previous.mark === mark) return previous;
+    // The first sheets are covered by the first read, so they are not looked through.
+    return {
+      mark: mark,
+      setsColors: !knownSheets || !rules || setsRootVariables(rules),
+      // An import can finish loading later without the sheet itself changing.
+      hasImport: !!rules && Array.prototype.some.call([0, 1, 2, 3], function (i) { return rules[i] instanceof CSSImportRule; })
+    };
+  }
+
+  // "same", "other" when sheets changed without touching the colours now, or "colors".
+  function compareSheets() {
+    var before = knownSheets || new Map();
+    var now = new Map();
+    var change = "same";
+    Array.from(document.styleSheets).concat(Array.from(document.adoptedStyleSheets)).forEach(function (sheet) {
+      if (sheet.ownerNode && /^nb-/.test(sheet.ownerNode.id)) return;
+      var old = before.get(sheet);
+      var entry = describeSheet(sheet, old);
+      now.set(sheet, entry);
+      if (entry.hasImport || (entry !== old && (entry.setsColors || (old && old.setsColors)))) change = "colors";
+      else if (entry !== old && change === "same") change = "other";
+    });
+    before.forEach(function (entry, sheet) {
+      if (!now.has(sheet) && entry.setsColors) change = "colors";
+    });
+    knownSheets = now;
+    return change;
+  }
+
+  // Everything but the stylesheets that Discord's colours depend on. Nebula's own marks do not count.
+  function pageState() {
+    var parts = [window.innerWidth, window.innerHeight, window.devicePixelRatio];
+    PAGE_QUERIES.forEach(function (query) { parts.push(query.matches); });
+    parts.push(Array.from(rootElement.classList).filter(function (name) { return name.indexOf("nb-") !== 0; }).sort().join(" "));
+    Array.from(rootElement.attributes).forEach(function (attribute) {
+      if (["class", "style", "data-nb-theme"].indexOf(attribute.name) < 0) parts.push(attribute.name + "=" + attribute.value);
+    });
+    var style = rootElement.style;
+    for (var i = 0; i < style.length; i++) {
+      if (style[i] in appliedColors || style[i].indexOf("--nb-") === 0) continue;
+      parts.push(style[i] + ":" + style.getPropertyValue(style[i]));
+    }
+    return parts.join("\n");
+  }
+
   function readOriginalColors() {
     Object.keys(appliedColors).forEach(function (name) { rootElement.style.removeProperty(name); });
     appliedColors = {};
@@ -409,6 +514,21 @@
       var color = parseColor(computed.getPropertyValue(name));
       if (color) originalColors[name] = color;
     }
+  }
+
+  // Reading Discord's colours restyles the whole page twice, so it only happens when they can differ.
+  function refreshOriginalColors() {
+    var change = compareSheets();
+    var state = pageState();
+    var known = change === "colors" ? null : knownPalettes.get(state);
+    // A new sheet that leaves this state alone may still set colours in another one.
+    if (change !== "same" || knownPalettes.size > 8) knownPalettes.clear();
+    if (known) {
+      originalColors = known;
+    } else {
+      readOriginalColors();
+    }
+    knownPalettes.set(state, originalColors);
   }
 
   function originalLightness(name, fallback) {
@@ -459,47 +579,80 @@
     return settings.glass ? GLASS_ALPHA : 1;
   }
 
-  function recolor(theme) {
+  // What every variable should be, worked out once per palette, theme and look.
+  var plan = { colors: null, look: "", wanted: {} };
+  var settledStyle = "";
+
+  function planColors(theme) {
     var mapping = themeMapping(theme);
     var raised = mapping.neutral(originalLightness("--background-surface-highest", 18.4));
     var surfaceLuminance = Math.max(relativeLuminance(raised[0], raised[1], raised[2]), hasWall ? WALL_LUMINANCE : 0);
     var accentLuminance = relativeLuminance.apply(null, hexToHsl(theme.accent));
     var needsDarkText = contrastRatio(accentLuminance, 1) < contrastRatio(accentLuminance, 0);
-    var next = {};
-    Object.keys(originalColors).forEach(function (name) {
-      var color = originalColors[name];
+
+    function mapColor(color) {
       var hsl = rgbToHsl(color[0], color[1], color[2]);
       var saturation = hsl[1];
       var lightness = hsl[2];
       var mapped;
-      if (ON_ACCENT.test(name)) {
-        mapped = needsDarkText ? [theme.hue, 40, 6] : [0, 0, 100];
-      } else if (saturation > 30 && hsl[0] >= 170 && hsl[0] <= 300) {
+      if (saturation > 30 && hsl[0] >= 170 && hsl[0] <= 300) {
         // Blue, violet and pink accents follow the theme. Status colours keep their meaning.
         mapped = mapping.accent(lightness);
       } else if (saturation <= 30) {
         mapped = mapping.neutral(lightness);
       } else {
-        return;
+        return "";
       }
-      if (lightness > 50 && !ON_ACCENT.test(name)) {
+      if (lightness > 50) {
         while (mapped[2] < 100 && contrastRatio(relativeLuminance(mapped[0], mapped[1], mapped[2]), surfaceLuminance) < 4.5) {
           mapped[2] = Math.min(100, mapped[2] + 0.5);
         }
       }
+      return mapped[0] + " " + mapped[1] + "% " + mapped[2] + "%";
+    }
+
+    var onAccent = needsDarkText ? theme.hue + " 40% 6%" : "0 0% 100%";
+    // parseColor returns the same array for the same text, so repeated colours are mapped once.
+    var mappedColors = new Map();
+    var wanted = {};
+    Object.keys(originalColors).forEach(function (name) {
+      var color = originalColors[name];
+      var mapped = onAccent;
+      if (!ON_ACCENT.test(name)) {
+        mapped = mappedColors.get(color);
+        if (mapped === undefined) mappedColors.set(color, mapped = mapColor(color));
+        if (!mapped) return;
+      }
       var alpha = color[3] >= 0.99 && GLASS_SURFACE.test(name) ? surfaceAlpha(name) : color[3];
-      var wanted = "hsl(" + mapped[0] + " " + mapped[1] + "% " + mapped[2] + "% / " + alpha + ")";
+      wanted[name] = "hsl(" + mapped + " / " + alpha + ")";
+    });
+    return wanted;
+  }
+
+  function recolor(theme) {
+    var look = [theme.bg, theme.panel, theme.accent, theme.hue, theme.tint, hasWall, settings.glass].join();
+    var isPlanned = plan.colors === originalColors && plan.look === look;
+    var style = rootElement.style;
+    if (isPlanned && style.cssText === settledStyle) return;
+    if (!isPlanned) plan = { colors: originalColors, look: look, wanted: planColors(theme) };
+    var next = {};
+    Object.keys(plan.wanted).forEach(function (name) {
+      var wanted = plan.wanted[name];
       var previous = appliedColors[name];
-      var isIntact = previous &&
-        rootElement.style.getPropertyValue(name) === previous.shown &&
-        rootElement.style.getPropertyPriority(name) === "important";
-      if (!isIntact || previous.wanted !== wanted) rootElement.style.setProperty(name, wanted, "important");
-      next[name] = { wanted: wanted, shown: rootElement.style.getPropertyValue(name) };
+      var isIntact = previous && previous.wanted === wanted &&
+        style.getPropertyValue(name) === previous.shown && style.getPropertyPriority(name) === "important";
+      if (isIntact) {
+        next[name] = previous;
+        return;
+      }
+      style.setProperty(name, wanted, "important");
+      next[name] = { wanted: wanted, shown: style.getPropertyValue(name) };
     });
     Object.keys(appliedColors).forEach(function (name) {
-      if (!(name in next)) rootElement.style.removeProperty(name);
+      if (!(name in next)) style.removeProperty(name);
     });
     appliedColors = next;
+    settledStyle = style.cssText;
     themeNestedSections(Object.keys(next));
   }
 
@@ -515,7 +668,7 @@
 
   // `rescan` re-reads Discord's palette, for when its stylesheets changed.
   function retheme(rescan) {
-    if (rescan) readOriginalColors();
+    if (rescan) refreshOriginalColors();
     recolor(currentTheme);
     if (styleObserver) styleObserver.takeRecords();
     sendPalette();
@@ -597,15 +750,18 @@
     markSelected(cursorPicker, ".nb-cur", cursor.id);
   }
 
-  // Asks what the element would be without Nebula's override.
+  // Asks what the element would be without Nebula's override. Only the elements asked about
+  // are let out of it, as lifting it from the whole page would restyle everything.
   function isNativeDragArea(element) {
     if (element.closest("button, a, input, textarea, [role=button], [contenteditable]")) return false;
-    document.body.classList.remove("nb-cursor-on");
+    var path = [];
+    for (var node = element; node; node = node.parentElement) path.push(node);
+    path.forEach(function (item) { item.setAttribute("data-nb-probe", ""); });
     var region = "none";
-    for (var node = element; node && region === "none"; node = node.parentElement) {
-      region = getComputedStyle(node).getPropertyValue("app-region") || "none";
+    for (var i = 0; i < path.length && region === "none"; i++) {
+      region = getComputedStyle(path[i]).getPropertyValue("app-region") || "none";
     }
-    document.body.classList.add("nb-cursor-on");
+    path.forEach(function (item) { item.removeAttribute("data-nb-probe"); });
     return region === "drag";
   }
 
@@ -893,8 +1049,13 @@
     return profile;
   }
 
+  // The dock shows the first client's user, so the second one has nothing to report.
+  function wantsProfile() {
+    return settings.dock && !window.__nebulaIsSplit;
+  }
+
   function reportProfile() {
-    if (!settings.dock) return;
+    if (!wantsProfile()) return;
     var profile = readProfile();
     if (!profile) return;
     var json = JSON.stringify(profile);
@@ -940,9 +1101,9 @@
   };
 
   function syncProfileTimer() {
-    if (settings.dock && !profileTimer) {
+    if (wantsProfile() && !profileTimer) {
       profileTimer = setInterval(reportProfile, PROFILE_POLL_MS);
-    } else if (!settings.dock && profileTimer) {
+    } else if (!wantsProfile() && profileTimer) {
       clearInterval(profileTimer);
       profileTimer = 0;
     }
@@ -985,10 +1146,13 @@
         if (!popover.contains(event.target)) popover.close();
       });
     });
-    document.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape") return;
+    // Escape would otherwise also reach Discord, which marks the open channel as read.
+    window.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || !popovers.some(function (popover) { return popover.isOpen(); })) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
       popovers.forEach(function (popover) { popover.close(); });
-    });
+    }, true);
   }
 
   // ---------------------------------------------------------------- settings menu
@@ -1335,6 +1499,8 @@
 
     function showDefaults() {
       hasResults = false;
+      // Enter picks from search results only, never the default at the top.
+      isListCurrent = false;
       list.textContent = "";
       addOption(null, options.automatic, options.automaticDetail, "");
       if (settings[options.setting]) addPlace(settings[options.setting]);
@@ -1554,17 +1720,11 @@
     menuPanel.addEventListener("mousedown", function (event) {
       if (event.target === menuPanel) menuPopover.close();
     });
-    // Escape would otherwise also reach Discord, which marks the open channel as read.
-    window.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape" || !menuPopover.isOpen()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      menuPopover.close();
-    }, true);
-
     menuPopover = createPopover(menuPanel, trigger, {
       onOpen: function () {
         syncMe();
+        // The other client may have changed the accounts, which decides what Export asks.
+        send(JSON.stringify({ op: "list" }));
         setDiscordInert(true);
         inMenu(".nb-win").focus({ preventScroll: true });
       },
@@ -1697,8 +1857,13 @@
       if (!button) return;
       if (button.classList.contains("nb-acc-save")) return saveAccount();
       if (!button.dataset.id) return;
-      if (button.dataset.op === "switch") popover.close();
-      send(JSON.stringify({ op: button.dataset.op, id: button.dataset.id }));
+      var request = { op: button.dataset.op, id: button.dataset.id };
+      if (request.op === "switch") {
+        popover.close();
+        // Signing out clears Vencord's settings, so Nebula puts them back.
+        request.vencord = storage && storage.getItem("VencordSettings");
+      }
+      send(JSON.stringify(request));
     });
     panel.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && event.target.tagName === "INPUT") saveAccount();
@@ -1713,7 +1878,7 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  window.__nebulaFill = function (credentials) {
+  function fillLogin(credentials) {
     var attempts = 0;
     function findOutsideNebula(selector) {
       var matches = document.querySelectorAll(selector);
@@ -1737,7 +1902,9 @@
       var submit = form.querySelector('button[type="submit"]');
       if (submit) setTimeout(function () { submit.click(); }, 150);
     }, 250);
-  };
+  }
+  // Read-only, so no other script can take its place and receive the password.
+  Object.defineProperty(window, "__nebulaFill", { value: fillLogin });
 
   // ---------------------------------------------------------------- update prompt
 
@@ -1918,6 +2085,10 @@
       });
       if (addedStylesheet) queueRescan();
     }).observe(document.head, { childList: true });
+    // A linked stylesheet only has its colours once it has loaded.
+    document.head.addEventListener("load", function (event) {
+      if (event.target.nodeName === "LINK" && event.target.sheet) queueRescan();
+    }, true);
   }
 
   function build() {

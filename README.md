@@ -137,12 +137,15 @@ The hash must match the one listed for that release.
   dropdown of saved accounts. To add one, enter a name, email and password and press
   Save. To switch, click the account: Nebula signs out the current session and opens
   Discord's login page with that email and password filled in, then submits the form.
+  Signing out clears that client's browser data. Vencord's settings are put back, but not
+  its custom CSS or data kept by some plugins.
   Discord performs the login itself, so any captcha or 2FA prompt still appears
   and must be completed by hand.
 - Saved accounts are kept in `%APPDATA%\Nebula\accounts.dat`, encrypted with Windows
-  DPAPI so only your Windows user can read them. Passwords are never sent back to
-  the page. Anyone with access to your Windows account can decrypt them, so only
-  save accounts you control.
+  DPAPI so only your Windows user can read them. The account list never includes
+  passwords. When you switch, that account's email and password go only to Discord's own
+  login page, where Vencord and its plugins also run. Anyone with access to your Windows
+  account can decrypt them, so only save accounts you control.
 - The chosen theme and the custom theme's two colors are saved in
   `%APPDATA%\Nebula\user-data.txt`, one `key=value` line each (with the other settings:
   cursor, dock, glass, low-power mode and setup progress). Older versions kept these in

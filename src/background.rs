@@ -1,7 +1,11 @@
 //! The picture behind Discord. The page shrinks and encodes it, so it is kept as the data URL
 //! the page made and handed back unchanged.
 
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
 
 use crate::userdata;
 
@@ -11,6 +15,13 @@ const PREFIXES: [&str; 2] = ["data:image/webp;base64,", "data:image/jpeg;base64,
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// CSS pixels.
 const MAX_BLUR: u32 = 40;
+
+/// A picture is read on another thread, which must not meet one being replaced.
+static FILE: Mutex<()> = Mutex::new(());
+
+fn lock() -> MutexGuard<'static, ()> {
+    FILE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn is_image(data_url: &str) -> bool {
     data_url.len() <= MAX_BYTES
@@ -30,7 +41,10 @@ pub fn exists(data_dir: &Path) -> bool {
 }
 
 pub fn load(data_dir: &Path) -> Option<String> {
-    let text = fs::read_to_string(data_dir.join(FILE_NAME)).ok()?;
+    let text = {
+        let _guard = lock();
+        fs::read_to_string(data_dir.join(FILE_NAME)).ok()?
+    };
     is_image(&text).then_some(text)
 }
 
@@ -38,6 +52,7 @@ pub fn save(data_dir: &Path, data_url: &str) -> Result<(), String> {
     if !is_image(data_url) {
         return Err("That picture could not be used.".into());
     }
+    let _guard = lock();
     let staged = data_dir.join(format!("{FILE_NAME}.tmp"));
     fs::write(&staged, data_url)
         .and_then(|()| fs::rename(&staged, data_dir.join(FILE_NAME)))
@@ -45,6 +60,7 @@ pub fn save(data_dir: &Path, data_url: &str) -> Result<(), String> {
 }
 
 pub fn remove(data_dir: &Path) -> io::Result<()> {
+    let _guard = lock();
     match fs::remove_file(data_dir.join(FILE_NAME)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
