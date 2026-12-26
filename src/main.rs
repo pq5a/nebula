@@ -6,12 +6,14 @@ use tao::{event_loop::EventLoopBuilder, window::Icon};
 
 mod accounts;
 mod app;
+mod background;
 mod backup;
 mod dialogs;
 mod dock;
 mod flavor;
 mod foreground;
 mod links;
+mod lookup;
 mod message;
 mod pane;
 mod places;

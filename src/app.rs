@@ -14,14 +14,15 @@ use tao::{
     event_loop::{ControlFlow, EventLoop, EventLoopProxy},
     window::{Icon, Window, WindowBuilder},
 };
-use wry::{WebContext, WebView, RGBA};
+use wry::{Rect, WebContext, WebView, RGBA};
 
 use crate::{
-    accounts,
+    accounts, background,
     backup::{self, Backup},
     dialogs,
     dock::{self, Dock},
     flavor, foreground,
+    lookup::{self, Avatar},
     message::{PageMessage, WindowCommand},
     pane,
     places::{self, Place},
@@ -38,6 +39,8 @@ const EXPORT_NAME: &str = "nebula-export.json";
 /// A second client that was just closed holds its profile for a moment, so opening it is retried.
 const SPLIT_RETRY_DELAY: Duration = Duration::from_millis(150);
 const SPLIT_RETRIES: u32 = 20;
+/// Switching away briefly should not cost anything on the way back.
+const LOW_MEMORY_DELAY: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -49,6 +52,15 @@ pub enum AppEvent {
     DockReady,
     Weather(String),
     ForegroundChanged,
+    /// Nebula has been in the background for a while since switch number `switch`.
+    StillInBackground {
+        switch: u32,
+    },
+    /// A user ID typed into the dock.
+    Lookup(String),
+    SaveAvatar(Avatar),
+    /// `false` means the user closed the dialog.
+    AvatarSaved(Result<bool, String>),
     /// The JSON answer to a place search.
     PlacesFound {
         pane: usize,
@@ -96,6 +108,9 @@ pub struct App {
     weather: Weather,
     scripts: Vec<String>,
     is_foreground: bool,
+    /// Counts every switch to or from Nebula, so a late timer can tell it is out of date.
+    foreground_switches: u32,
+    has_background: bool,
     pending_backup: Option<Backup>,
     is_maximized: bool,
 
@@ -189,6 +204,8 @@ impl App {
                 bounds,
             )?
         };
+        let old_profile_dir = data_dir.clone();
+        thread::spawn(move || dock::remove_old_profile(&old_profile_dir));
 
         updater::remove_leftover();
         let update_answers = updater::spawn_check(data_dir.clone(), proxy.clone());
@@ -204,6 +221,8 @@ impl App {
             weather: Weather::new(places::saved(&data_dir, places::WEATHER_KEY)),
             scripts,
             is_foreground: true,
+            foreground_switches: 0,
+            has_background: background::exists(&data_dir),
             pending_backup: None,
             is_maximized: false,
             dock_profile: None,
@@ -261,6 +280,53 @@ impl App {
         if let Some(dock) = &self.dock {
             let _ = dock.view.set_bounds(pane::dock_rect(&self.window));
         }
+        self.send_spans();
+    }
+
+    /// Tells every view which part of the window it covers, so one picture runs across them all.
+    fn send_spans(&self) {
+        if !self.has_background {
+            return;
+        }
+        let scale = self.window.scale_factor();
+        let width = f64::from(self.window.inner_size().width) / scale;
+        let span = |bounds: &Rect| {
+            let x = bounds.position.to_logical::<f64>(scale).x;
+            json!({ "x": x, "width": width }).to_string()
+        };
+        let bounds = pane::rects(&self.window, self.dock.is_some(), self.panes.len());
+        for (pane, bounds) in bounds.iter().enumerate() {
+            self.call_page(pane, "__nebulaSpan", &span(bounds));
+        }
+        if let Some(dock) = &self.dock {
+            dock.call("__nebulaSpan", &span(&pane::dock_rect(&self.window)));
+        }
+    }
+
+    /// Shows the saved picture, or none, in one pane.
+    fn send_background(&self, pane: usize) {
+        let image = background::load(&self.data_dir);
+        self.call_page(pane, "__nebulaBackground", &json!(image).to_string());
+    }
+
+    fn send_dock_background(&self) {
+        if let Some(dock) = &self.dock {
+            let image = background::load(&self.data_dir);
+            dock.call(
+                "__nebulaBlur",
+                &background::blur(&self.data_dir).to_string(),
+            );
+            dock.call("__nebulaBackground", &json!(image).to_string());
+        }
+    }
+
+    fn on_background_changed(&mut self) {
+        self.has_background = background::exists(&self.data_dir);
+        for pane in 0..self.panes.len() {
+            self.send_background(pane);
+        }
+        self.send_dock_background();
+        self.send_spans();
     }
 
     fn on_resized(&mut self) {
@@ -301,6 +367,23 @@ impl App {
                 self.dock_weather = Some(report);
             }
             AppEvent::ForegroundChanged => self.on_foreground_changed(),
+            AppEvent::StillInBackground { switch } => {
+                if !self.is_foreground && switch == self.foreground_switches {
+                    self.set_low_memory(true);
+                }
+            }
+            AppEvent::Lookup(id) => self.call_page(0, "__nebulaLookup", &js_string(&id)),
+            AppEvent::SaveAvatar(avatar) => self.save_avatar(avatar),
+            AppEvent::AvatarSaved(result) => {
+                let status = match result {
+                    Ok(true) => json!({ "done": "Saved" }),
+                    Ok(false) => json!({}),
+                    Err(e) => json!({ "error": e }),
+                };
+                if let Some(dock) = &self.dock {
+                    dock.call("__nebulaAvatarSaved", &status.to_string());
+                }
+            }
             AppEvent::PlacesFound { pane, answer } => {
                 self.call_page(pane, "__nebulaPlaces", &answer)
             }
@@ -438,6 +521,53 @@ impl App {
                 }
             }
             PageMessage::Dock(is_on) => self.set_dock(pane, is_on),
+            PageMessage::HiddenWidgets(list) => {
+                if let Some(hidden) = dock::parse_hidden(list) {
+                    report(
+                        "the widgets",
+                        userdata::set(data_dir, dock::HIDDEN_KEY, &hidden.join(",")),
+                    );
+                    if let Some(dock) = &self.dock {
+                        dock.call("__nebulaSetHidden", &json!(hidden).to_string());
+                    }
+                    self.sync_weather();
+                    self.sync_other_panes(pane);
+                }
+            }
+            PageMessage::BackgroundGet => {
+                if self.has_background {
+                    self.send_background(pane);
+                    self.send_spans();
+                }
+            }
+            PageMessage::BackgroundSet(image) => match background::save(data_dir, image) {
+                Ok(()) => self.on_background_changed(),
+                Err(e) => self.call_page(pane, "__nebulaBackgroundError", &js_string(&e)),
+            },
+            PageMessage::BackgroundClear => {
+                report("the background", background::remove(data_dir));
+                self.on_background_changed();
+            }
+            PageMessage::BackgroundBlur(text) => {
+                if let Some(blur) = background::parse_blur(text) {
+                    let blur = blur.to_string();
+                    report(
+                        "the background blur",
+                        userdata::set(data_dir, background::BLUR_KEY, &blur),
+                    );
+                    if let Some(dock) = &self.dock {
+                        dock.call("__nebulaBlur", &blur);
+                    }
+                    self.sync_other_panes(pane);
+                }
+            }
+            PageMessage::LookupResult(json) => {
+                if let (0, Some(dock), Some(result)) =
+                    (pane, &self.dock, lookup::clean_result(json))
+                {
+                    dock.call("__nebulaLookupResult", &result);
+                }
+            }
             PageMessage::PlaceSearch(request) => {
                 let request = request.to_owned();
                 let proxy = self.proxy.clone();
@@ -546,10 +676,51 @@ impl App {
             return;
         }
         self.is_foreground = is_foreground;
+        self.foreground_switches = self.foreground_switches.wrapping_add(1);
+        if is_foreground {
+            self.set_low_memory(false);
+        } else {
+            let switch = self.foreground_switches;
+            let proxy = self.proxy.clone();
+            thread::spawn(move || {
+                thread::sleep(LOW_MEMORY_DELAY);
+                let _ = proxy.send_event(AppEvent::StillInBackground { switch });
+            });
+        }
         for pane in 0..self.panes.len() {
             self.send_foreground(pane);
         }
         self.send_dock_idle();
+    }
+
+    fn set_low_memory(&self, is_low: bool) {
+        let dock_view = self.dock.as_ref().map(|dock| &dock.view);
+        for view in self.panes.iter().chain(dock_view) {
+            pane::set_low_memory(view, is_low);
+        }
+    }
+
+    /// Weather is only fetched while its card can be seen.
+    fn sync_weather(&mut self) {
+        let is_visible =
+            self.dock.is_some() && !dock::hidden(&self.data_dir).contains(&dock::WEATHER_CARD);
+        self.weather.set_visible(is_visible, &self.proxy);
+    }
+
+    fn save_avatar(&self, avatar: Avatar) {
+        let owner = self.window_handle();
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let kind = dialogs::FileKind {
+                name: "Picture",
+                extension: avatar.extension(),
+            };
+            let result = match dialogs::save_file(owner, kind, &avatar.file_name()) {
+                Some(file) => avatar.download(&file).map(|()| true),
+                None => Ok(false),
+            };
+            let _ = proxy.send_event(AppEvent::AvatarSaved(result));
+        });
     }
 
     fn use_weather_place(&mut self, place: Option<Place>) {
@@ -576,7 +747,7 @@ impl App {
         let accounts = self.saved_accounts.clone();
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let result = match dialogs::save_file(owner, EXPORT_NAME) {
+            let result = match dialogs::save_file(owner, dialogs::EXPORT, EXPORT_NAME) {
                 Some(file) => backup::export(&data_dir, &file, &accounts, &password).map(|()| true),
                 None => Ok(false),
             };
@@ -588,7 +759,7 @@ impl App {
         let owner = self.window_handle();
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let result = dialogs::open_file(owner)
+            let result = dialogs::open_file(owner, dialogs::EXPORT)
                 .map(|file| backup::read(&file))
                 .transpose();
             let _ = proxy.send_event(AppEvent::BackupRead { pane, result });
@@ -694,9 +865,7 @@ impl App {
                 Err(e) => eprintln!("could not open the dock: {e}"),
             }
         }
-        if self.dock.is_some() {
-            self.weather.set_visible(true, &self.proxy);
-        }
+        self.sync_weather();
         self.layout();
     }
 
@@ -712,7 +881,7 @@ impl App {
 
     pub fn close_dock(&mut self) {
         self.dock = None;
-        self.weather.set_visible(false, &self.proxy);
+        self.sync_weather();
         self.layout();
     }
 
@@ -728,6 +897,8 @@ impl App {
                 dock.call(function, value);
             }
         }
+        self.send_dock_background();
+        self.send_spans();
         self.send_dock_idle();
     }
 

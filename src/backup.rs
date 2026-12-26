@@ -15,7 +15,7 @@ use sha2::Sha256;
 
 use crate::{
     accounts::{self, Account},
-    dock,
+    background, dock,
     places::{self, Place},
     prefs, themes, userdata,
 };
@@ -28,7 +28,7 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 type Settings = BTreeMap<String, String>;
 
 /// Every setting that belongs in a backup. `setup-done` is about this PC, so it stays out.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 13] = [
     "theme",
     "custom-theme",
     "throttle",
@@ -37,6 +37,8 @@ const KEYS: [&str; 11] = [
     "home-color",
     "dock",
     "dock-order",
+    dock::HIDDEN_KEY,
+    background::BLUR_KEY,
     "no-vencord",
     places::WEATHER_KEY,
     places::CLOCK_KEY,
@@ -63,6 +65,8 @@ fn is_valid(key: &str, value: &str) -> bool {
         "cursor" => prefs::known_cursor(value).is_some(),
         "home-color" => prefs::known_home_color(value).is_some(),
         "dock-order" => dock::parse_order(value).is_some(),
+        dock::HIDDEN_KEY => dock::parse_hidden(value).is_some(),
+        background::BLUR_KEY => background::parse_blur(value).is_some(),
         "no-vencord" => value == "yes",
         places::WEATHER_KEY | places::CLOCK_KEY => Place::parse(value).is_some(),
         _ => false,

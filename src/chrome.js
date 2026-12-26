@@ -1,5 +1,5 @@
 // Nebula's in-page UI: title bar, settings and account menus, theming, cursor,
-// update prompt and the profile feed for the right dock.
+// update prompt, background picture, and the profile and user lookup for the right dock.
 // Nebula defines `window.__nebulaPrefs` and `window.__nebulaStyle` before this runs.
 (function () {
   "use strict";
@@ -55,6 +55,11 @@
     clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.5"/></svg>',
     search: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.4 13.4"/></svg>',
     chevron: '<svg viewBox="0 0 16 16"><path d="M4.5 6.2 8 9.7l3.5-3.5"/></svg>',
+    theme: '<svg viewBox="0 0 16 16"><path d="M8 2.2a5.8 5.8 0 1 0 0 11.6c1 0 1.4-.7 1.1-1.5-.4-1.1.3-2 1.4-2h1.2c1.3 0 2.1-.9 2.1-2.2C13.8 4.7 11.2 2.2 8 2.2z"/><path d="M5.2 7.5h.01M7.3 5.1h.01M10.3 5.6h.01"/></svg>',
+    look: '<svg viewBox="0 0 16 16"><rect x="2.2" y="3" width="11.6" height="10" rx="2"/><path d="m2.6 11.2 3-3 2.6 2.6 2-2 3.2 3"/><circle cx="10.6" cy="6" r=".9"/></svg>',
+    widgets: '<svg viewBox="0 0 16 16"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.2"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1.2"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1.2"/><rect x="9" y="9" width="4.6" height="4.6" rx="1.2"/></svg>',
+    power: '<svg viewBox="0 0 16 16"><path d="M8.8 1.8 3.6 9h3.8l-.6 5.2L12.4 7H8.4z"/></svg>',
+    data: '<svg viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="1.9"/><path d="M3 4v8c0 1.05 2.24 1.9 5 1.9s5-.85 5-1.9V4M3 8c0 1.05 2.24 1.9 5 1.9S13 9.05 13 8"/></svg>',
     download: '<svg viewBox="0 0 16 16"><path d="M8 2.5v7.6M4.9 7.1 8 10.2l3.1-3.1M3 13.5h10"/></svg>'
   };
 
@@ -68,6 +73,16 @@
   var THROTTLED_FRAME_MS = 100;
   var PROFILE_POLL_MS = 3000;
   var DISCORD_EPOCH_MS = 1420070400000n;
+  // Searching all of Discord's code takes a moment, so a failed search waits before the next.
+  var STORE_SEARCH_WAIT_MS = 10000;
+  // Larger pictures are shrunk to this. More would only cost memory.
+  var MAX_BACKGROUND_SIDE = 2560;
+  // How solid Discord's surfaces stay over a background picture. They stack two deep.
+  var WALL_BASE_ALPHA = 0.3;
+  var WALL_SURFACE_ALPHA = 0.45;
+  var GLASS_ALPHA = 0.72;
+  // Text is lifted as if on a surface at least this bright, as pictures shine through.
+  var WALL_LUMINANCE = 0.05;
 
   // ---------------------------------------------------------------- state
 
@@ -80,6 +95,8 @@
       glass: prefs.glass === true,
       homeId: prefs.home || "default",
       dock: prefs.dock === true,
+      hiddenWidgets: prefs.hiddenWidgets || [],
+      blur: prefs.blur || 0,
       weatherPlace: prefs.weatherPlace || null,
       clockPlace: prefs.clockPlace || null
     };
@@ -437,10 +454,15 @@
     };
   }
 
+  function surfaceAlpha(name) {
+    if (hasWall) return /(lowest|tertiary)$/.test(name) ? WALL_BASE_ALPHA : WALL_SURFACE_ALPHA;
+    return settings.glass ? GLASS_ALPHA : 1;
+  }
+
   function recolor(theme) {
     var mapping = themeMapping(theme);
     var raised = mapping.neutral(originalLightness("--background-surface-highest", 18.4));
-    var surfaceLuminance = relativeLuminance(raised[0], raised[1], raised[2]);
+    var surfaceLuminance = Math.max(relativeLuminance(raised[0], raised[1], raised[2]), hasWall ? WALL_LUMINANCE : 0);
     var accentLuminance = relativeLuminance.apply(null, hexToHsl(theme.accent));
     var needsDarkText = contrastRatio(accentLuminance, 1) < contrastRatio(accentLuminance, 0);
     var next = {};
@@ -465,7 +487,7 @@
           mapped[2] = Math.min(100, mapped[2] + 0.5);
         }
       }
-      var alpha = settings.glass && color[3] >= 0.99 && GLASS_SURFACE.test(name) ? 0.72 : color[3];
+      var alpha = color[3] >= 0.99 && GLASS_SURFACE.test(name) ? surfaceAlpha(name) : color[3];
       var wanted = "hsl(" + mapped[0] + " " + mapped[1] + "% " + mapped[2] + "% / " + alpha + ")";
       var previous = appliedColors[name];
       var isIntact = previous &&
@@ -617,7 +639,7 @@
     CURSORS.forEach(function (cursor) {
       var button = createElement("button", "nb-cur");
       button.type = "button";
-      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("role", "radio");
       button.dataset.id = cursor.id;
       button.title = cursor.name;
       button.innerHTML = '<svg viewBox="0 0 32 32">' + cursor.shape + "</svg>";
@@ -646,7 +668,7 @@
     HOME_COLORS.forEach(function (home) {
       var button = createElement("button", "nb-home-sw" + (home.color ? "" : " nb-home-def"));
       button.type = "button";
-      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("role", "radio");
       button.dataset.id = home.id;
       button.title = home.name;
       if (home.color) button.style.setProperty("--sw", home.color);
@@ -671,38 +693,145 @@
     document.body.appendChild(ambientLayer);
   }
 
+  // ---------------------------------------------------------------- background picture
+
+  var hasWall = false;
+  var wallImage = null;
+  var wallUrl = "";
+
+  function buildWall() {
+    var wall = createElement("div");
+    wall.id = "nb-wall";
+    wall.setAttribute("aria-hidden", "true");
+    wallImage = createElement("i");
+    wall.appendChild(wallImage);
+    document.body.appendChild(wall);
+  }
+
+  function applyBlur() {
+    wallImage.style.setProperty("--blur", settings.blur + "px");
+    wallImage.style.filter = settings.blur ? "" : "none";
+    inMenu(".nb-blur").value = settings.blur;
+    inMenu(".nb-blur-value").textContent = settings.blur ? settings.blur + " px" : "Off";
+  }
+
+  // A blob keeps the picture as bytes, where a data URL would stay in memory as text.
+  function pictureUrl(dataUrl) {
+    var parts = dataUrl.split(",");
+    var binary = atob(parts[1]);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: parts[0].slice(5).split(";")[0] }));
+  }
+
+  function showWallStatus(text, isError) {
+    var status = inMenu(".nb-wall-status");
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle("nb-error", !!isError);
+  }
+
+  function syncWallControls() {
+    inMenu(".nb-wall-choose").textContent = hasWall ? "Change picture" : "Choose picture";
+    inMenu(".nb-wall-remove").hidden = !hasWall;
+    inMenu(".nb-blur-row").hidden = !hasWall;
+  }
+
+  window.__nebulaBackground = function (dataUrl) {
+    if (!menuPanel) return;
+    if (wallUrl) URL.revokeObjectURL(wallUrl);
+    wallUrl = dataUrl ? pictureUrl(dataUrl) : "";
+    hasWall = !!wallUrl;
+    wallImage.style.backgroundImage = hasWall ? 'url("' + wallUrl + '")' : "";
+    rootElement.classList.toggle("nb-has-wall", hasWall);
+    showWallStatus("");
+    syncWallControls();
+    retheme(false);
+  };
+
+  window.__nebulaBackgroundError = function (text) {
+    if (menuPanel) showWallStatus(text, true);
+  };
+
+  // The picture is laid out across the whole window, and each view shows its own part.
+  window.__nebulaSpan = function (span) {
+    if (!wallImage) return;
+    wallImage.style.setProperty("--span-x", -span.x + "px");
+    wallImage.style.setProperty("--span-width", span.width + "px");
+  };
+
+  function encodePicture(bitmap) {
+    var scale = Math.min(1, MAX_BACKGROUND_SIDE / Math.max(bitmap.width, bitmap.height));
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return new Promise(function (resolve, reject) {
+      canvas.toBlob(function (blob) {
+        canvas.width = canvas.height = 0;
+        if (!blob) return reject(new Error("the picture could not be encoded"));
+        var reader = new FileReader();
+        reader.onload = function () { resolve(reader.result); };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      }, "image/webp", 0.88);
+    });
+  }
+
+  function useBackgroundFile(file) {
+    showWallStatus("Loading…");
+    createImageBitmap(file).then(encodePicture).then(function (dataUrl) {
+      send("background-set:" + dataUrl);
+    }).catch(function () {
+      showWallStatus("Nebula cannot read that file as a picture.", true);
+    });
+  }
+
   // ---------------------------------------------------------------- profile for the dock
 
-  var webpackRequire = null;
   var userStore = null;
+  var restApi = null;
+  var nextStoreSearchAt = 0;
   var lastProfileJson = "";
   var profileTimer = 0;
 
-  function findUserStore() {
-    if (userStore) return userStore;
+  function hasFunctions(object, names) {
+    return names.every(function (name) { return typeof object[name] === "function"; });
+  }
+
+  // Some of Discord's objects answer to every name, so one that knows this is not a match.
+  function answersToAnything(object) {
+    return object.nebulaNoSuchName !== undefined;
+  }
+
+  // Looks through Discord's loaded code for an object that has all of the given functions.
+  function findExport(names) {
+    var loaders = [];
     try {
-      if (!webpackRequire) {
-        var chunks = window.webpackChunkdiscord_app;
-        if (!chunks) return null;
-        chunks.push([[Symbol("nebula")], {}, function (require) { webpackRequire = require; }]);
-      }
-      var modules = webpackRequire.c;
-      for (var key in modules) {
+      // Discord runs several loaders at once, and each one answers with its own modules.
+      window.webpackChunkdiscord_app.push([[Symbol("nebula")], {}, function (loader) { loaders.push(loader); }]);
+    } catch (error) { /* Discord's loader is not ready yet */ }
+    for (var i = 0; i < loaders.length; i++) {
+      for (var key in loaders[i].c) {
         try {
-          var exported = modules[key] && modules[key].exports;
-          if (!exported) continue;
-          var candidates = [exported.default, exported];
-          for (var i = 0; i < candidates.length; i++) {
-            var candidate = candidates[i];
-            if (candidate && typeof candidate.getCurrentUser === "function" && typeof candidate.getUser === "function") {
-              userStore = candidate;
-              return userStore;
-            }
-          }
+          var exported = loaders[i].c[key].exports;
+          if (!exported || typeof exported !== "object" || exported === window) continue;
+          var found = [exported].concat(Object.values(exported)).find(function (candidate) {
+            return candidate && typeof candidate === "object" && hasFunctions(candidate, names) && !answersToAnything(candidate);
+          });
+          if (found) return found;
         } catch (error) { /* some exports throw when read */ }
       }
-    } catch (error) { /* Discord's loader is not ready yet */ }
+    }
     return null;
+  }
+
+  function findUserStore() {
+    if (userStore || performance.now() < nextStoreSearchAt) return userStore;
+    userStore = findExport(["getCurrentUser", "getUser"]);
+    nextStoreSearchAt = performance.now() + STORE_SEARCH_WAIT_MS;
+    return userStore;
   }
 
   function currentUser(store) {
@@ -720,6 +849,11 @@
     } catch (error) {
       return "";
     }
+  }
+
+  function avatarUrl(user) {
+    if (user.avatar) return "https://cdn.discordapp.com/avatars/" + user.id + "/" + user.avatar + ".webp?size=128";
+    return "https://cdn.discordapp.com/embed/avatars/" + (BigInt(user.id) >> 22n) % 6n + ".png";
   }
 
   // The signed-in user, a "signed out" placeholder, or null while Discord loads.
@@ -753,6 +887,7 @@
         if (match) profile.id = match[1];
       }
     }
+    if (!profile.avatar && user) profile.avatar = avatarUrl(user);
     if (!profile.name) return null;
     if (profile.id) profile.joined = accountCreatedAt(profile.id);
     return profile;
@@ -767,6 +902,42 @@
     lastProfileJson = json;
     send("profile:" + json);
   }
+
+  function lookupError(failure) {
+    var status = failure && failure.status;
+    if (status === 401 || status === 403) return "Sign in to Discord to look up accounts.";
+    if (status === 404) return "No account has that ID.";
+    if (status === 429) return "Too many lookups. Try again in a minute.";
+    return "The lookup did not work. Try again.";
+  }
+
+  // Asks Discord, as the signed-in user, who owns an ID. The dock cannot, as it is signed out.
+  window.__nebulaLookup = function (id) {
+    function answer(result) {
+      result.id = id;
+      send("lookup-result:" + JSON.stringify(result));
+    }
+    function describe(user) {
+      var tag = user.discriminator;
+      answer({
+        name: user.globalName || user.global_name || "",
+        username: user.username + (tag && tag !== "0" && tag !== "0000" ? "#" + tag : ""),
+        avatar: user.avatar || "",
+        joined: accountCreatedAt(id)
+      });
+    }
+    var store = findUserStore();
+    var known = null;
+    try { known = store && store.getUser(id); } catch (error) { /* ask Discord instead */ }
+    if (known && known.username) return describe(known);
+    restApi = restApi || findExport(["get", "post", "put", "patch", "del"]);
+    if (!restApi) return answer({ error: "Discord is still loading. Try again in a moment." });
+    restApi.get({ url: "/users/" + id }).then(function (response) {
+      describe(response.body);
+    }).catch(function (failure) {
+      answer({ error: lookupError(failure) });
+    });
+  };
 
   function syncProfileTimer() {
     if (settings.dock && !profileTimer) {
@@ -828,43 +999,136 @@
   var backgroundPicker = null;
   var accentPicker = null;
 
+  var TABS = [
+    { id: "themes", name: "Themes", icon: ICONS.theme, html:
+      '<div class="nb-m-head">Theme</div><div class="nb-m-list" role="radiogroup" aria-label="Theme"></div>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Make your own</div>' +
+      '<div class="nb-m-custom">' +
+      '<label class="nb-pick"><input class="nb-color nb-c-bg" type="color" title="Background">Background</label>' +
+      '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
+      '<button class="nb-save nb-gbtn nb-primary" type="button">Save theme</button></div>' +
+      '<p class="nb-m-hint">Pick two colours to preview them. Save keeps them.</p>' },
+    { id: "look", name: "Appearance", icon: ICONS.look, html:
+      '<div class="nb-m-head">Background picture</div>' +
+      '<div class="nb-data-btns"><button class="nb-wall-choose nb-gbtn" type="button">Choose picture</button>' +
+      '<button class="nb-wall-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
+      '<input class="nb-wall-file" type="file" accept="image/*" hidden>' +
+      '<label class="nb-blur-row" hidden><span>Blur</span><input class="nb-blur" type="range" min="0" max="40" step="1"><span class="nb-blur-value"></span></label>' +
+      '<p class="nb-wall-status nb-data-status" role="status" hidden></p>' +
+      '<p class="nb-m-hint">Shown behind Discord instead of a solid colour. Animated pictures stay still.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Look</div>' +
+      '<label class="nb-m-row"><span>Liquid glass</span><input class="nb-toggle nb-glass-toggle" type="checkbox" role="switch"></label>' +
+      '<p class="nb-m-hint">Frosted, see-through panels in your theme colours.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Cursor</div><div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Discord home button</div><div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>' },
+    { id: "widgets", name: "Widgets", icon: ICONS.widgets, html:
+      '<div class="nb-m-head">Right dock</div>' +
+      '<label class="nb-m-row"><span>Show the right dock</span><input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"></label>' +
+      '<p class="nb-m-hint">A panel on the right side of the window. Drag its widgets to reorder them.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Widgets</div><div class="nb-m-widgets"></div>' +
+      '<p class="nb-m-hint">With every widget off, the dock is an empty panel.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Locations</div><div class="nb-m-places"></div>' },
+    { id: "power", name: "Performance", icon: ICONS.power, html:
+      '<div class="nb-m-head">Power</div>' +
+      '<label class="nb-m-row"><span>Slow to 10 FPS when tabbed out</span><input class="nb-toggle nb-throttle-toggle" type="checkbox" role="switch"></label>' +
+      '<p class="nb-m-hint">Saves CPU and GPU while Nebula is in the background.</p>' },
+    { id: "data", name: "Data & setup", icon: ICONS.data, html:
+      '<div class="nb-m-head">Setup</div>' +
+      '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
+      '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
+      '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Data</div>' +
+      '<div class="nb-data-btns nb-backup-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
+      '<button class="nb-import nb-gbtn" type="button">Import data</button></div>' +
+      '<form class="nb-data-form" hidden><span class="nb-data-text"></span>' +
+      '<input class="nb-data-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off" aria-label="Password">' +
+      '<div class="nb-confirm-btns"><button class="nb-data-go nb-gbtn nb-primary" type="submit"></button><button class="nb-data-cancel nb-gbtn" type="button">Cancel</button></div></form>' +
+      '<p class="nb-backup-status nb-data-status" role="status" hidden></p>' +
+      '<p class="nb-m-hint">Exports leave out your background picture.</p>' +
+      '<div class="nb-m-sep"></div><div class="nb-m-head">Remove Nebula</div>' +
+      '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
+      '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
+      '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
+      '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
+      '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
+      '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>' }
+  ];
+
+  var WIDGETS = [
+    { id: "time", name: "Time and date" },
+    { id: "weather", name: "Weather" },
+    { id: "discord", name: "Discord account" },
+    { id: "lookup", name: "User lookup" }
+  ];
+
   var MENU_HTML =
-    '<div class="nb-m-head">Theme</div><div class="nb-m-list"></div>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Make your own</div>' +
-    '<div class="nb-m-custom">' +
-    '<label class="nb-pick"><input class="nb-color nb-c-bg" type="color" title="Background">Background</label>' +
-    '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
-    '<button class="nb-save nb-gbtn nb-primary" type="button">Save theme</button></div>' +
-    '<p class="nb-m-hint">Pick two colours to preview them. Save keeps them.</p>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Look</div>' +
-    '<label class="nb-m-row"><span>Liquid glass</span><input class="nb-toggle nb-glass-toggle" type="checkbox" role="switch"></label>' +
-    '<p class="nb-m-hint">Frosted, see-through panels in your theme colours.</p>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Cursor</div><div class="nb-m-cursors"></div>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Discord home button</div><div class="nb-m-homes"></div>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Power</div>' +
-    '<label class="nb-m-row"><span>Slow to 10 FPS when tabbed out</span><input class="nb-toggle nb-throttle-toggle" type="checkbox" role="switch"></label>' +
-    '<p class="nb-m-hint">Saves CPU and GPU while Nebula is in the background.</p>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Right dock</div>' +
-    '<label class="nb-m-row"><span>Show clock, weather and profile</span><input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"></label>' +
-    '<p class="nb-m-hint">A panel on the right side of the window.</p>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Locations</div><div class="nb-m-places"></div>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Setup</div>' +
-    '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
-    '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
-    '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>' +
-    '<div class="nb-m-sep"></div><div class="nb-m-head">Data</div>' +
-    '<div class="nb-data-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
-    '<button class="nb-import nb-gbtn" type="button">Import data</button></div>' +
-    '<form class="nb-data-form" hidden><span class="nb-data-text"></span>' +
-    '<input class="nb-data-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off" aria-label="Password">' +
-    '<div class="nb-confirm-btns"><button class="nb-data-go nb-gbtn nb-primary" type="submit"></button><button class="nb-data-cancel nb-gbtn" type="button">Cancel</button></div></form>' +
-    '<p class="nb-data-status" role="status" hidden></p>' +
-    '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
-    '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
-    '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
-    '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
-    '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
-    '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>';
+    '<div class="nb-win" role="dialog" aria-modal="true" aria-label="Nebula settings" tabindex="-1">' +
+    '<aside class="nb-side"><div class="nb-side-title">Settings</div>' +
+    '<div class="nb-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings">' +
+    TABS.map(function (tab) {
+      return '<button class="nb-tab" type="button" role="tab" id="nb-tab-' + tab.id + '" aria-controls="nb-page-' + tab.id +
+        '" data-id="' + tab.id + '" title="' + tab.name + '">' + tab.icon + "<span>" + tab.name + "</span></button>";
+    }).join("") + "</div>" +
+    '<div class="nb-me"><img class="nb-me-pic" alt=""><span class="nb-me-text"><span class="nb-me-name"></span><span class="nb-me-user"></span></span></div></aside>' +
+    '<div class="nb-body"><header class="nb-body-head"><h2 class="nb-body-title"></h2>' +
+    '<button class="nb-win-close" type="button" title="Close" aria-label="Close settings">' + ICONS.close + "</button></header>" +
+    TABS.map(function (tab) {
+      return '<section class="nb-page" role="tabpanel" id="nb-page-' + tab.id + '" aria-labelledby="nb-tab-' + tab.id + '" hidden>' + tab.html + "</section>";
+    }).join("") + "</div></div>";
+
+  function showTab(id) {
+    TABS.forEach(function (tab) {
+      var isCurrent = tab.id === id;
+      var button = inMenu("#nb-tab-" + tab.id);
+      button.classList.toggle("active", isCurrent);
+      button.setAttribute("aria-selected", String(isCurrent));
+      button.tabIndex = isCurrent ? 0 : -1;
+      inMenu("#nb-page-" + tab.id).hidden = !isCurrent;
+      if (isCurrent) inMenu(".nb-body-title").textContent = tab.name;
+    });
+  }
+
+  function moveBetweenTabs(event) {
+    var step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    var button = event.target.closest(".nb-tab");
+    if (!step || !button) return;
+    event.preventDefault();
+    var index = TABS.findIndex(function (tab) { return tab.id === button.dataset.id; });
+    var next = TABS[(index + step + TABS.length) % TABS.length];
+    showTab(next.id);
+    inMenu("#nb-tab-" + next.id).focus();
+  }
+
+  // The signed-in Discord user, in the corner of the settings window.
+  function syncMe() {
+    var profile = readProfile();
+    var isSignedIn = !!profile && profile.status === "Signed in";
+    var picture = inMenu(".nb-me-pic");
+    inMenu(".nb-me-name").textContent = isSignedIn ? profile.name : "Not signed in";
+    inMenu(".nb-me-user").textContent = isSignedIn && profile.username ? "@" + profile.username : "";
+    inMenu(".nb-me").title = inMenu(".nb-me-name").textContent;
+    picture.style.visibility = isSignedIn && profile.avatar ? "" : "hidden";
+    if (isSignedIn && profile.avatar && picture.src !== profile.avatar) picture.src = profile.avatar;
+  }
+
+  function buildWidgetToggles() {
+    WIDGETS.forEach(function (widget) {
+      var row = createElement("label", "nb-m-row");
+      row.appendChild(createElement("span", "", widget.name));
+      var toggle = createElement("input", "nb-toggle nb-widget-toggle");
+      toggle.type = "checkbox";
+      toggle.setAttribute("role", "switch");
+      toggle.dataset.id = widget.id;
+      toggle.addEventListener("change", function () {
+        settings.hiddenWidgets = WIDGETS.map(function (item) { return item.id; }).filter(function (id) {
+          return id === widget.id ? !toggle.checked : settings.hiddenWidgets.indexOf(id) >= 0;
+        });
+        send("hidden-widgets:" + settings.hiddenWidgets.join(","));
+      });
+      row.appendChild(toggle);
+      inMenu(".nb-m-widgets").appendChild(row);
+    });
+  }
 
   function inMenu(selector) {
     return menuPanel.querySelector(selector);
@@ -897,7 +1161,7 @@
     themes.forEach(function (theme) {
       var option = createElement("button", "nb-opt");
       option.type = "button";
-      option.setAttribute("role", "menuitemradio");
+      option.setAttribute("role", "radio");
       option.dataset.id = theme.id;
       option.style.setProperty("--sw-bg", theme.bg);
       option.style.setProperty("--sw-accent", theme.accent);
@@ -944,10 +1208,18 @@
     inMenu(".nb-glass-toggle").checked = settings.glass;
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
     inMenu(".nb-dock-toggle").checked = settings.dock;
+    menuPanel.querySelectorAll(".nb-widget-toggle").forEach(function (toggle) {
+      toggle.checked = settings.hiddenWidgets.indexOf(toggle.dataset.id) < 0;
+      toggle.disabled = !settings.dock;
+    });
   }
 
   // Click handlers, keyed by the class of the clicked control.
   var MENU_ACTIONS = {
+    "nb-tab": function (button) { showTab(button.dataset.id); },
+    "nb-win-close": function () { menuPopover.close(); },
+    "nb-wall-choose": function () { inMenu(".nb-wall-file").click(); },
+    "nb-wall-remove": function () { send("background-clear"); },
     "nb-opt": function (button) {
       isPreviewingTheme = false;
       applyTheme(themeById(button.dataset.id), true);
@@ -1159,7 +1431,7 @@
   var dataFormMode = "";
 
   function showDataStatus(text, isError) {
-    var status = inMenu(".nb-data-status");
+    var status = inMenu(".nb-backup-status");
     status.textContent = text;
     status.hidden = !text;
     status.classList.toggle("nb-error", !!isError);
@@ -1177,7 +1449,7 @@
     inMenu(".nb-data-text").textContent = mode === "export"
       ? "Choose a password to lock your saved accounts in the file. You need it to import them. Leave it empty to leave accounts out."
       : "This file has saved accounts. Enter the password it was exported with, or leave it empty to skip them.";
-    inMenu(".nb-data-btns").hidden = true;
+    inMenu(".nb-backup-btns").hidden = true;
     inMenu(".nb-data-form").hidden = false;
     inMenu(".nb-data-pass").value = "";
     syncDataForm();
@@ -1189,7 +1461,7 @@
     dataFormMode = "";
     inMenu(".nb-data-pass").value = "";
     inMenu(".nb-data-form").hidden = true;
-    inMenu(".nb-data-btns").hidden = false;
+    inMenu(".nb-backup-btns").hidden = false;
   }
 
   function submitDataForm(event) {
@@ -1206,17 +1478,19 @@
   window.__nebulaData = function (status) {
     if (!menuPanel) return;
     // The file dialog may have closed the menu; bring it back for the answer.
-    if (status.locked || status.error || status.done) menuPopover.open();
+    if (status.locked || status.error || status.done) {
+      menuPopover.open();
+      showTab("data");
+    }
     if (status.locked) openDataForm("import");
     showDataStatus(status.error || status.done || "", !!status.error);
     if (status.done) send(JSON.stringify({ op: "list" }));
-    inMenu(".nb-data-status").scrollIntoView({ block: "nearest" });
+    inMenu(".nb-backup-status").scrollIntoView({ block: "nearest" });
   };
 
   function buildMenu(trigger) {
     menuPanel = createElement("div");
     menuPanel.id = "nb-menu";
-    menuPanel.setAttribute("role", "menu");
     menuPanel.innerHTML = MENU_HTML;
     document.body.appendChild(menuPanel);
 
@@ -1229,7 +1503,10 @@
     renderCursorPicker();
     renderHomePicker();
     syncColorPickers();
+    buildWidgetToggles();
     syncToggles();
+    applyBlur();
+    showTab(TABS[0].id);
     buildPlaceRows();
     inMenu(".nb-data-form").addEventListener("submit", submitDataForm);
     inMenu(".nb-data-pass").addEventListener("input", syncDataForm);
@@ -1254,18 +1531,55 @@
     });
     inMenu(".nb-dock-toggle").addEventListener("change", function (event) {
       settings.dock = event.target.checked;
+      syncToggles();
       send("dock:" + (settings.dock ? "on" : "off"));
       lastProfileJson = "";
       syncProfileTimer();
       reportProfile();
     });
 
+    inMenu(".nb-wall-file").addEventListener("change", function (event) {
+      var file = event.target.files[0];
+      // Cleared so that picking the same file again still counts as a change.
+      event.target.value = "";
+      if (file) useBackgroundFile(file);
+    });
+    inMenu(".nb-blur").addEventListener("input", function (event) {
+      settings.blur = Number(event.target.value);
+      applyBlur();
+    });
+    inMenu(".nb-blur").addEventListener("change", function () { send("background-blur:" + settings.blur); });
+    inMenu(".nb-tabs").addEventListener("keydown", moveBetweenTabs);
+    // The area around the window counts as outside it.
+    menuPanel.addEventListener("mousedown", function (event) {
+      if (event.target === menuPanel) menuPopover.close();
+    });
+    // Escape would otherwise also reach Discord, which marks the open channel as read.
+    window.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || !menuPopover.isOpen()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      menuPopover.close();
+    }, true);
+
     menuPopover = createPopover(menuPanel, trigger, {
+      onOpen: function () {
+        syncMe();
+        setDiscordInert(true);
+        inMenu(".nb-win").focus({ preventScroll: true });
+      },
       onClose: function () {
+        setDiscordInert(false);
         revertPreview();
         resetConfirmations();
       }
     });
+  }
+
+  // Keeps typing and the Tab key inside the settings window while it is open.
+  function setDiscordInert(isInert) {
+    var app = document.getElementById("app-mount");
+    if (app) app.inert = isInert;
   }
 
   function copyText(text, button, label) {
@@ -1552,6 +1866,7 @@
     rootElement.classList.toggle("nb-glass", settings.glass);
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
+    applyBlur();
     retheme(true);
     applyTheme(themeById(settings.themeId), false);
     renderThemeList();
@@ -1586,6 +1901,7 @@
     new MutationObserver(function () {
       if (rootElement.className === lastClassName) return;
       rootElement.classList.toggle("nb-glass", settings.glass);
+      rootElement.classList.toggle("nb-has-wall", hasWall);
       applyHomeColor(settings.homeId);
       lastClassName = rootElement.className;
       queueRescan();
@@ -1614,6 +1930,7 @@
     rootElement.classList.toggle("nb-glass", settings.glass);
 
     buildAmbientLayer();
+    buildWall();
     var titlebar = buildTitlebar();
     buildMenu(titlebar.querySelector(".nb-settings"));
     buildAccounts(titlebar.querySelector(".nb-account"));
@@ -1625,6 +1942,7 @@
 
     retheme(true);
     watchDiscordStyles();
+    send("background-get");
     send(JSON.stringify({ op: "list" }));
     syncProfileTimer();
     if (location.pathname.indexOf("/login") === 0) send(JSON.stringify({ op: "login-page" }));

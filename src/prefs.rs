@@ -4,7 +4,7 @@ use std::{io, path::Path};
 
 use serde_json::{json, Value};
 
-use crate::{places, themes, userdata};
+use crate::{background, dock, places, themes, userdata};
 
 const CURSORS: [&str; 5] = ["system", "cross", "dot", "ring", "corners"];
 
@@ -68,6 +68,8 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "glass": glass(data_dir),
         "home": home_color(data_dir),
         "dock": dock_on,
+        "hiddenWidgets": dock::hidden(data_dir),
+        "blur": background::blur(data_dir),
         "weatherPlace": places::saved(data_dir, places::WEATHER_KEY).map(|place| place.to_json()),
         "clockPlace": places::saved(data_dir, places::CLOCK_KEY).map(|place| place.to_json()),
     })

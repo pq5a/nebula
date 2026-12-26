@@ -4,12 +4,12 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 use tao::{event_loop::EventLoopProxy, window::Window};
-#[cfg(target_os = "windows")]
-use wry::WebViewBuilderExtWindows;
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
     Rect, WebContext, WebView, WebViewBuilder, RGBA,
 };
+#[cfg(target_os = "windows")]
+use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::{app::AppEvent, dock, flavor, links, prefs, setup, themes, vencord};
 
@@ -19,13 +19,36 @@ const DISCORD_URL: &str = "https://discord.com/app";
 pub const LOGIN_URL: &str = "https://discord.com/login";
 const SPLIT_GAP: u32 = 2;
 
+/// Changing these breaks updating. The new version starts while the old one's browser is still
+/// open on the same profile, and WebView2 then never finishes opening one with other arguments.
 #[cfg(target_os = "windows")]
 const WEBVIEW_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,OptimizationHints \
     --disable-background-networking --disable-component-update --disable-sync \
     --disable-breakpad --metrics-recording-only --no-first-run --disable-default-apps";
-#[cfg(not(target_os = "windows"))]
-const WEBVIEW_ARGS: &str = "";
+
+/// Web views that share a profile must all be built with the same arguments.
+pub fn with_browser_args(builder: WebViewBuilder) -> WebViewBuilder {
+    #[cfg(target_os = "windows")]
+    let builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
+    builder
+}
+
+/// Low lets the browser hand back memory it can load again. Pages keep running as normal.
+pub fn set_low_memory(view: &WebView, is_low: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let level = if is_low {
+            MemoryUsageLevel::Low
+        } else {
+            MemoryUsageLevel::Normal
+        };
+        // Older WebView2 versions do not have this.
+        let _ = view.set_memory_usage_level(level);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (view, is_low);
+}
 
 fn pane_rects(width: u32, height: u32, count: usize) -> Vec<Rect> {
     let rect = |x: u32, pane_width: u32| Rect {
@@ -127,10 +150,7 @@ pub fn build_discord(
             }
         });
 
-    #[cfg(target_os = "windows")]
-    {
-        builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
-    }
+    builder = with_browser_args(builder);
     if pane > 0 {
         // Gives the second client its close button.
         builder = builder.with_initialization_script("window.__nebulaIsSplit = true;");
@@ -172,10 +192,7 @@ pub fn build_setup(
             let body = request.into_body();
             let _ = proxy.send_event(AppEvent::Page { pane: 0, body });
         });
-
-    #[cfg(target_os = "windows")]
-    let builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
-    builder.build_as_child(window)
+    with_browser_args(builder).build_as_child(window)
 }
 
 #[cfg(test)]

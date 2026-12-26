@@ -64,16 +64,26 @@ The hash must match the one listed for that release.
   second account. The **X** next to the right client's account button
   closes it again, and F12 can then reopen it. The split is not saved, so the next launch starts with one client.
 - Right dock (off by default): turn on **Right dock** in the settings menu to show a
-  panel along the right edge of the window. It has three glass-style cards that lean
-  toward the pointer: the time and date, the current temperature and conditions, and
-  the signed-in Discord user's name and avatar. The Discord panes share the rest of the
+  panel along the right edge of the window. It has four glass-style cards that lean
+  toward the pointer: the time and date, the current temperature and conditions,
+  the signed-in Discord user (with a button that copies the user ID), and a user lookup. Each
+  can be switched off under **Widgets**; with all of them off the dock is an empty panel. The Discord panes share the rest of the
   window. Cards can be dragged into any order, which is
   remembered. Weather comes from [Open-Meteo](https://open-meteo.com), refreshed every 30
   minutes and only while the dock is open. Unless you pick a city under **Locations**, the
-  approximate location comes from [ipapi.co](https://ipapi.co), looked up from your IP address. Nebula does not read or send anything
-  else for the dock. The dock's animations rest while Nebula is in the background. The choice
+  approximate location comes from [ipapi.co](https://ipapi.co), looked up from your IP address. The user lookup takes a
+  user ID and asks Discord, through the signed-in client, for that account's name, username and
+  picture. The join date is read from the ID itself. **Download picture** saves the picture from
+  Discord's CDN to a file you choose. Nebula does not read or send anything else for the dock. The dock's animations rest while Nebula is in the background. The choice
   is saved to `%APPDATA%\Nebula\user-data.txt`.
-- **Liquid glass** (Look section of the settings menu, off by default): frosted,
+- **Background picture** (Appearance tab of the settings): shows a picture behind Discord and the
+  dock instead of a solid colour, with an adjustable blur. Pictures are shrunk to at most 2560
+  pixels a side, and animated ones stay still. It is saved to
+  `%APPDATA%\Nebula\background-image.txt` and is not part of exports.
+- **Memory:** the dock shares Discord's browser process instead of running its own. After 20
+  seconds in the background, Nebula asks WebView2 to give back memory it can load again. Pages
+  keep running, so calls and notifications are not affected.
+- **Liquid glass** (Appearance tab of the settings, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
   accounts menus and the right dock get a blurred body, a light top edge and larger
   corners. Discord's main surfaces become slightly translucent over a slowly moving
@@ -87,8 +97,9 @@ The hash must match the one listed for that release.
   tall to match Windows 11's caption buttons, with minimize, maximize and close
   buttons. Close turns red on hover. While the window is maximized, the maximize
   button shows a restore icon. Double-clicking the bar toggles maximize.
-- A settings icon at the top-left of the title bar opens a small menu with these
-  sections:
+- A settings icon at the top-left of the title bar opens the settings window over a blurred
+  Discord. Its tabs are Themes, Appearance, Widgets, Performance, and Data & setup, and the
+  signed-in Discord user is shown in its corner. Escape or a click outside closes it. It has:
   - **Theme:** eight built-in themes: Nebula, Midnight, Ember, Aurora, Rose, Forest,
     Solar and Graphite. A theme recolors the whole Discord client: backgrounds, text,
     and the brand accent. Discord's darkest surface becomes the theme's background, its main
@@ -99,7 +110,7 @@ The hash must match the one listed for that release.
     the whole client as you pick. **Save theme** keeps the pair as a custom theme,
     which then appears in the theme list. The background is kept dark (lighter picks
     are darkened to a dark shade of the same hue), and the accent's lightness is kept
-    within a range that reads on dark surfaces. Closing the menu without saving goes back to the saved
+    within a range that reads on dark surfaces. Closing the settings without saving goes back to the saved
     theme.
   - **Cursor:** System (Windows' own pointer, the default), or one of four custom
     pointers: Cross, Dot, Ring or Corners. The custom pointers are white with
@@ -166,6 +177,8 @@ The build does not download anything.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
 - `src/places.rs` — city search, and the places chosen for weather and time.
 - `src/backup.rs`, `src/dialogs.rs` — export and import, and the Windows file dialogs.
+- `src/background.rs` — the background picture and its blur.
+- `src/lookup.rs` — checks user lookups and downloads profile pictures.
 - `src/foreground.rs` — notices when Nebula is tabbed out.
 - `src/updater.rs` — release check, verified download and replacement.
 - `src/setup.rs`, `src/setup.html` — first-run setup, installs and shortcuts.

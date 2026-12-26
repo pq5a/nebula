@@ -25,6 +25,14 @@ pub enum PageMessage<'a> {
     Cursor(&'a str),
     HomeColor(&'a str),
     Dock(bool),
+    /// The dock cards that are switched off, like `time,weather`.
+    HiddenWidgets(&'a str),
+    BackgroundGet,
+    /// A picture as a data URL.
+    BackgroundSet(&'a str),
+    BackgroundClear,
+    BackgroundBlur(&'a str),
+    LookupResult(&'a str),
     Profile(&'a str),
     Account(accounts::Request),
     PlaceSearch(&'a str),
@@ -66,6 +74,8 @@ impl<'a> PageMessage<'a> {
             "unsplit" => Self::Unsplit,
             "update:yes" => Self::UpdateAnswer(true),
             "update:no" => Self::UpdateAnswer(false),
+            "background-get" => Self::BackgroundGet,
+            "background-clear" => Self::BackgroundClear,
             "import" => Self::Import,
             "import-cancel" => Self::ImportCancel,
             "wipe:all" => Self::WipeAll,
@@ -86,6 +96,10 @@ impl<'a> PageMessage<'a> {
                     "cursor" => Self::Cursor(value),
                     "home" => Self::HomeColor(value),
                     "dock" => Self::Dock(switch(value)?),
+                    "hidden-widgets" => Self::HiddenWidgets(value),
+                    "background-set" => Self::BackgroundSet(value),
+                    "background-blur" => Self::BackgroundBlur(value),
+                    "lookup-result" => Self::LookupResult(value),
                     "place-search" => Self::PlaceSearch(value),
                     "weather-place" => Self::WeatherPlace(value),
                     "clock-place" => Self::ClockPlace(value),
@@ -138,6 +152,18 @@ mod tests {
             Some(PageMessage::Glass(false))
         );
         assert_eq!(PageMessage::parse("throttle:maybe"), None);
+    }
+
+    #[test]
+    fn every_widget_can_be_shown_again() {
+        assert_eq!(
+            PageMessage::parse("hidden-widgets:"),
+            Some(PageMessage::HiddenWidgets(""))
+        );
+        assert_eq!(
+            PageMessage::parse("background-set:data:image/webp;base64,AA=="),
+            Some(PageMessage::BackgroundSet("data:image/webp;base64,AA=="))
+        );
     }
 
     #[test]

@@ -2,8 +2,20 @@
 
 use std::path::PathBuf;
 
+/// The kind of file a dialog is for.
+#[derive(Clone, Copy)]
+pub struct FileKind {
+    pub name: &'static str,
+    pub extension: &'static str,
+}
+
+pub const EXPORT: FileKind = FileKind {
+    name: "Nebula export",
+    extension: "json",
+};
+
 #[cfg(target_os = "windows")]
-fn choose(owner: isize, suggested: Option<&str>) -> Option<PathBuf> {
+fn choose(owner: isize, kind: FileKind, suggested: Option<&str>) -> Option<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::{
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
@@ -13,10 +25,12 @@ fn choose(owner: isize, suggested: Option<&str>) -> Option<PathBuf> {
         },
     };
 
-    const FILTER: &str = "Nebula export (*.json)\0*.json\0All files\0*.*\0\0";
     let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
-    let filter = wide(FILTER);
-    let extension = wide("json\0");
+    let filter = wide(&format!(
+        "{0} (*.{1})\0*.{1}\0All files\0*.*\0\0",
+        kind.name, kind.extension
+    ));
+    let extension = wide(&format!("{}\0", kind.extension));
     let mut path = vec![0u16; 32 * 1024];
     let name = wide(suggested.unwrap_or(""));
     path[..name.len()].copy_from_slice(&name);
@@ -50,14 +64,14 @@ fn choose(owner: isize, suggested: Option<&str>) -> Option<PathBuf> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn choose(_: isize, _: Option<&str>) -> Option<PathBuf> {
+fn choose(_: isize, _: FileKind, _: Option<&str>) -> Option<PathBuf> {
     None
 }
 
-pub fn save_file(owner: isize, suggested: &str) -> Option<PathBuf> {
-    choose(owner, Some(suggested))
+pub fn save_file(owner: isize, kind: FileKind, suggested: &str) -> Option<PathBuf> {
+    choose(owner, kind, Some(suggested))
 }
 
-pub fn open_file(owner: isize) -> Option<PathBuf> {
-    choose(owner, None)
+pub fn open_file(owner: isize, kind: FileKind) -> Option<PathBuf> {
+    choose(owner, kind, None)
 }
