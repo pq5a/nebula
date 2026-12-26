@@ -44,6 +44,8 @@ pub enum PageMessage<'a> {
     Import,
     ImportUnlock(&'a str),
     ImportCancel,
+    /// A copy of everything Vencord saved, as JSON.
+    VencordData(&'a str),
     WipeAll,
     WipeClose,
     SetupRestart,
@@ -106,6 +108,7 @@ impl<'a> PageMessage<'a> {
                     "export" => Self::Export(value),
                     "import-unlock" => Self::ImportUnlock(value),
                     "profile" => Self::Profile(value),
+                    "vencord-data" => Self::VencordData(value),
                     _ => return None,
                 }
             }

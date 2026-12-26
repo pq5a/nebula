@@ -52,6 +52,11 @@ The hash must match the one listed for that release.
   `%APPDATA%\Nebula\vencord`. It takes effect on the next launch. If there is no
   verified download, the copy compiled into the executable is used, so Nebula still
   starts offline.
+- Nebula keeps its own copy of what Vencord saved: plugins and their settings, QuickCSS,
+  themes and most plugin data. It is in `%APPDATA%\Nebula\vencord-data.json` (the second
+  client's is in the `right-pane` folder) and is not encrypted, just like the browser
+  profile it comes from. If the browser loses that data in an update, a restart or a
+  sign-out, Nebula puts it back before Vencord starts.
 - Nebula checks GitHub for a newer release each time it starts, after the window
   has loaded. If one exists, a prompt appears. Choosing **Update now** downloads
   `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
@@ -137,8 +142,7 @@ The hash must match the one listed for that release.
   dropdown of saved accounts. To add one, enter a name, email and password and press
   Save. To switch, click the account: Nebula signs out the current session and opens
   Discord's login page with that email and password filled in, then submits the form.
-  Signing out clears that client's browser data. Vencord's settings are put back, but not
-  its custom CSS or data kept by some plugins.
+  Signing out clears that client's browser data. What Vencord saved is put back.
   Discord performs the login itself, so any captcha or 2FA prompt still appears
   and must be completed by hand.
 - Saved accounts are kept in `%APPDATA%\Nebula\accounts.dat`, encrypted with Windows
@@ -178,6 +182,7 @@ The build does not download anything.
 - `src/prefs.rs`, `src/userdata.rs`, `src/themes.rs` — saved settings, themes and colours.
 - `src/accounts.rs` — saved accounts, DPAPI encryption, and account requests from the page.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
+- `src/vencord_data.rs`, `src/vencord_data.js` — the copy of Vencord's settings, themes and data.
 - `src/places.rs` — city search, and the places chosen for weather and time.
 - `src/backup.rs`, `src/dialogs.rs` — export and import, and the Windows file dialogs.
 - `src/background.rs` — the background picture and its blur.

@@ -23,6 +23,7 @@ mod themes;
 mod updater;
 mod userdata;
 mod vencord;
+mod vencord_data;
 mod weather;
 mod wipe;
 

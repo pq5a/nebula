@@ -26,7 +26,7 @@ use crate::{
     message::{PageMessage, WindowCommand},
     pane,
     places::{self, Place},
-    prefs, setup, themes, updater, userdata, vencord,
+    prefs, setup, themes, updater, userdata, vencord, vencord_data,
     weather::Weather,
     wipe, APP_NAME,
 };
@@ -160,6 +160,8 @@ pub struct App {
     /// An update that is installed but could not be started.
     installed_update: Option<PathBuf>,
     is_page_ready: bool,
+    /// Set once the browser data was wiped, so nothing is saved again.
+    is_wiped: bool,
 }
 
 /// Quotes text as a JavaScript string literal.
@@ -178,6 +180,15 @@ fn run_script(view: Option<&WebView>, script: &str) {
 fn report(what: &str, result: std::io::Result<()>) {
     if let Err(e) = result {
         eprintln!("could not save {what}: {e}");
+    }
+}
+
+/// Where the browser profile of pane number `pane` is.
+fn profile_dir(data_dir: &Path, pane: usize) -> PathBuf {
+    if pane == 0 {
+        data_dir.to_path_buf()
+    } else {
+        data_dir.join(RIGHT_PANE_PROFILE)
     }
 }
 
@@ -201,7 +212,7 @@ impl App {
         // Checking Vencord takes a moment, so it is done while the window opens.
         let scripts = (!is_in_setup).then(|| {
             let data_dir = data_dir.clone();
-            thread::spawn(move || pane::page_scripts(&data_dir, dock_on))
+            thread::spawn(move || pane::page_scripts(&data_dir, &data_dir, dock_on))
         });
         let window = WindowBuilder::new()
             .with_title(APP_NAME)
@@ -277,6 +288,7 @@ impl App {
             update_version: None,
             installed_update: None,
             is_page_ready: false,
+            is_wiped: false,
             data_dir,
         };
         if dock_on {
@@ -679,6 +691,7 @@ impl App {
                 }
             }
             PageMessage::Account(request) => self.on_account(pane, request),
+            PageMessage::VencordData(copy) => self.save_vencord_data(pane, copy),
             PageMessage::WipeAll => self.wipe(pane),
             PageMessage::WipeClose => *control_flow = ControlFlow::Exit,
             PageMessage::SetupRestart => self.restart_setup(),
@@ -978,11 +991,12 @@ impl App {
             return;
         }
         let bounds = pane::rects(&self.window, self.dock.is_some(), 2).remove(1);
-        let mut context = WebContext::new(Some(self.data_dir.join(RIGHT_PANE_PROFILE)));
+        let profile_dir = profile_dir(&self.data_dir, 1);
+        let mut context = WebContext::new(Some(profile_dir.clone()));
         let built = pane::build_discord(
             &self.window,
             &mut context,
-            &pane::page_scripts(&self.data_dir, self.dock.is_some()),
+            &pane::page_scripts(&self.data_dir, &profile_dir, self.dock.is_some()),
             background_color(&self.data_dir),
             pane::Client {
                 pane: 1,
@@ -1070,6 +1084,7 @@ impl App {
                     vencord,
                     is_open: false,
                 });
+                self.call_page(pane, "__nebulaVencordStop", "");
                 if let Err(e) = view.clear_all_browsing_data() {
                     eprintln!("could not clear browsing data: {e}");
                 }
@@ -1114,7 +1129,11 @@ impl App {
         let built = pane::build_discord(
             &self.window,
             &mut self.contexts[index],
-            &pane::page_scripts(&self.data_dir, self.dock.is_some()),
+            &pane::page_scripts(
+                &self.data_dir,
+                &profile_dir(&self.data_dir, index),
+                self.dock.is_some(),
+            ),
             background_color(&self.data_dir),
             pane::Client {
                 pane: index,
@@ -1171,9 +1190,30 @@ impl App {
         });
     }
 
-    fn show_wipe_command(&self, pane: usize, result: Result<String, String>) {
+    fn save_vencord_data(&self, pane: usize, copy: &str) {
+        // A page that is being signed out may already have lost some of it.
+        let is_signing_out = self
+            .pending_login
+            .as_ref()
+            .is_some_and(|login| login.pane == pane && !login.is_open);
+        if self.is_wiped || is_signing_out {
+            return;
+        }
+        let profile_dir = profile_dir(&self.data_dir, pane);
+        report("Vencord's data", vencord_data::save(&profile_dir, copy));
+    }
+
+    fn show_wipe_command(&mut self, pane: usize, result: Result<String, String>) {
         match result {
             Ok(command) => {
+                self.is_wiped = true;
+                for pane in 0..self.panes.len() {
+                    self.call_page(pane, "__nebulaVencordStop", "");
+                }
+                for pane in 0..2 {
+                    let profile_dir = profile_dir(&self.data_dir, pane);
+                    report("the wipe", vencord_data::remove(&profile_dir));
+                }
                 let dock_view = self.dock.as_ref().map(|dock| &dock.view);
                 for view in self.panes.iter().chain(dock_view) {
                     if let Err(e) = view.clear_all_browsing_data() {

@@ -11,7 +11,7 @@ use wry::{
 #[cfg(target_os = "windows")]
 use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
-use crate::{app::AppEvent, dock, flavor, links, prefs, setup, themes, vencord};
+use crate::{app::AppEvent, dock, flavor, links, prefs, setup, themes, vencord, vencord_data};
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
 const CHROME_STYLE: &str = include_str!("chrome.css");
@@ -95,8 +95,8 @@ pub fn html_with_startup(html: &str, script: &str) -> String {
     html.replacen("<head>", &format!("<head>\n<script>{script}</script>"), 1)
 }
 
-/// The scripts every Discord pane runs before the page loads.
-pub fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
+/// The scripts a Discord pane runs before the page loads. `profile_dir` holds its browser profile.
+pub fn page_scripts(data_dir: &Path, profile_dir: &Path, dock_on: bool) -> Vec<String> {
     let mut scripts = vec![format!(
         "window.__nebulaPrefs = {};\nwindow.__nebulaStyle = {};",
         prefs::page_settings(data_dir, dock_on),
@@ -108,7 +108,10 @@ pub fn page_scripts(data_dir: &Path, dock_on: bool) -> Vec<String> {
     if prefs::vencord(data_dir) {
         let bundle = vencord::load_cached(data_dir).unwrap_or_else(vencord::embedded);
         match vencord::init_script(&bundle) {
-            Ok(script) => scripts.push(script),
+            Ok(script) => {
+                scripts.push(vencord_data::script(profile_dir));
+                scripts.push(script);
+            }
             Err(e) => eprintln!("Vencord disabled: {e}"),
         }
     }
