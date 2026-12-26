@@ -35,6 +35,9 @@ const RIGHT_PANE_PROFILE: &str = "right-pane";
 /// Gives Discord time to forget the old session before the login page loads.
 const SIGN_OUT_DELAY: Duration = Duration::from_millis(1500);
 const EXPORT_NAME: &str = "nebula-export.json";
+/// A second client that was just closed holds its profile for a moment, so opening it is retried.
+const SPLIT_RETRY_DELAY: Duration = Duration::from_millis(150);
+const SPLIT_RETRIES: u32 = 20;
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -67,6 +70,9 @@ pub enum AppEvent {
     },
     LoadLogin {
         pane: usize,
+    },
+    RetrySplit {
+        retries_left: u32,
     },
     UpdateFound(String),
     UpdateDownloaded,
@@ -329,6 +335,7 @@ impl App {
                     let _ = view.load_url(pane::LOGIN_URL);
                 }
             }
+            AppEvent::RetrySplit { retries_left } => self.split(retries_left),
             AppEvent::UpdateFound(version) => {
                 self.update_version = Some(version);
                 if self.is_page_ready {
@@ -372,7 +379,7 @@ impl App {
         match message {
             PageMessage::Window(command) => self.on_window_command(command, control_flow),
             PageMessage::AppReady => self.on_page_ready(pane),
-            PageMessage::Split => self.split(),
+            PageMessage::Split => self.split(SPLIT_RETRIES),
             PageMessage::Unsplit => self.unsplit(pane),
             PageMessage::UpdateAnswer(wants_update) => {
                 if !wants_update {
@@ -725,8 +732,9 @@ impl App {
     }
 
     /// Opens a second client beside the first, unless there already is one.
-    fn split(&mut self) {
-        if self.panes.len() != 1 {
+    fn split(&mut self, retries_left: u32) {
+        // Setup may have been opened between retries.
+        if self.is_in_setup || self.panes.len() != 1 {
             return;
         }
         let bounds = pane::rects(&self.window, self.dock.is_some(), 2).remove(1);
@@ -746,6 +754,15 @@ impl App {
                 self.contexts.push(context);
                 self.panes.push(view);
                 self.layout();
+            }
+            Err(_) if retries_left > 0 => {
+                let proxy = self.proxy.clone();
+                thread::spawn(move || {
+                    thread::sleep(SPLIT_RETRY_DELAY);
+                    let _ = proxy.send_event(AppEvent::RetrySplit {
+                        retries_left: retries_left - 1,
+                    });
+                });
             }
             Err(e) => eprintln!("could not split the window: {e}"),
         }
