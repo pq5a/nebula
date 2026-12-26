@@ -15,6 +15,12 @@
     --edge: rgba(255, 255, 255, 0.32);
   }
 
+  /* Discord's light mode gives the dock a light background. */
+  html.nb-light {
+    --text: #1b1a22;
+    --muted: rgba(27, 26, 34, 0.68);
+  }
+
   * {
     box-sizing: border-box;
   }
@@ -519,12 +525,15 @@
 
     function setColors(accent, background) {
       if (HEX_COLOR.test(accent || "")) root.style.setProperty("--accent", accent);
-      if (HEX_COLOR.test(background || "")) root.style.setProperty("--bg", background);
+      if (!HEX_COLOR.test(background || "")) return;
+      root.style.setProperty("--bg", background);
+      var channels = [1, 3, 5].map(function (start) { return parseInt(background.slice(start, start + 2), 16); });
+      var brightness = channels[0] * 0.299 + channels[1] * 0.587 + channels[2] * 0.114;
+      root.classList.toggle("nb-light", brightness > 150);
     }
 
     window.__nebulaProfile = function (profile) {
       if (!profile || !profile.name) return;
-      setColors(profile.accent, profile.bg);
       var avatar = profile.avatar
         ? '<img class="avatar" alt="" src="' + escapeHtml(profile.avatar) + '">'
         : '<div class="avatar"></div>';

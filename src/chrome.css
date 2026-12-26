@@ -64,6 +64,7 @@
 }
 
 #nb-titlebar button.nb-settings,
+#nb-titlebar button.nb-unsplit,
 #nb-titlebar button.nb-account {
   width: 40px;
 }

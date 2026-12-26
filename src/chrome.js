@@ -62,6 +62,8 @@
   var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
   // Text and icons drawn on top of the accent colour.
   var ON_ACCENT = /^--(control-primary|button-filled-brand|badge-primary)-(text|icon)/;
+  // Below this contrast the light account symbol is hard to see on the accent colour.
+  var MIN_SYMBOL_CONTRAST = 3;
   var PLACE_SEARCH_DELAY_MS = 250;
   var THROTTLED_FRAME_MS = 100;
   var PROFILE_POLL_MS = 3000;
@@ -357,7 +359,18 @@
   function themeRule(theme) {
     return '[data-nb-theme="' + theme.id + '"] { --nb-bg:' + theme.bg + "; --nb-panel:" + theme.panel +
       "; --nb-accent:" + theme.accent + "; --nb-text:" + theme.text + "; --nb-muted:" + theme.muted +
-      "; --nb-glow:" + theme.accent + "59; }";
+      "; --nb-glow:" + theme.accent + "59; }" + accountSymbolRule(theme);
+  }
+
+  // Picking two similar light colours leaves a light symbol on a light circle, so the
+  // circle takes the full accent colour and the symbol turns black.
+  function accountSymbolRule(theme) {
+    if (theme.id !== "custom") return "";
+    var text = relativeLuminance.apply(null, hexToHsl(theme.text));
+    var accent = relativeLuminance.apply(null, hexToHsl(theme.accent));
+    if (contrastRatio(text, accent) >= MIN_SYMBOL_CONTRAST) return "";
+    return '\nhtml[data-nb-theme="custom"] #nb-titlebar .nb-avatar { color: #000; ' +
+      "background: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,.05)), var(--nb-accent); }";
   }
 
   // Discord's own colour variables, as parsed before Nebula overrode them.
@@ -483,6 +496,7 @@
     if (rescan) readOriginalColors();
     recolor(currentTheme);
     if (styleObserver) styleObserver.takeRecords();
+    sendPalette();
   }
 
   var isRescanQueued = false;
@@ -497,8 +511,27 @@
     }, 50);
   }
 
+  // The colour behind Discord's chat as it looks on screen, for the dock to match. Under
+  // liquid glass the chat surface is see-through and sits on Discord's darkest one.
+  function discordBackground() {
+    var chat = appliedColors["--background-base-lower"];
+    var base = appliedColors["--background-base-lowest"];
+    if (!chat || !base) return currentTheme.bg;
+    var front = parseColor(chat.wanted);
+    var back = parseColor(base.wanted);
+    return "#" + [0, 1, 2].map(function (i) {
+      var channel = Math.round(front[i] * front[3] + back[i] * (1 - front[3]));
+      return channel.toString(16).padStart(2, "0");
+    }).join("");
+  }
+
+  var lastPaletteJson = "";
+
   function sendPalette() {
-    send("palette:" + JSON.stringify({ accent: currentTheme.accent, bg: currentTheme.bg, glass: settings.glass }));
+    var json = JSON.stringify({ accent: currentTheme.accent, bg: discordBackground(), glass: settings.glass });
+    if (json === lastPaletteJson) return;
+    lastPaletteJson = json;
+    send("palette:" + json);
   }
 
   function applyTheme(theme, shouldSave) {
@@ -509,9 +542,10 @@
       settings.themeId = theme.id;
       send("theme:" + theme.id);
     }
+    // Sent even if unchanged, as the other split client may have set the dock's colours since.
+    lastPaletteJson = "";
     retheme(false);
     markSelected(themeList, ".nb-opt", currentTheme.id);
-    sendPalette();
   }
 
   // ---------------------------------------------------------------- cursor
@@ -627,7 +661,6 @@
     rootElement.classList.toggle("nb-glass", isOn);
     send("glass:" + (isOn ? "on" : "off"));
     retheme(true);
-    sendPalette();
   }
 
   function buildAmbientLayer() {
@@ -700,9 +733,7 @@
       id: user ? user.id : "",
       joined: "",
       avatar: "",
-      status: "Signed in",
-      accent: currentTheme.accent,
-      bg: currentTheme.bg
+      status: "Signed in"
     };
     var isLoggedOut = location.pathname.indexOf("/login") === 0 || (!user && !panel && !!store);
     if (!user && isLoggedOut) {
@@ -1484,6 +1515,8 @@
     bar.innerHTML =
       titlebarButton("nb-settings", "settings", "Nebula settings", ICONS.gear) +
       '<div class="nb-brand"><span class="nb-dot"></span>Nebula</div><div class="nb-spacer"></div>' +
+      // Only the client that F12 opened can close itself.
+      (window.__nebulaIsSplit ? titlebarButton("nb-unsplit", "unsplit", "Close split", ICONS.close) : "") +
       titlebarButton("nb-account", "accounts", "Accounts", '<span class="nb-avatar">' + ICONS.user + "</span>") +
       '<span class="nb-sep"></span>' +
       titlebarButton("nb-wc", "minimize", "Minimize", ICONS.minimize) +
@@ -1503,7 +1536,7 @@
       if (event.detail === 2) send("maximize");
       else startWindowDrag();
     });
-    bar.querySelectorAll(".nb-wc").forEach(function (button) {
+    bar.querySelectorAll(".nb-wc, .nb-unsplit").forEach(function (button) {
       button.addEventListener("click", function () { send(button.dataset.act); });
     });
     return bar;
@@ -1592,7 +1625,6 @@
 
     retheme(true);
     watchDiscordStyles();
-    sendPalette();
     send(JSON.stringify({ op: "list" }));
     syncProfileTimer();
     if (location.pathname.indexOf("/login") === 0) send(JSON.stringify({ op: "login-page" }));

@@ -131,6 +131,10 @@ pub fn build_discord(
     {
         builder = builder.with_additional_browser_args(WEBVIEW_ARGS);
     }
+    if pane > 0 {
+        // Gives the second client its close button.
+        builder = builder.with_initialization_script("window.__nebulaIsSplit = true;");
+    }
     for script in scripts {
         builder = builder.with_initialization_script(script);
     }

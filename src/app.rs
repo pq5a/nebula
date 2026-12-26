@@ -373,6 +373,7 @@ impl App {
             PageMessage::Window(command) => self.on_window_command(command, control_flow),
             PageMessage::AppReady => self.on_page_ready(pane),
             PageMessage::Split => self.split(),
+            PageMessage::Unsplit => self.unsplit(pane),
             PageMessage::UpdateAnswer(wants_update) => {
                 if !wants_update {
                     // Do not ask again when the page reloads.
@@ -723,7 +724,7 @@ impl App {
         self.send_dock_idle();
     }
 
-    /// Opens a second client beside the first. Works once per launch.
+    /// Opens a second client beside the first, unless there already is one.
     fn split(&mut self) {
         if self.panes.len() != 1 {
             return;
@@ -748,6 +749,20 @@ impl App {
             }
             Err(e) => eprintln!("could not split the window: {e}"),
         }
+    }
+
+    /// Closes the second client. Only that client may ask for it.
+    fn unsplit(&mut self, pane: usize) {
+        if pane == 0 || pane >= self.panes.len() {
+            return;
+        }
+        self.panes.truncate(1);
+        self.contexts.truncate(1);
+        self.pending_login.take_if(|(p, _)| *p == pane);
+        self.layout();
+        self.focus_single_pane();
+        // The closed client may have been previewing a theme in the dock.
+        self.sync_pane(0);
     }
 
     fn on_account(&mut self, pane: usize, request: accounts::Request) {

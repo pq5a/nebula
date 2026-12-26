@@ -61,8 +61,8 @@ The hash must match the one listed for that release.
   The window becomes two Discord clients side by side, each with its own title bar,
   settings and account list. The right client has its own profile folder
   (`%APPDATA%\Nebula\right-pane`), so it starts signed out and can be logged in to a
-  second account. The split works once per launch: further F12 presses do nothing.
-  It is not saved, so the next launch starts with one client.
+  second account. The **X** next to the right client's account button
+  closes it again, and F12 can then reopen it. The split is not saved, so the next launch starts with one client.
 - Right dock (off by default): turn on **Right dock** in the settings menu to show a
   panel along the right edge of the window. It has three glass-style cards that lean
   toward the pointer: the time and date, the current temperature and conditions, and
@@ -80,7 +80,8 @@ The hash must match the one listed for that release.
   colour layer. Turning it off restores the solid look. The choice is saved to
   `%APPDATA%\Nebula\user-data.txt`.
 - The theme also reaches the right dock, signed in or not: the page sends the theme's
-  colours and the glass choice to Nebula on every change, and the dock follows them.
+  colours and the glass choice to Nebula on every change, and the dock follows them. Its
+  background is the same colour as Discord's chat area.
 - Button hover/press transitions are disabled in the injected stylesheet.
 - The window has no native title bar. Nebula draws its own (`src/chrome.js`), 32px
   tall to match Windows 11's caption buttons, with minimize, maximize and close
