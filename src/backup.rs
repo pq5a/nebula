@@ -27,8 +27,9 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 type Settings = BTreeMap<String, String>;
 
-/// Every setting that belongs in a backup. `setup-done` is about this PC, so it stays out.
-const KEYS: [&str; 13] = [
+/// Every setting that belongs in a backup. `setup-done` and `window` are about this PC, so they
+/// stay out.
+const KEYS: [&str; 21] = [
     "theme",
     "custom-theme",
     "throttle",
@@ -42,7 +43,19 @@ const KEYS: [&str; 13] = [
     "no-vencord",
     places::WEATHER_KEY,
     places::CLOCK_KEY,
+    prefs::ZOOM_KEY,
+    prefs::ON_TOP_KEY,
+    prefs::CLOSE_TO_TRAY_KEY,
+    prefs::BADGE_KEY,
+    prefs::CLOCK_HOURS_KEY,
+    prefs::TEMP_UNIT_KEY,
+    dock::NOTES_KEY,
+    dock::TIMER_KEY,
 ];
+
+/// What the user wrote or started, rather than a setting with a default to go back to. A backup
+/// that does not mention these, such as one from an older version, leaves them alone.
+const KEPT_KEYS: [&str; 2] = [dock::NOTES_KEY, dock::TIMER_KEY];
 
 #[derive(Debug, PartialEq)]
 struct Locked {
@@ -61,11 +74,21 @@ fn is_valid(key: &str, value: &str) -> bool {
     match key {
         "theme" => value == "custom" || themes::known_theme(value).is_some(),
         "custom-theme" => themes::parse_custom(value).is_some(),
-        "throttle" | "glass" | "dock" => matches!(value, "on" | "off"),
+        "throttle"
+        | "glass"
+        | "dock"
+        | prefs::ON_TOP_KEY
+        | prefs::CLOSE_TO_TRAY_KEY
+        | prefs::BADGE_KEY => matches!(value, "on" | "off"),
+        prefs::ZOOM_KEY => prefs::parse_zoom(value).is_some(),
+        prefs::CLOCK_HOURS_KEY => prefs::known_clock_hours(value).is_some(),
+        prefs::TEMP_UNIT_KEY => prefs::known_temp_unit(value).is_some(),
         "cursor" => prefs::known_cursor(value).is_some(),
         "home-color" => prefs::known_home_color(value).is_some(),
         "dock-order" => dock::parse_order(value).is_some(),
         dock::HIDDEN_KEY => dock::parse_hidden(value).is_some(),
+        dock::NOTES_KEY => dock::parse_notes(value).is_some(),
+        dock::TIMER_KEY => dock::parse_timer(value).is_some(),
         background::BLUR_KEY => background::parse_blur(value).is_some(),
         "no-vencord" => value == "yes",
         places::WEATHER_KEY | places::CLOCK_KEY => Place::parse(value).is_some(),
@@ -203,8 +226,13 @@ impl Backup {
     }
 
     /// Makes the saved settings match the backup, including ones it leaves at their default.
+    /// Close the dock first, as it saves its notes and timer by itself.
     pub fn restore_settings(&self, data_dir: &Path) -> Result<(), String> {
-        userdata::replace(data_dir, &KEYS, &self.settings)
+        let keys: Vec<&str> = KEYS
+            .into_iter()
+            .filter(|key| !KEPT_KEYS.contains(key) || self.settings.contains_key(*key))
+            .collect();
+        userdata::replace(data_dir, &keys, &self.settings)
             .map_err(|e| format!("Could not save the imported settings: {e}"))
     }
 }
@@ -259,6 +287,28 @@ mod tests {
     }
 
     #[test]
+    fn notes_and_timer_are_only_replaced_by_others() {
+        let (from, to) = (scratch("notes-from"), scratch("notes-to"));
+        let file = from.join("export.json");
+        let (mine, theirs) = (r#""mine""#, r#""a=b\nsecond \"line\"""#);
+        let timer = r#"{"mode":"set","total":60000}"#;
+        userdata::set(&to, dock::NOTES_KEY, mine).unwrap();
+        userdata::set(&to, dock::TIMER_KEY, timer).unwrap();
+
+        export(&from, &file, &[], "").unwrap();
+        read(&file).unwrap().restore_settings(&to).unwrap();
+        assert_eq!(userdata::get(&to, dock::NOTES_KEY).as_deref(), Some(mine));
+        assert_eq!(userdata::get(&to, dock::TIMER_KEY).as_deref(), Some(timer));
+
+        userdata::set(&from, dock::NOTES_KEY, theirs).unwrap();
+        userdata::set(&from, dock::TIMER_KEY, "broken").unwrap();
+        export(&from, &file, &[], "").unwrap();
+        read(&file).unwrap().restore_settings(&to).unwrap();
+        assert_eq!(userdata::get(&to, dock::NOTES_KEY).as_deref(), Some(theirs));
+        assert_eq!(userdata::get(&to, dock::TIMER_KEY).as_deref(), Some(timer));
+    }
+
+    #[test]
     fn passwords_never_reach_the_file_in_the_clear() {
         let dir = scratch("clear");
         let file = dir.join("export.json");
@@ -282,6 +332,25 @@ mod tests {
     }
 
     #[test]
+    fn window_settings_are_checked() {
+        let backup = parse(
+            r#"{"app":"Nebula","format":1,"settings":{"zoom":"150","on-top":"on","badge":"off","clock-hours":"24","temp-unit":"f","window":"0,0,900,700,normal"}}"#,
+        )
+        .unwrap();
+        let keys: Vec<&str> = backup.settings.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            ["badge", "clock-hours", "on-top", "temp-unit", "zoom"]
+        );
+
+        let backup = parse(
+            r#"{"app":"Nebula","format":1,"settings":{"zoom":"900","on-top":"yes","close-to-tray":"1","clock-hours":"13","temp-unit":"k"}}"#,
+        )
+        .unwrap();
+        assert!(backup.settings.is_empty());
+    }
+
+    #[test]
     fn unknown_or_bad_settings_are_dropped() {
         let backup = parse(
             r#"{"app":"Nebula","format":1,"settings":{"theme":"custom","cursor":"../evil","glass":"on","x":"y","setup-done":"no"}}"#,
@@ -289,5 +358,52 @@ mod tests {
         .unwrap();
         let keys: Vec<&str> = backup.settings.keys().map(String::as_str).collect();
         assert_eq!(keys, ["glass"]);
+    }
+
+    #[test]
+    fn each_dock_setting_is_checked_on_import() {
+        let kept = |key: &str, value: Value| {
+            let file = json!({ "app": APP, "format": FORMAT, "settings": { key: value } });
+            parse(&file.to_string()).unwrap().settings.contains_key(key)
+        };
+        let notes = |length: usize| Value::from("a".repeat(length)).to_string();
+        for (key, good, bad) in [
+            (dock::HIDDEN_KEY, "time,+notes".into(), "+time"),
+            ("dock-order", "timer,notes".into(), "timer,timer"),
+            (dock::NOTES_KEY, notes(4000), "plain text"),
+            (
+                dock::TIMER_KEY,
+                r#"{"mode":"set","total":1000}"#.to_owned(),
+                r#"{"mode":"set","total":1}"#,
+            ),
+            (prefs::ZOOM_KEY, "50".into(), "49"),
+        ] {
+            assert!(kept(key, Value::from(good)), "{key}");
+            assert!(!kept(key, Value::from(bad)), "{key}: {bad}");
+        }
+        assert!(!kept(dock::NOTES_KEY, Value::from(notes(4001))));
+        // Settings are saved as text, so other kinds of JSON are not taken.
+        assert!(!kept(prefs::ZOOM_KEY, Value::from(150)));
+        assert!(!kept(prefs::ON_TOP_KEY, Value::from(true)));
+    }
+
+    #[test]
+    fn this_pcs_window_is_neither_exported_nor_imported() {
+        let (from, to) = (scratch("window-from"), scratch("window-to"));
+        let file = from.join("export.json");
+        userdata::set(&from, "window", "0,0,900,700,normal").unwrap();
+        userdata::set(&from, prefs::ZOOM_KEY, "150").unwrap();
+        export(&from, &file, &[], "").unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("900,700"));
+
+        userdata::set(&to, "window", "5,5,800,600,maximized").unwrap();
+        userdata::set(&to, prefs::ON_TOP_KEY, "on").unwrap();
+        read(&file).unwrap().restore_settings(&to).unwrap();
+        assert_eq!(
+            userdata::get(&to, "window").as_deref(),
+            Some("5,5,800,600,maximized")
+        );
+        assert_eq!(userdata::get(&to, prefs::ZOOM_KEY).as_deref(), Some("150"));
+        assert_eq!(userdata::get(&to, prefs::ON_TOP_KEY), None);
     }
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Nebula setup</title>
@@ -120,12 +120,18 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    /* A screen taller than the window scrolls instead of losing its top. */
+    justify-content: safe center;
+    overflow-y: auto;
     padding: 48px 24px 24px;
     opacity: 0;
     pointer-events: none;
     transform: scale(0.97);
     transition: opacity 0.45s ease, transform 0.45s ease;
+  }
+
+  .screen > * {
+    flex-shrink: 0;
   }
 
   .screen.active {
@@ -189,6 +195,12 @@
     }
   }
 
+  /* Focus moves to a screen's heading so it is read out; it is not a control. */
+  h1:focus,
+  h2:focus {
+    outline: none;
+  }
+
   h1 {
     margin: 22px 0 4px;
     font-size: 30px;
@@ -243,35 +255,36 @@
     height: 16px;
   }
 
-  details.devtools {
+  details.options {
     margin-top: 26px;
     color: var(--muted);
     font-size: 12px;
     width: 300px;
   }
 
-  details.devtools summary {
+  details.options summary {
     cursor: pointer;
     text-align: center;
     list-style: none;
     opacity: 0.7;
   }
 
-  details.devtools summary:hover {
+  details.options summary:hover,
+  details.options summary:focus-visible {
     opacity: 1;
   }
 
-  details.devtools summary::-webkit-details-marker {
+  details.options summary::-webkit-details-marker {
     display: none;
   }
 
-  .devbox {
+  .options-box {
     padding: 14px;
     margin-top: 10px;
     border-radius: 16px;
   }
 
-  .devbox label {
+  .options-box label {
     display: block;
     margin: 6px 0 4px;
   }
@@ -351,6 +364,10 @@
   }
 
   .theme-opt:has(input:focus-visible),
+  .check input:focus-visible,
+  .row-check input:focus-visible,
+  summary:focus-visible,
+  #titlebar button:focus-visible,
   .hold:focus-visible,
   .btn:focus-visible {
     outline: 2px solid var(--accent);
@@ -457,6 +474,7 @@
   }
 
   .done-title {
+    line-height: 1.4;
     font-size: 26px;
     font-weight: 700;
     margin: 18px 0 6px;
@@ -495,9 +513,38 @@
     background: none;
   }
 
-  #s3 {
-    overflow-y: auto;
-    justify-content: safe center;
+  @media (max-height: 520px) {
+    .orb,
+    .orb.small {
+      width: 130px;
+      height: 130px;
+    }
+
+    .screen {
+      padding-top: 40px;
+      padding-bottom: 16px;
+    }
+
+    .sub {
+      margin-bottom: 18px;
+    }
+
+    .settings {
+      padding: 18px 22px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .blob,
+    .orb {
+      animation: none;
+    }
+
+    .screen,
+    .screen.pop {
+      transform: none;
+      transition: none;
+    }
   }
 </style>
 </head>
@@ -508,23 +555,23 @@
 
 <div id="titlebar">
   <div class="drag" id="drag"></div>
-  <button id="btn-min" title="Minimize">&#8211;</button>
-  <button id="btn-close" title="Close">&#10005;</button>
+  <button id="btn-min" title="Minimize" aria-label="Minimize">&#8211;</button>
+  <button id="btn-close" title="Close" aria-label="Close">&#10005;</button>
 </div>
 
-<section class="screen active" id="s1">
+<section class="screen active" id="s1" aria-labelledby="h-welcome">
   <div class="orb" aria-hidden="true"></div>
-  <h1>Nebula</h1>
+  <h1 id="h-welcome">Nebula</h1>
   <p class="sub">Discord, without the clutter.</p>
-  <button class="hold" id="holdBtn"><div class="fill" id="fill"></div><span>Begin</span></button>
+  <button class="hold" id="holdBtn" aria-describedby="holdHint"><div class="fill" id="fill"></div><span>Begin</span></button>
   <div class="hint" id="holdHint">Hold for 2 seconds</div>
 </section>
 
-<section class="screen" id="s2">
+<section class="screen" id="s2" aria-labelledby="h-settings">
   <div class="glass settings">
-    <h2>Make it yours</h2>
-    <div class="section-title">Theme</div>
-    <div class="themes" id="themes"></div>
+    <h2 id="h-settings" tabindex="-1">Make it yours</h2>
+    <div class="section-title" id="theme-title">Theme</div>
+    <div class="themes" id="themes" role="radiogroup" aria-labelledby="theme-title"></div>
 
     <div class="section-title">Look and behaviour</div>
     <label class="check"><input type="checkbox" id="glass"><div><div class="t">Liquid glass look</div><div class="d">Frosted, translucent panels in the client.</div></div></label>
@@ -539,35 +586,35 @@
   </div>
 </section>
 
-<section class="screen" id="s3">
+<section class="screen" id="s3" aria-labelledby="h-ready">
   <div class="orb small" aria-hidden="true"></div>
-  <div class="done-title">You're all set</div>
-  <p class="done-text">Nebula will be installed and shortcuts created where you choose in Dev Tools. Press Begin to open your client.</p>
+  <h2 class="done-title" id="h-ready" tabindex="-1">You're all set</h2>
+  <p class="done-text">Nebula will be installed and shortcuts created where you choose in Install options. Press Begin to open your client.</p>
   <button class="btn primary begin" id="finish">Begin</button>
 
-  <details class="devtools">
-    <summary>Dev Tools</summary>
-    <div class="devbox glass">
+  <details class="options">
+    <summary>Install options</summary>
+    <div class="options-box glass">
       <label for="loc">Install nebula.exe to</label>
       <select id="loc">
         <option value="default">Local app folder (default)</option>
         <option value="documents">Documents\Nebula</option>
         <option value="custom">Custom folder...</option>
       </select>
-      <input type="text" id="customDir" placeholder="C:\Games\Nebula" class="custom-dir" hidden>
+      <input type="text" id="customDir" placeholder="C:\Games\Nebula" class="custom-dir" aria-label="Custom folder path" hidden>
       <label class="row-check"><input type="checkbox" id="desktopShortcut" checked> Add a desktop shortcut</label>
       <label class="row-check"><input type="checkbox" id="startMenu" checked> Add a Start menu shortcut</label>
     </div>
   </details>
 
   <div class="nav center"><button class="btn ghost" id="back3">Back</button></div>
-  <div id="busy" class="hint"></div>
-  <div id="err"></div>
+  <div id="busy" class="hint" role="status"></div>
+  <div id="err" role="alert"></div>
 </section>
 
-<section class="screen" id="s4">
+<section class="screen" id="s4" aria-labelledby="h-installed">
   <div class="orb small" aria-hidden="true"></div>
-  <div class="done-title">Nebula is installed</div>
+  <h2 class="done-title" id="h-installed" tabindex="-1">Nebula is installed</h2>
   <p class="done-text">You can now close this window and delete the installer.</p>
   <p class="done-text small" id="installedAt"></p>
   <button class="btn primary begin" id="closeSetup">Close</button>
@@ -585,7 +632,11 @@
     { id: "rose", name: "Rose", bg: "#170a12", accent: "#f472b6" },
     { id: "forest", name: "Forest", bg: "#09120a", accent: "#84cc16" },
     { id: "solar", name: "Solar", bg: "#15110a", accent: "#fbbf24" },
-    { id: "graphite", name: "Graphite", bg: "#0b0c0f", accent: "#94a3b8" }
+    { id: "graphite", name: "Graphite", bg: "#0b0c0f", accent: "#94a3b8" },
+    { id: "eclipse", name: "Eclipse", bg: "#000000", accent: "#e5e5e5" },
+    { id: "crimson", name: "Crimson", bg: "#12060a", accent: "#ff5c6c" },
+    { id: "orchid", name: "Orchid", bg: "#130717", accent: "#e879f9" },
+    { id: "mocha", name: "Mocha", bg: "#14100d", accent: "#dcb999" }
   ];
   var OPTION_IDS = ["glass", "sidebar", "lowPower", "vencord"];
   var HOLD_MS = 2000;
@@ -615,6 +666,10 @@
     screens[number].inert = false;
     screens[number].classList.add("active");
     byId("err").textContent = "";
+    // The control that was focused is now unreachable, so start at the top of the new screen.
+    screens[number].scrollTop = 0;
+    var start = number === 1 ? holdButton : screens[number].querySelector("h2");
+    start.focus({ preventScroll: true });
   }
 
   // Hidden screens must not be reachable with Tab and Enter.

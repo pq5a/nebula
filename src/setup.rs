@@ -1,13 +1,17 @@
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
 
-use crate::{dock, prefs, themes, userdata};
+use crate::{dock, instance, prefs, themes, updater, userdata};
 
 pub const HTML: &str = include_str!("setup.html");
 const EXE_NAME: &str = "Nebula.exe";
@@ -18,6 +22,7 @@ const DESCRIPTION: &str = "Nebula Discord Client";
 /// Where setup last installed Nebula.
 const DIR_KEY: &str = "install-dir";
 const SELF_VERSION: &str = env!("CARGO_PKG_VERSION");
+const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn default_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -245,11 +250,55 @@ impl Scan {
     }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub fn same_path(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
         _ => a.as_os_str().eq_ignore_ascii_case(b.as_os_str()),
     }
+}
+
+/// Runs the command and returns what it printed, giving up and killing it after `timeout`,
+/// so a blocked or hung program cannot leave setup waiting forever.
+fn run_within(mut command: Command, timeout: Duration) -> Result<String, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not run PowerShell: {e}"))?;
+    let mut pipe = child.stdout.take().ok_or("PowerShell has no output")?;
+    let (sender, output) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        let _ = sender.send(bytes);
+    });
+
+    let deadline = Instant::now() + timeout;
+    let too_slow = || "PowerShell took too long to answer".to_string();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(result.map_or_else(|e| e.to_string(), |_| too_slow()));
+            }
+        }
+    };
+    if !status.success() {
+        return Err("PowerShell reported an error".into());
+    }
+    // A program it started may still hold the output open.
+    let left = deadline.saturating_duration_since(Instant::now());
+    let bytes = output
+        .recv_timeout(left.max(Duration::from_secs(1)))
+        .map_err(|_| too_slow())?;
+    Ok(String::from_utf8_lossy(&bytes)
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_owned())
 }
 
 /// Runs a hidden PowerShell script with the given environment and returns what it printed.
@@ -260,7 +309,8 @@ fn run_powershell(script: &str, variables: &[(&str, &OsStr)]) -> Result<String, 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // Without this, folder names with accented letters come back garbled.
     let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8\n{script}");
-    let output = Command::new(system_exe(r"WindowsPowerShell\v1.0\powershell.exe"))
+    let mut command = Command::new(system_exe(r"WindowsPowerShell\v1.0\powershell.exe"));
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -269,16 +319,8 @@ fn run_powershell(script: &str, variables: &[(&str, &OsStr)]) -> Result<String, 
         ])
         .args(["-Command", &script])
         .envs(variables.iter().copied())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("could not run PowerShell: {e}"))?;
-    if !output.status.success() {
-        return Err("PowerShell reported an error".into());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_start_matches('\u{feff}')
-        .trim()
-        .to_owned())
+        .creation_flags(CREATE_NO_WINDOW);
+    run_within(command, POWERSHELL_TIMEOUT)
 }
 
 #[cfg(target_os = "windows")]
@@ -348,14 +390,62 @@ pub fn scan_installs(_known_exes: &[PathBuf]) -> Result<Scan, String> {
     Ok(Scan::default())
 }
 
+/// Whether installing would replace an exe that differs from the one running setup.
+fn would_overwrite(source: &Path, target: &Path) -> bool {
+    target.exists()
+        && !same_path(source, target)
+        && !matches!((fs::read(source), fs::read(target)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Windows does not let a running program be opened for writing.
+fn is_running(exe: &Path) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(exe)
+        .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+}
+
 pub fn install_exe(dir: &Path) -> Result<PathBuf, String> {
     let source = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
+    install_from(&source, dir)
+}
+
+fn install_from(source: &Path, dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let target = dir.join(EXE_NAME);
-    if !same_path(&source, &target) {
-        fs::copy(&source, &target).map_err(|e| format!("could not copy nebula.exe: {e}"))?;
+    // Nothing to write if this very version is already there.
+    if same_path(source, &target) || (target.exists() && !would_overwrite(source, &target)) {
+        return Ok(target);
     }
+    if is_running(&target) {
+        return Err(format!(
+            "Nebula is running from {}. Close Nebula first, then try again.",
+            dir.display()
+        ));
+    }
+    let bytes = fs::read(source).map_err(|e| format!("could not read nebula.exe: {e}"))?;
+    updater::replace_exe(&target, &bytes, &updater::sha256_hex(&bytes))
+        .map_err(|e| format!("could not install nebula.exe: {e}"))?;
     Ok(target)
+}
+
+/// Without a list of installs nothing may be deleted, and no other exe overwritten.
+fn scan_or_nothing(
+    scan: Result<Scan, String>,
+    source: &Path,
+    target: &Path,
+) -> Result<Scan, String> {
+    scan.or_else(|e| {
+        if would_overwrite(source, target) {
+            return Err(format!(
+                "{e}, so {} was not overwritten. Choose another folder. Nothing was changed.",
+                target.display()
+            ));
+        }
+        eprintln!("{e}");
+        Ok(Scan::default())
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -405,13 +495,16 @@ fn remove_old_install(exe: &Path) {
         return;
     }
     if let Some(dir) = exe.parent() {
-        let _ = fs::remove_file(dir.join("Nebula.old.exe"));
+        let _ = fs::remove_file(dir.join(updater::OLD_NAME));
+        let _ = fs::remove_file(dir.join(updater::NEW_NAME));
         let _ = fs::remove_dir(dir);
     }
 }
 
 pub fn launch(exe: &Path) -> Result<(), String> {
     let mut command = Command::new(exe);
+    // The new copy waits for this one to close, instead of asking it to show its window.
+    command.env(instance::RESTART_VARIABLE, "1");
     if let Some(dir) = exe.parent() {
         command.current_dir(dir);
     }
@@ -425,8 +518,8 @@ pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
     let mut known = known_exes(&choices.dir.join(EXE_NAME));
     known.push(me.clone());
-    let scan = scan_installs(&known)?;
     let target = choices.dir.join(EXE_NAME);
+    let scan = scan_or_nothing(scan_installs(&known), &me, &target)?;
     if scan
         .installs
         .iter()
@@ -483,7 +576,7 @@ pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
     // Last, so that a shortcut Windows refuses does not leave setup unfinished.
     create_shortcuts(&exe, choices.desktop_shortcut, choices.start_menu).map_err(|e| {
         format!(
-            "Nebula is installed in {}, but {e}. Try again, or untick a shortcut in Dev Tools.",
+            "Nebula is installed in {}, but {e}. Try again, or untick a shortcut in Install options.",
             choices.dir.display()
         )
     })?;
@@ -635,6 +728,78 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A fresh folder for one test.
+    fn scratch(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nebula-inst-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn installing_replaces_the_exe_and_keeps_the_previous_one() {
+        let root = scratch("replace");
+        let (source, dir) = (root.join("setup.exe"), root.join("app"));
+        fs::write(&source, "new").unwrap();
+        let target = install_from(&source, &dir).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert!(!dir.join(updater::OLD_NAME).exists());
+        fs::write(&target, "previous").unwrap();
+        install_from(&source, &dir).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(fs::read(dir.join(updater::OLD_NAME)).unwrap(), b"previous");
+        assert!(!dir.join(updater::NEW_NAME).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_target_is_not_replaced() {
+        let root = scratch("running");
+        let (source, target) = (root.join("setup.exe"), root.join(EXE_NAME));
+        fs::write(&source, "new").unwrap();
+        fs::copy(system_exe("ping.exe"), &target).unwrap();
+        let mut child = Command::new(&target)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let result = install_from(&source, &root);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(result.unwrap_err().contains("Close Nebula first"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn without_a_scan_only_an_empty_or_identical_target_is_accepted() {
+        let root = scratch("noscan");
+        let (source, target) = (root.join("setup.exe"), root.join(EXE_NAME));
+        fs::write(&source, "new").unwrap();
+        let failed = || Err("blocked".to_string());
+        assert!(scan_or_nothing(failed(), &source, &target)
+            .unwrap()
+            .installs
+            .is_empty());
+        fs::write(&target, "new").unwrap();
+        assert!(scan_or_nothing(failed(), &source, &target).is_ok());
+        fs::write(&target, "other").unwrap();
+        assert!(scan_or_nothing(failed(), &source, &target).is_err());
+        assert!(scan_or_nothing(failed(), &target, &target).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_hung_program_is_stopped() {
+        let mut command = Command::new(system_exe("ping.exe"));
+        command.args(["-n", "30", "127.0.0.1"]);
+        let started = Instant::now();
+        let error = run_within(command, Duration::from_millis(500)).unwrap_err();
+        assert!(error.contains("too long"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
     #[test]
     fn versions_compare_as_numbers() {
         assert_eq!(parse_version("0.9.0"), Some((0, 9, 0)));
@@ -643,5 +808,32 @@ mod tests {
         assert!(parse_version("0.10.0") > parse_version("0.9.0"));
         assert_eq!(parse_version("0.9"), None);
         assert_eq!(parse_version(""), None);
+    }
+
+    #[test]
+    fn installing_the_same_version_again_keeps_the_previous_one() {
+        let root = scratch("same");
+        let (source, target) = (root.join("setup.exe"), root.join(EXE_NAME));
+        fs::write(&source, "new").unwrap();
+        fs::write(&target, "new").unwrap();
+        fs::write(root.join(updater::OLD_NAME), "previous").unwrap();
+        for from in [&source, &target] {
+            assert_eq!(install_from(from, &root).unwrap(), target);
+        }
+        assert_eq!(fs::read(root.join(updater::OLD_NAME)).unwrap(), b"previous");
+        assert!(!root.join(updater::NEW_NAME).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_programs_answer_is_trimmed_and_its_failure_is_an_error() {
+        let run = |line: &str| {
+            let mut command = Command::new(system_exe("cmd.exe"));
+            command.args(["/d", "/c", line]);
+            run_within(command, Duration::from_secs(10))
+        };
+        assert_eq!(run("echo  found ").as_deref(), Ok("found"));
+        assert!(run("exit 3").unwrap_err().contains("reported an error"));
     }
 }

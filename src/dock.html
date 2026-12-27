@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Nebula dock</title>
@@ -93,8 +93,13 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+    /* Room for the resize strip, so it does not cover the scrollbar. */
+    margin-right: 5px;
+    padding-right: 11px;
     overflow-y: auto;
-    scrollbar-width: none;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
   }
 
   .glass {
@@ -158,13 +163,24 @@
     box-shadow: 0 28px 52px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
 
-  .label::after {
-    content: "\2807\2807";
-    float: right;
+  /* The dots that move a card, with the pointer or the arrow keys. */
+  .grip {
+    margin: -3px -4px;
+    padding: 3px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: inherit;
     letter-spacing: 0;
-    opacity: 0.45;
     font-size: 13px;
     line-height: 1;
+    opacity: 0.45;
+    cursor: grab;
+  }
+
+  .grip:hover,
+  .grip:focus-visible {
+    opacity: 1;
   }
 
   body.nb-cursor-on,
@@ -255,6 +271,10 @@
     text-transform: uppercase;
     color: var(--muted);
     margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
   }
 
   .time {
@@ -264,6 +284,14 @@
     font-variant-numeric: tabular-nums;
     line-height: 1;
     text-shadow: 0 2px 14px rgba(0, 0, 0, 0.25);
+    white-space: nowrap;
+  }
+
+  .time small {
+    margin-left: 6px;
+    font-size: 20px;
+    letter-spacing: 0;
+    color: var(--muted);
   }
 
   .date {
@@ -294,8 +322,13 @@
 
   .place {
     margin-top: 10px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
     color: var(--muted);
     font-size: 13px;
+    text-align: left;
     cursor: pointer;
     display: flex;
     gap: 6px;
@@ -421,7 +454,7 @@
     color: #34d399;
   }
 
-  :is(button, .find input):focus-visible {
+  :is(button, input, textarea):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
@@ -515,6 +548,171 @@
     font-size: 13px;
   }
 
+  input,
+  textarea {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  img {
+    -webkit-user-drag: none;
+  }
+
+  textarea {
+    display: block;
+    width: 100%;
+    height: 120px;
+    resize: none;
+    padding: 9px 11px;
+    border: 1px solid rgba(127, 127, 127, 0.35);
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.18);
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    cursor: text;
+    scrollbar-width: thin;
+  }
+
+  textarea::placeholder {
+    color: var(--muted);
+  }
+
+  .countdown {
+    font-size: 46px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .timer-status {
+    min-height: 18px;
+    margin: 4px 0 8px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .presets,
+  .controls {
+    display: flex;
+    gap: 8px;
+  }
+
+  .presets {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .presets .pill,
+  .controls .pill {
+    flex: 1;
+  }
+
+  .presets .pill {
+    padding: 6px 0;
+  }
+
+  .controls {
+    margin-top: 8px;
+  }
+
+  .find input:disabled {
+    opacity: 0.55;
+  }
+
+  .glass.done {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent), 0 0 28px var(--accent);
+    animation: ring 1s ease-in-out 5;
+  }
+
+  .done .countdown,
+  .done .timer-status {
+    color: var(--text);
+    font-weight: 700;
+  }
+
+  @keyframes ring {
+    50% {
+      box-shadow: 0 0 0 4px var(--accent), 0 0 48px var(--accent);
+    }
+  }
+
+  /* Read out, not shown. */
+  .sr-only {
+    position: fixed;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* The window has no frame of its own to grab beside the dock. */
+  .resize {
+    position: fixed;
+    z-index: 10;
+  }
+
+  .resize[data-resize="n"] {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 5px;
+    cursor: ns-resize;
+  }
+
+  .resize[data-resize="s"] {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 5px;
+    cursor: ns-resize;
+  }
+
+  .resize[data-resize="e"] {
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 5px;
+    cursor: ew-resize;
+  }
+
+  .resize[data-resize="ne"] {
+    top: 0;
+    right: 0;
+    width: 10px;
+    height: 10px;
+    cursor: nesw-resize;
+  }
+
+  .resize[data-resize="se"] {
+    bottom: 0;
+    right: 0;
+    width: 10px;
+    height: 10px;
+    cursor: nwse-resize;
+  }
+
+  html.nb-max .resize {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .blob,
+    .glass.enter,
+    .glass.done {
+      animation: none;
+    }
+
+    .glass,
+    .glass.tilting,
+    .glass.tilting:not(.dragging) {
+      transform: none;
+      transition: box-shadow 0.2s ease;
+    }
+  }
+
   /* Nothing moves while Nebula is in the background. */
   html.nb-idle .blob {
     animation-play-state: paused;
@@ -554,7 +752,39 @@
       </form>
       <div id="found" role="status"></div>
     </section>
+
+    <section class="glass" data-tilt data-card="notes">
+      <div class="label">Notes</div>
+      <textarea id="notes" maxlength="4000" placeholder="Write something down" aria-label="Notes"></textarea>
+    </section>
+
+    <section class="glass" data-tilt data-card="timer">
+      <div class="label">Timer</div>
+      <div class="countdown" id="countdown" role="timer" aria-label="Time left">05:00</div>
+      <div class="timer-status" id="timer-status" role="status"></div>
+      <div class="presets" id="presets" role="group" aria-label="Timer presets">
+        <button class="pill" type="button" data-minutes="1">1 min</button>
+        <button class="pill" type="button" data-minutes="5">5 min</button>
+        <button class="pill" type="button" data-minutes="10">10 min</button>
+        <button class="pill" type="button" data-minutes="25">25 min</button>
+      </div>
+      <form class="find" id="custom-timer" novalidate>
+        <input id="custom-minutes" type="number" min="1" max="999" step="1" placeholder="Minutes" aria-label="Custom minutes" autocomplete="off">
+        <button class="pill" type="submit">Set</button>
+      </form>
+      <div class="controls">
+        <button class="pill" type="button" id="timer-start">Start</button>
+        <button class="pill" type="button" id="timer-reset">Reset</button>
+      </div>
+    </section>
   </div>
+
+  <div class="sr-only" id="announce" role="status"></div>
+  <div class="resize" data-resize="n" aria-hidden="true"></div>
+  <div class="resize" data-resize="e" aria-hidden="true"></div>
+  <div class="resize" data-resize="s" aria-hidden="true"></div>
+  <div class="resize" data-resize="ne" aria-hidden="true"></div>
+  <div class="resize" data-resize="se" aria-hidden="true"></div>
 
 <script>
   (function () {
@@ -596,10 +826,29 @@
     var clockLabel = document.getElementById("clock-label");
     var clockPlace = null;
     var clockTimer = 0;
+    var units = { hours: "auto", temp: "c" };
+    // "auto" leaves the locale to the system, and the hour cycle with it.
+    var CLOCK_STYLES = {
+      auto: [undefined, { hour: "numeric", minute: "2-digit" }],
+      "12": ["en-US", { hour: "numeric", minute: "2-digit", hourCycle: "h12" }],
+      "24": ["en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }]
+    };
 
     function formatNow(now, timeZone) {
-      var time = { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timeZone };
-      timeElement.textContent = now.toLocaleTimeString("en-GB", time);
+      var style = CLOCK_STYLES[units.hours];
+      var options = Object.assign({ timeZone: timeZone }, style[1]);
+      var parts = new Intl.DateTimeFormat(style[0], options).formatToParts(now);
+      timeElement.textContent = "";
+      // AM and PM are set smaller, or the time would not fit the card.
+      parts.forEach(function (part) {
+        if (part.type === "dayPeriod") {
+          var period = document.createElement("small");
+          period.textContent = part.value;
+          timeElement.appendChild(period);
+        } else if (part.value.trim()) {
+          timeElement.appendChild(document.createTextNode(part.value));
+        }
+      });
       dateElement.textContent = now.toLocaleDateString(undefined, Object.assign({ timeZone: timeZone }, TODAY_FORMAT));
     }
 
@@ -643,12 +892,22 @@
       }
       var isLocationShown = isLocationVisible();
       var city = isLocationShown ? escapeHtml(weather.city || "Unknown") : "•••••••";
+      var temperature = weather.temp;
+      var unit = weather.unit;
+      if (units.temp === "f" && unit === "°C") {
+        var celsius = typeof weather.celsius === "number" ? weather.celsius : temperature;
+        temperature = Math.round(celsius * 9 / 5 + 32);
+        unit = "°F";
+      }
+      var placeLabel = isLocationShown ? "Location " + city + ". Hide it" : "Location hidden. Show it";
+      var hadFocus = weatherElement.contains(document.activeElement);
       weatherElement.innerHTML =
-        '<div class="weather-row"><div class="temp">' + escapeHtml(weather.temp) + escapeHtml(weather.unit) + "</div>" +
+        '<div class="weather-row"><div class="temp">' + escapeHtml(temperature) + escapeHtml(unit) + "</div>" +
         '<div class="weather-icon">' + escapeHtml(weather.icon) + "</div></div>" +
         "<div>" + escapeHtml(weather.condition) + "</div>" +
-        '<div class="place" id="place" title="Click to show or hide"><span class="loc">' + city + "</span>" +
-        '<span class="hint">' + (isLocationShown ? "hide" : "click to reveal") + "</span></div>";
+        '<button class="place" id="place" type="button" title="Show or hide" aria-label="' + placeLabel + '"><span class="loc">' + city + "</span>" +
+        '<span class="hint">' + (isLocationShown ? "hide" : "click to reveal") + "</span></button>";
+      if (hadFocus) document.getElementById("place").focus({ preventScroll: true });
     }
 
     weatherElement.addEventListener("click", function (event) {
@@ -659,6 +918,14 @@
 
     window.__nebulaWeather = function (weather) {
       latestWeather = weather;
+      renderWeather();
+    };
+
+    window.__nebulaUnits = function (chosen) {
+      if (!chosen) return;
+      if (CLOCK_STYLES.hasOwnProperty(chosen.hours)) units.hours = chosen.hours;
+      if (chosen.temp === "c" || chosen.temp === "f") units.temp = chosen.temp;
+      updateClock();
       renderWeather();
     };
 
@@ -677,7 +944,7 @@
 
     function personHtml(person, status) {
       var avatar = person.avatar
-        ? '<img class="avatar" alt="" src="' + escapeHtml(person.avatar) + '">'
+        ? '<img class="avatar" alt="" draggable="false" src="' + escapeHtml(person.avatar) + '">'
         : '<div class="avatar"></div>';
       var joined = person.joined ? new Date(person.joined) : null;
       var facts = "";
@@ -817,16 +1084,243 @@
 
     // ------------------------------------------------------------ resting in the background
 
+    var REST_AFTER_MS = 10000;
     var isAppIdle = false;
+    // The drifting colours make every card's blur be drawn again, so they stop once
+    // nothing has happened in the dock for a while.
+    var isResting = false;
+    var restTimer = 0;
 
     function updateAnimationState() {
-      root.classList.toggle("nb-idle", isAppIdle);
+      root.classList.toggle("nb-idle", isAppIdle || isResting);
     }
 
     window.__nebulaIdle = function (isIdle) {
       isAppIdle = isIdle;
       updateAnimationState();
     };
+
+    function stayAwake() {
+      isResting = false;
+      updateAnimationState();
+      clearTimeout(restTimer);
+      restTimer = setTimeout(function () {
+        isResting = true;
+        updateAnimationState();
+      }, REST_AFTER_MS);
+    }
+
+    ["pointermove", "pointerdown", "keydown", "wheel"].forEach(function (name) {
+      document.addEventListener(name, stayAwake, { passive: true });
+    });
+    stayAwake();
+
+    // ------------------------------------------------------------ window
+
+    // Tells Nebula which view has the keyboard.
+    window.addEventListener("focus", function () {
+      send("dock:focus");
+      stayAwake();
+    });
+
+    document.querySelectorAll("[data-resize]").forEach(function (strip) {
+      strip.addEventListener("mousedown", function (event) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        send("resize:" + strip.dataset.resize);
+      });
+    });
+
+    window.__nebulaMaximized = function (isMaximized) {
+      root.classList.toggle("nb-max", !!isMaximized);
+    };
+
+    // A reload would start again from the values the dock opened with, losing later ones.
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r")) event.preventDefault();
+    });
+
+    // ------------------------------------------------------------ notes
+
+    var NOTES_DELAY_MS = 150;
+    var NOTES_MAX_WAIT_MS = 2000;
+    var notesElement = document.getElementById("notes");
+    notesElement.value = typeof window.__nebulaNotes === "string" ? window.__nebulaNotes : "";
+    var savedNotes = notesElement.value;
+    var notesTimer = 0;
+    var notesChangedAt = 0;
+
+    function saveNotes() {
+      clearTimeout(notesTimer);
+      notesChangedAt = 0;
+      if (notesElement.value === savedNotes) return;
+      savedNotes = notesElement.value;
+      send("notes-set:" + JSON.stringify(savedNotes));
+    }
+
+    notesElement.addEventListener("input", function () {
+      var now = Date.now();
+      if (!notesChangedAt) notesChangedAt = now;
+      clearTimeout(notesTimer);
+      // Steady typing must not put the save off for ever.
+      notesTimer = setTimeout(saveNotes, Math.max(0, Math.min(NOTES_DELAY_MS, notesChangedAt + NOTES_MAX_WAIT_MS - now)));
+    });
+    notesElement.addEventListener("blur", saveNotes);
+    // The dock can be closed, or Nebula quit, without warning. Both take the pointer out of
+    // the dock or a key such as Alt first.
+    root.addEventListener("mouseleave", saveNotes);
+    window.addEventListener("blur", saveNotes);
+    window.addEventListener("pagehide", saveNotes);
+    document.addEventListener("visibilitychange", saveNotes);
+    document.addEventListener("keydown", function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) saveNotes();
+    });
+
+    // ------------------------------------------------------------ timer
+
+    var MINUTE_MS = 60000;
+    var timerCard = document.querySelector('[data-card="timer"]');
+    var countdown = document.getElementById("countdown");
+    var timerStatus = document.getElementById("timer-status");
+    var startButton = document.getElementById("timer-start");
+    var resetButton = document.getElementById("timer-reset");
+    var minutesInput = document.getElementById("custom-minutes");
+    // `end` is a time of day, so a countdown carries on while the dock or Nebula is closed.
+    var timer = window.__nebulaTimer || { mode: "set", total: 5 * MINUTE_MS };
+    var tickTimer = 0;
+    var audio = null;
+
+    function timeLeft() {
+      if (timer.mode === "run") return Math.min(timer.total, Math.max(0, timer.end - Date.now()));
+      if (timer.mode === "pause") return timer.left;
+      return timer.mode === "done" ? 0 : timer.total;
+    }
+
+    function twoDigits(number) {
+      return (number < 10 ? "0" : "") + number;
+    }
+
+    function clockText(milliseconds) {
+      var seconds = Math.ceil(milliseconds / 1000);
+      var hours = Math.floor(seconds / 3600);
+      var minutes = Math.floor(seconds / 60) % 60;
+      return (hours ? hours + ":" : "") + twoDigits(minutes) + ":" + twoDigits(seconds % 60);
+    }
+
+    function renderTimer() {
+      var mode = timer.mode;
+      var isBusy = mode === "run" || mode === "pause";
+      countdown.textContent = clockText(timeLeft());
+      var status = mode === "done" ? "Time's up" : mode === "pause" ? "Paused" : "";
+      // Unchanged text is left alone, so it is not read out again.
+      if (timerStatus.textContent !== status) timerStatus.textContent = status;
+      timerCard.classList.toggle("done", mode === "done");
+      startButton.textContent = { run: "Pause", pause: "Resume", done: "Restart", set: "Start" }[mode];
+      resetButton.disabled = mode === "set";
+      timerCard.querySelectorAll("#presets button, #custom-timer input, #custom-timer button").forEach(function (control) {
+        control.disabled = isBusy;
+      });
+    }
+
+    function setTimer(next) {
+      timer = next;
+      send("timer-set:" + JSON.stringify(timer));
+      tick();
+    }
+
+    // Wakes as each second of the countdown ends.
+    function tick() {
+      clearTimeout(tickTimer);
+      if (timer.mode === "run") {
+        var left = timeLeft();
+        if (left <= 0) return finishTimer(true);
+        tickTimer = setTimeout(tick, (left % 1000 || 1000) + 5);
+      }
+      renderTimer();
+    }
+
+    function finishTimer(withSound) {
+      setTimer({ mode: "done", total: timer.total });
+      if (!withSound || timerCard.hidden) return;
+      chime();
+      timerCard.scrollIntoView({ block: "nearest" });
+    }
+
+    // The browser only lets a page make sound once it has been clicked or typed in.
+    function unlockAudio() {
+      try {
+        if (!audio) audio = new AudioContext();
+        if (audio.state === "suspended") audio.resume().catch(function () {});
+      } catch (error) {
+        audio = null;
+      }
+    }
+
+    function playNotes() {
+      var start = audio.currentTime + 0.05;
+      [880, 1175, 880, 1175].forEach(function (frequency, index) {
+        var tone = audio.createOscillator();
+        var volume = audio.createGain();
+        var at = start + index * 0.22;
+        tone.frequency.value = frequency;
+        volume.gain.setValueAtTime(0, at);
+        volume.gain.linearRampToValueAtTime(0.18, at + 0.02);
+        volume.gain.exponentialRampToValueAtTime(0.001, at + 0.2);
+        tone.connect(volume).connect(audio.destination);
+        tone.start(at);
+        tone.stop(at + 0.21);
+      });
+    }
+
+    function chime() {
+      unlockAudio();
+      if (!audio) return;
+      var askedAt = Date.now();
+      audio.resume().then(function () {
+        // A sound held back until a later click would only puzzle.
+        if (Date.now() - askedAt < 2000) playNotes();
+      }).catch(function () {});
+    }
+
+    startButton.addEventListener("click", function () {
+      unlockAudio();
+      if (timer.mode === "run") {
+        var left = Math.round(timeLeft());
+        if (left > 0) return setTimer({ mode: "pause", total: timer.total, left: left });
+        return finishTimer(true);
+      }
+      var length = timer.mode === "pause" ? timer.left : timer.total;
+      setTimer({ mode: "run", total: timer.total, end: Date.now() + length });
+    });
+
+    resetButton.addEventListener("click", function () {
+      setTimer({ mode: "set", total: timer.total });
+    });
+
+    document.getElementById("presets").addEventListener("click", function (event) {
+      var button = event.target.closest("[data-minutes]");
+      if (button) setTimer({ mode: "set", total: Number(button.dataset.minutes) * MINUTE_MS });
+    });
+
+    document.getElementById("custom-timer").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var minutes = Number(minutesInput.value);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 999) {
+        timerStatus.textContent = "Enter 1 to 999 minutes.";
+        return;
+      }
+      minutesInput.value = "";
+      setTimer({ mode: "set", total: minutes * MINUTE_MS });
+    });
+
+    // A timer that survived the dock closing needs a click before it can sound.
+    ["pointerdown", "keydown"].forEach(function (name) {
+      document.addEventListener(name, function () {
+        if (timer.mode === "run") unlockAudio();
+      }, { passive: true });
+    });
+    document.addEventListener("visibilitychange", tick);
+
 
     // ------------------------------------------------------------ custom cursor
 
@@ -855,6 +1349,13 @@
 
     // ------------------------------------------------------------ card tilt
 
+    var TEXT_FIELDS = "textarea, input";
+
+    function isTypingIn(card) {
+      var focused = document.activeElement;
+      return !!focused && card.contains(focused) && focused.matches(TEXT_FIELDS);
+    }
+
     function flatten(card) {
       card.classList.remove("tilting");
       card.style.setProperty("--rx", "0deg");
@@ -864,6 +1365,8 @@
     document.querySelectorAll("[data-tilt]").forEach(function (card) {
       card.addEventListener("pointermove", function (event) {
         if (drag && drag.isActive) return;
+        // Text is hard to type and select on a leaning card.
+        if (event.target.closest(TEXT_FIELDS) || isTypingIn(card)) return flatten(card);
         var box = card.getBoundingClientRect();
         var x = (event.clientX - box.left) / box.width;
         var y = (event.clientY - box.top) / box.height;
@@ -874,6 +1377,7 @@
         card.classList.add("tilting");
       });
       card.addEventListener("pointerleave", function () { flatten(card); });
+      card.addEventListener("focusin", function () { if (isTypingIn(card)) flatten(card); });
     });
 
     // ------------------------------------------------------------ drag to reorder
@@ -907,8 +1411,45 @@
       card.addEventListener("animationend", function () { card.classList.remove("enter"); });
     });
 
+    var CARD_NAMES = {
+      time: "Time", weather: "Weather", discord: "Discord", lookup: "User lookup", notes: "Notes", timer: "Timer"
+    };
+    var announce = document.getElementById("announce");
     var drag = null;
     var hasJustDragged = false;
+
+    // The other card is the one moved, so the focused one keeps the keyboard.
+    function moveCard(card, step) {
+      var shown = cards();
+      var index = shown.indexOf(card);
+      var other = shown[index + step];
+      var name = CARD_NAMES[card.dataset.card];
+      if (other) {
+        stack.insertBefore(other, step < 0 ? card.nextSibling : card);
+        index += step;
+        send("dock-order:" + currentOrder());
+      }
+      announce.textContent = name + " card, position " + (index + 1) + " of " + shown.length;
+      card.scrollIntoView({ block: "nearest" });
+    }
+
+    allCards().forEach(function (card) {
+      var name = CARD_NAMES[card.dataset.card];
+      card.setAttribute("aria-label", name);
+      var grip = document.createElement("button");
+      grip.type = "button";
+      grip.className = "grip";
+      grip.textContent = "\u2807\u2807";
+      grip.title = "Drag, or use the arrow keys";
+      grip.setAttribute("aria-label", "Move " + name + " card with the up and down arrow keys");
+      grip.addEventListener("keydown", function (event) {
+        var step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        if (!drag) moveCard(card, step);
+      });
+      card.querySelector(".label").appendChild(grip);
+    });
 
     function beginDrag() {
       drag.isActive = true;
@@ -918,6 +1459,11 @@
       drag.target = drag.from;
       var gap = parseFloat(getComputedStyle(stack).rowGap) || 14;
       drag.span = drag.card.offsetHeight + gap;
+      var last = drag.cards[drag.cards.length - 1];
+      // Held within the list, so dragging cannot make it longer and scroll without end.
+      drag.lowest = drag.cards[0].offsetTop - drag.card.offsetTop;
+      drag.highest = last.offsetTop + last.offsetHeight - drag.card.offsetTop - drag.card.offsetHeight;
+      drag.frame = requestAnimationFrame(autoScroll);
       flatten(drag.card);
       drag.card.classList.add("dragging");
       root.style.cursor = "grabbing";
@@ -933,20 +1479,40 @@
 
     stack.addEventListener("pointerdown", function (event) {
       hasJustDragged = false;
-      if (event.button !== 0 || event.target.closest("input, button")) return;
+      if (event.button !== 0 || event.target.closest("input, textarea, button:not(.grip)")) return;
       var card = event.target.closest("[data-card]");
-      if (card) drag = { card: card, startY: event.clientY, isActive: false };
+      if (card) {
+        drag = { card: card, startY: event.clientY, y: event.clientY, startScroll: stack.scrollTop, isActive: false };
+      }
     });
 
     window.addEventListener("pointermove", function (event) {
       if (!drag) return;
       // The button was released outside the dock, so no pointerup arrived.
       if (!(event.buttons & 1)) return endDrag();
-      var offsetY = event.clientY - drag.startY;
+      drag.y = event.clientY;
       if (!drag.isActive) {
-        if (Math.abs(offsetY) < DRAG_THRESHOLD_PX) return;
+        if (Math.abs(drag.y - drag.startY) < DRAG_THRESHOLD_PX) return;
         beginDrag();
       }
+      moveDrag();
+    });
+
+    // Scrolls the list while a card is held near its top or bottom.
+    function autoScroll() {
+      if (!drag) return;
+      var step = drag.y < 60 ? -8 : drag.y > window.innerHeight - 50 ? 8 : 0;
+      if (step) stack.scrollTop += step;
+      drag.frame = requestAnimationFrame(autoScroll);
+    }
+
+    stack.addEventListener("scroll", function () {
+      if (drag && drag.isActive) moveDrag();
+    }, { passive: true });
+
+    function moveDrag() {
+      var offsetY = drag.y - drag.startY + stack.scrollTop - drag.startScroll;
+      offsetY = Math.min(drag.highest, Math.max(drag.lowest, offsetY));
       drag.card.style.transition = "none";
       drag.card.style.translate = "0 " + offsetY + "px";
       drag.target = slotFor(offsetY);
@@ -957,7 +1523,7 @@
         if (drag.target < drag.from && index >= drag.target && index < drag.from) shift = drag.span;
         card.style.translate = shift ? "0 " + shift + "px" : "";
       });
-    });
+    }
 
     function endDrag() {
       if (!drag) return;
@@ -965,6 +1531,7 @@
       drag = null;
       root.style.cursor = "";
       if (!finished.isActive) return;
+      cancelAnimationFrame(finished.frame);
       hasJustDragged = true;
       // The click that ends the drag comes at once. Later ones are meant.
       setTimeout(function () { hasJustDragged = false; }, 0);
@@ -997,6 +1564,12 @@
     window.addEventListener("pointerup", endDrag);
     window.addEventListener("pointercancel", endDrag);
     // A drag that ends over the weather card must not also toggle the location.
+    window.addEventListener("keydown", function (event) {
+      if (event.key !== "F11") return;
+      event.preventDefault();
+      if (!event.repeat) send("fullscreen:toggle");
+    });
+
     window.addEventListener("click", function (event) {
       if (!hasJustDragged) return;
       event.stopPropagation();
@@ -1004,6 +1577,9 @@
     }, true);
 
     window.__nebulaClock(window.__nebulaClockPlace || null);
+    // One that ran out while the dock was closed is shown as finished, without the sound.
+    if (timer.mode === "run" && timer.end <= Date.now()) finishTimer(false);
+    else tick();
     window.__nebulaSetCursor(window.__nebulaCursor || "system");
     send("dock:ready");
   })();

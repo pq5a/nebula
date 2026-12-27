@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "nebula"
-version = "0.23.3"
+version = "0.24.0"
 dependencies = [
  "aes-gcm",
  "native-tls",
@@ -2979,8 +2979,6 @@ dependencies = [
 [[package]]
 name = "wry"
 version = "0.47.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61ce51277d65170f6379d8cda935c80e3c2d1f0ff712a123c8bddb11b31a4b73"
 dependencies = [
  "base64",
  "block2",

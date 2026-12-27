@@ -6,15 +6,21 @@ use serde_json::{json, Value};
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
-    Rect, WebContext, WebView, WebViewBuilder, RGBA,
+    PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, RGBA,
 };
 #[cfg(target_os = "windows")]
 use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
-use crate::{app::AppEvent, dock, flavor, links, prefs, setup, themes, vencord, vencord_data};
+use crate::{
+    app::AppEvent,
+    badge, dock, flavor,
+    links::{self, NewWindow, Sender},
+    prefs, setup, themes, vencord, vencord_data,
+};
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
 const CHROME_STYLE: &str = include_str!("chrome.css");
+const OFFLINE_HTML: &str = include_str!("offline.html");
 pub const DISCORD_URL: &str = "https://discord.com/app";
 pub const LOGIN_URL: &str = "https://discord.com/login";
 const SPLIT_GAP: u32 = 2;
@@ -48,6 +54,32 @@ pub fn set_low_memory(view: &WebView, is_low: bool) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (view, is_low);
+}
+
+/// The process that owns the windows this view's pages pop out.
+pub fn browser_process(view: &WebView) -> Option<u32> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut process = 0;
+        // SAFETY: called on the thread the view was made on, with a pointer that outlives the call.
+        unsafe {
+            let browser = view.controller().CoreWebView2().ok()?;
+            browser.BrowserProcessId(&mut process).ok()?;
+        }
+        Some(process)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = view;
+        None
+    }
+}
+
+/// The page shown while Discord cannot be reached. The browser's own has no window controls.
+pub fn offline_page(background: RGBA, is_split: bool, edges: &Value) -> String {
+    let (red, green, blue, _) = background;
+    let config = json!({ "background": [red, green, blue], "isSplit": is_split, "edges": edges });
+    html_with_startup(OFFLINE_HTML, &format!("window.__nebulaOffline = {config};"))
 }
 
 fn pane_rects(width: u32, height: u32, count: usize) -> Vec<Rect> {
@@ -87,6 +119,11 @@ pub fn rects(window: &Window, has_dock: bool, count: usize) -> Vec<Rect> {
     pane_rects(size.width.saturating_sub(reserved), size.height, count)
 }
 
+/// Whether pane number `pane` of `count` reaches the left and the right edge of the window.
+pub fn window_edges(pane: usize, count: usize, has_dock: bool) -> (bool, bool) {
+    (pane == 0, pane + 1 == count && !has_dock)
+}
+
 /// Puts `script` at the top of a built-in page. WebView2 runs initialization scripts only
 /// after such a page's own scripts, which is too late for values they read while starting.
 pub fn html_with_startup(html: &str, script: &str) -> String {
@@ -120,7 +157,10 @@ pub fn page_scripts(data_dir: &Path, profile_dir: &Path, dock_on: bool) -> Vec<S
 
 /// Which Discord client to open, and where it starts.
 pub struct Client<'a> {
-    pub pane: usize,
+    /// Names this view in every event, so ones from a view that is gone can be told apart.
+    pub view: u64,
+    /// Whether it is the second client, which has a button to close itself.
+    pub is_split: bool,
     pub url: &'a str,
     /// Runs before every other script.
     pub first_script: Option<String>,
@@ -143,36 +183,53 @@ pub fn build_discord(
     proxy: EventLoopProxy<AppEvent>,
     bounds: Rect,
 ) -> wry::Result<WebView> {
-    let pane = client.pane;
+    let view = client.view;
+    let ipc_proxy = proxy.clone();
+    let load_proxy = proxy.clone();
+    let title_proxy = proxy.clone();
     let mut builder = WebViewBuilder::with_web_context(context)
         .with_url(client.url)
         .with_bounds(bounds)
         .with_background_color(background)
         .with_devtools(flavor::HAS_DEVTOOLS)
         .with_navigation_handler(|url| {
-            let stays = links::is_in_app(&url) || !links::is_web_url(&url);
+            let stays = links::stays_in_pane(&url);
             if !stays {
                 links::open_in_browser(&url);
             }
             stays
         })
-        .with_new_window_req_handler(|url| {
-            let stays = links::is_in_app(&url);
-            if !stays {
-                links::open_in_browser(&url);
+        .with_new_window_req_handler(move |url| match links::new_window(&url) {
+            NewWindow::Popup => true,
+            NewWindow::Pane => {
+                let _ = proxy.send_event(AppEvent::OpenInPane { view, url });
+                false
             }
-            stays
+            NewWindow::Browser => {
+                links::open_in_browser(&url);
+                false
+            }
+        })
+        .with_on_page_load_handler(move |event, url| {
+            let _ = match event {
+                PageLoadEvent::Started => load_proxy.send_event(AppEvent::PageStarted { view }),
+                PageLoadEvent::Failed => load_proxy.send_event(AppEvent::PageFailed { view, url }),
+                PageLoadEvent::Finished => return,
+            };
+        })
+        .with_document_title_changed_handler(move |title| {
+            let count = badge::parse_unread(&title);
+            let _ = title_proxy.send_event(AppEvent::Unread { view, count });
         })
         .with_ipc_handler(move |request| {
-            if links::is_in_app(&request.uri().to_string()) {
+            if let Some(sender) = links::sender(&request.uri().to_string()) {
                 let body = request.into_body();
-                let _ = proxy.send_event(AppEvent::Page { pane, body });
+                let _ = ipc_proxy.send_event(AppEvent::Page { view, sender, body });
             }
         });
 
     builder = with_browser_args(builder);
-    if pane > 0 {
-        // Gives the second client its close button.
+    if client.is_split {
         builder = builder.with_initialization_script("window.__nebulaIsSplit = true;");
     }
     for script in client.first_script.iter().chain(scripts) {
@@ -185,6 +242,7 @@ pub fn build_discord(
 pub fn build_setup(
     window: &Window,
     context: &mut WebContext,
+    view: u64,
     data_dir: &Path,
     background: RGBA,
     proxy: EventLoopProxy<AppEvent>,
@@ -212,10 +270,15 @@ pub fn build_setup(
         .with_bounds(bounds)
         .with_background_color(background)
         // A link or file dropped on the page must not replace it.
-        .with_navigation_handler(|url| !links::is_web_url(&url) && !url.starts_with("file:"))
+        .with_navigation_handler(|url| links::is_built_in(&url))
+        .with_new_window_req_handler(|url| {
+            links::open_in_browser(&url);
+            false
+        })
         .with_ipc_handler(move |request| {
+            let sender = Sender::BuiltIn;
             let body = request.into_body();
-            let _ = proxy.send_event(AppEvent::Page { pane: 0, body });
+            let _ = proxy.send_event(AppEvent::Page { view, sender, body });
         });
     with_browser_args(builder).build_as_child(window)
 }
@@ -241,12 +304,29 @@ mod tests {
     }
 
     #[test]
+    fn the_offline_page_gets_its_colours() {
+        let page = offline_page((13, 10, 31, 255), true, &json!({ "left": false }));
+        assert!(page.contains(
+            r#"window.__nebulaOffline = {"background":[13,10,31],"edges":{"left":false},"isSplit":true};</script>"#
+        ));
+    }
+
+    #[test]
     fn vencord_settings_are_restored_as_text() {
         let script = restore_vencord(r#"{"a":"\");alert(1)//"}"#);
         assert!(
             script.ends_with(r#""{\"a\":\"\\\");alert(1)//\"}");"#),
             "{script}"
         );
+    }
+
+    #[test]
+    fn only_outer_panes_reach_the_window_edges() {
+        assert_eq!(window_edges(0, 1, false), (true, true));
+        assert_eq!(window_edges(0, 1, true), (true, false));
+        assert_eq!(window_edges(0, 2, false), (true, false));
+        assert_eq!(window_edges(1, 2, false), (false, true));
+        assert_eq!(window_edges(1, 2, true), (false, false));
     }
 
     #[test]
@@ -263,5 +343,17 @@ mod tests {
         assert_eq!(right_x, (left_width + SPLIT_GAP) as i32);
         assert_eq!(left_width + SPLIT_GAP + right_width, 1281);
         assert!(left_width.abs_diff(right_width) <= 1);
+    }
+
+    #[test]
+    fn a_window_narrower_than_the_gap_does_not_underflow() {
+        for width in 0..=SPLIT_GAP + 1 {
+            let two = pane_rects(width, 0, 2);
+            assert_eq!(
+                span(&two[0]).1 + span(&two[1]).1,
+                width.saturating_sub(SPLIT_GAP)
+            );
+        }
+        assert_eq!(pane_rects(800, 600, 0).len(), 1);
     }
 }

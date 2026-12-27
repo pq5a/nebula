@@ -14,8 +14,9 @@ mod hook {
         UI::{
             Accessibility::{SetWinEventHook, HWINEVENTHOOK},
             WindowsAndMessaging::{
-                GetForegroundWindow, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND,
-                EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_SWITCHSTART, WINEVENT_OUTOFCONTEXT,
+                GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+                EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_SWITCHSTART,
+                WINEVENT_OUTOFCONTEXT,
             },
         },
     };
@@ -27,12 +28,18 @@ mod hook {
         static PROXY: RefCell<Option<EventLoopProxy<AppEvent>>> = const { RefCell::new(None) };
     }
 
-    pub fn is_foreground() -> bool {
+    /// `browsers` are the processes of Nebula's web views. They own the windows Discord pops out.
+    pub fn is_foreground(browsers: &[u32]) -> bool {
         let mut process = 0;
         // SAFETY: a null or stale window only leaves `process` at zero.
         unsafe {
-            GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
-            process == GetCurrentProcessId()
+            let window = GetForegroundWindow();
+            // A window that was just hidden can stay in front until another one is chosen.
+            if IsWindowVisible(window) == 0 {
+                return false;
+            }
+            GetWindowThreadProcessId(window, &mut process);
+            process == GetCurrentProcessId() || (process != 0 && browsers.contains(&process))
         }
     }
 
@@ -86,7 +93,7 @@ mod hook {
 
     use crate::app::AppEvent;
 
-    pub fn is_foreground() -> bool {
+    pub fn is_foreground(_: &[u32]) -> bool {
         true
     }
 

@@ -5,6 +5,10 @@
   --nb-text: #ede9ff;
   --nb-muted: #8b82b5;
   --nb-glow: #a78bfa59;
+  --nb-on-accent: #0b0716;
+  --nb-shine-top: rgba(255,255,255,.5);
+  --nb-shine-mid: rgba(255,255,255,.08);
+  --nb-shine-low: rgba(255,255,255,.12);
 }
 
 #nb-titlebar {
@@ -49,6 +53,8 @@
 
 #nb-titlebar button {
   all: unset;
+  position: relative;
+  z-index: 1;
   box-sizing: border-box;
   height: 32px;
   display: grid;
@@ -84,6 +90,7 @@
 }
 
 #nb-titlebar .nb-sep {
+  flex: none;
   width: 1px;
   height: 14px;
   margin: 0 3px;
@@ -122,6 +129,33 @@
   stroke-linejoin: round;
 }
 
+/* Narrow split panes: the name goes first, then every button gives up some width. */
+@media (max-width: 380px) {
+  #nb-titlebar .nb-brand {
+    display: none;
+  }
+}
+
+@media (max-width: 300px) {
+  #nb-titlebar .nb-sep {
+    display: none;
+  }
+
+  #nb-titlebar .nb-spacer {
+    flex: 1 1 12px;
+    min-width: 10px;
+  }
+
+  #nb-titlebar button.nb-settings,
+  #nb-titlebar button.nb-unsplit,
+  #nb-titlebar button.nb-account,
+  #nb-titlebar button.nb-wc {
+    flex: 0 1 38px;
+    width: auto;
+    min-width: 0;
+  }
+}
+
 html body #app-mount {
   padding-top: 32px !important;
   box-sizing: border-box !important;
@@ -140,7 +174,7 @@ html body #app-mount {
 }
 
 body.nb-cursor-on,
-body.nb-cursor-on * {
+body.nb-cursor-on :not([data-resize]) {
   cursor: none !important;
 }
 
@@ -191,7 +225,22 @@ body.nb-cursor-on #nb-cursor.nb-show {
   border: 1px solid var(--nb-glow);
   box-shadow: 0 12px 32px rgba(0,0,0,.5);
   font: 13px/1.4 'Segoe UI Variable','Segoe UI',sans-serif;
-  overflow: hidden;
+  max-height: calc(100vh - 44px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.2) transparent;
+}
+
+#nb-accounts > * {
+  flex: none;
+}
+
+/* The form stays in view below a long list. In a very low window the whole panel scrolls. */
+#nb-accounts .nb-acc-list {
+  max-height: max(96px, calc(100vh - 262px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.2) transparent;
 }
 
 /* Settings: a glass window over a blurred Discord. The title bar stays clear of it. */
@@ -300,7 +349,7 @@ body.nb-cursor-on #nb-cursor.nb-show {
   color: var(--nb-accent);
 }
 
-#nb-menu :is(.nb-tab, .nb-win-close, .nb-toggle, .nb-gbtn, .nb-opt, .nb-cur, .nb-home-sw, .nb-blur, .nb-color):focus-visible {
+#nb-menu :is(.nb-tab, .nb-win-close, .nb-toggle, .nb-gbtn, .nb-opt, .nb-cur, .nb-home-sw, .nb-blur, .nb-color, .nb-seg-opt):focus-visible {
   outline: 2px solid var(--nb-accent);
   outline-offset: 2px;
 }
@@ -398,13 +447,14 @@ body.nb-cursor-on #nb-cursor.nb-show {
 
 #nb-menu .nb-blur-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 2px 14px 10px;
 }
 
 #nb-menu .nb-blur {
-  flex: 1;
+  flex: 1 1 100px;
   min-width: 0;
   accent-color: var(--nb-accent);
   cursor: pointer;
@@ -426,28 +476,48 @@ body.nb-cursor-on #nb-cursor.nb-show {
   cursor: default;
 }
 
-/* Split clients and small windows: icons instead of names. */
+/* Split clients and small windows: the tabs become a row of icons above the page. */
 @media (max-width: 600px) {
   #nb-menu {
     padding: 8px;
   }
 
-  #nb-menu .nb-side {
-    width: 58px;
-    padding: 14px 8px 8px;
+  #nb-menu .nb-win {
+    flex-direction: column;
+    border-radius: 18px;
   }
 
-  #nb-menu :is(.nb-side-title, .nb-tab span, .nb-me-text) {
+  #nb-menu .nb-side {
+    width: auto;
+    padding: 10px 10px 8px;
+    border-right: 0;
+    border-bottom: 1px solid rgba(255,255,255,.1);
+  }
+
+  #nb-menu :is(.nb-side-title, .nb-tab span, .nb-me) {
     display: none;
+  }
+
+  #nb-menu .nb-tabs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(30px, 1fr));
+    flex: none;
+    overflow: visible;
   }
 
   #nb-menu .nb-tab {
     justify-content: center;
+    padding: 8px 0;
   }
 
-  #nb-menu .nb-me {
-    justify-content: center;
-    padding: 4px;
+  #nb-menu .nb-body {
+    min-height: 0;
+    padding: 0 4px 12px;
+    overflow-wrap: anywhere;
+  }
+
+  #nb-menu .nb-body-head {
+    padding-top: 8px;
   }
 }
 
@@ -482,6 +552,16 @@ html.nb-has-wall #nb-wall {
   inset: 0;
   background: var(--nb-bg);
   opacity: .3;
+}
+
+/* Discord's light mode has dark text, so what shines through its surfaces is kept light. */
+html[data-nb-light] #nb-wall::after {
+  background: #fff;
+  opacity: .7;
+}
+
+html[data-nb-light] #nb-ambient {
+  background: #fff;
 }
 
 html.nb-has-wall #nb-ambient {
@@ -544,7 +624,7 @@ html.nb-has-wall #nb-titlebar {
   padding: 7px 12px;
   border-radius: 8px;
   background: var(--nb-accent);
-  color: #0b0716;
+  color: var(--nb-on-accent);
   font-weight: 700;
   font-size: 12px;
 }
@@ -555,7 +635,8 @@ html.nb-has-wall #nb-titlebar {
 
 #nb-accounts {
   right: 8px;
-  width: 280px;
+  width: min(280px, calc(100vw - 16px));
+  box-sizing: border-box;
 }
 
 #nb-accounts.open {
@@ -584,7 +665,7 @@ html.nb-has-wall #nb-titlebar {
 
 #nb-menu .nb-m-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
   gap: 2px;
   padding: 0 6px 6px;
 }
@@ -643,10 +724,256 @@ html.nb-has-wall #nb-titlebar {
   visibility: visible;
 }
 
-#nb-menu .nb-m-sep {
+#nb-menu .nb-group + .nb-group::before {
+  content: '';
+  display: block;
   height: 1px;
   background: rgba(255,255,255,.07);
   margin: 2px 0 0;
+}
+
+#nb-menu .nb-unmatched {
+  display: none !important;
+}
+
+#nb-menu .nb-page-title {
+  display: none;
+  margin: 0;
+  padding: 12px 14px 0;
+  color: var(--nb-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#nb-menu.nb-searching .nb-page-title {
+  display: block;
+}
+
+#nb-menu .nb-no-match {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--nb-muted);
+}
+
+#nb-menu .nb-no-match:not(:empty) {
+  padding: 28px 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+#nb-menu .nb-search {
+  flex: none;
+  margin: 0 0 10px;
+}
+
+#nb-menu .nb-search svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+#nb-menu :is(.nb-seg-row, .nb-key-row, .nb-version-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 6px 14px 10px;
+}
+
+#nb-menu .nb-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(0,0,0,.25);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+}
+
+#nb-menu .nb-seg-opt {
+  all: unset;
+  box-sizing: border-box;
+  flex: 1 0 auto;
+  padding: 5px 11px;
+  border-radius: 8px;
+  color: var(--nb-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+#nb-menu .nb-seg-opt:hover {
+  color: var(--nb-text);
+}
+
+#nb-menu .nb-seg-opt.active {
+  background: var(--nb-accent);
+  color: var(--nb-on-accent);
+}
+
+#nb-menu .nb-keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--nb-muted);
+}
+
+#nb-menu .nb-keys i {
+  font-style: normal;
+  font-size: 11px;
+}
+
+#nb-menu kbd {
+  min-width: 12px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(255,255,255,.08);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), inset 0 -2px 0 rgba(0,0,0,.25);
+  color: var(--nb-text);
+  font: 600 11px/1.4 'Segoe UI Variable','Segoe UI',sans-serif;
+  text-align: center;
+}
+
+#nb-menu .nb-version {
+  font-weight: 600;
+}
+
+#nb-menu :is(.nb-check, .nb-zoom-reset) {
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:is(#nb-menu, #nb-update) .nb-notes {
+  max-height: 168px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  background: rgba(0,0,0,.25);
+  color: var(--nb-text);
+  font-size: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.2) transparent;
+}
+
+:is(#nb-menu, #nb-update) .nb-notes[hidden] {
+  display: none;
+}
+
+:is(#nb-menu, #nb-update) .nb-notes:focus-visible {
+  outline: 2px solid var(--nb-accent);
+}
+
+#nb-menu .nb-update-notes {
+  margin: 0 14px 12px;
+}
+
+#nb-update .nb-u-notes {
+  margin-top: 12px;
+}
+
+#nb-menu .nb-code-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 14px 10px;
+}
+
+#nb-menu .nb-code {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+#nb-menu .nb-code-form button {
+  flex: 1 0 auto;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The outer edges of the window, where it is resized from. */
+#nb-edges i,
+#nb-titlebar > [data-resize] {
+  position: fixed;
+  z-index: 2147483647;
+  app-region: no-drag;
+}
+
+:is(#nb-edges, #nb-titlebar) [data-resize][hidden] {
+  display: none;
+}
+
+#nb-titlebar > [data-resize] {
+  position: absolute;
+  z-index: 0;
+  inset: 0 0 auto;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+#nb-edges [data-resize="s"] {
+  inset: auto 0 0;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+/* Below the title bar, so its buttons keep their full width. */
+#nb-edges [data-resize="w"] {
+  inset: 33px auto 0 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+#nb-edges [data-resize="e"] {
+  inset: 33px 0 0 auto;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+#nb-edges [data-resize="e"].nb-slim {
+  width: 2px;
+}
+
+#nb-edges [data-resize="nw"] {
+  inset: 0 auto auto 0;
+  width: 5px;
+  height: 5px;
+  cursor: nwse-resize;
+}
+
+#nb-edges [data-resize="ne"] {
+  inset: 0 0 auto auto;
+  width: 5px;
+  height: 5px;
+  cursor: nesw-resize;
+}
+
+#nb-edges [data-resize="sw"] {
+  inset: auto auto 0 0;
+  width: 9px;
+  height: 9px;
+  cursor: nesw-resize;
+}
+
+#nb-edges [data-resize="se"] {
+  inset: auto 0 0 auto;
+  width: 9px;
+  height: 9px;
+  cursor: nwse-resize;
 }
 
 #nb-menu .nb-m-row {
@@ -695,12 +1022,12 @@ html.nb-has-wall #nb-titlebar {
 
 #nb-menu .nb-toggle:checked::after {
   left: 18px;
-  background: #0b0716;
+  background: var(--nb-on-accent);
 }
 
 #nb-menu .nb-m-cursors {
   display: grid;
-  grid-template-columns: repeat(5,1fr);
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
   gap: 4px;
   padding: 0 8px 10px;
 }
@@ -770,6 +1097,7 @@ html.nb-has-wall #nb-titlebar {
 
 #nb-menu .nb-confirm-btns {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -787,7 +1115,7 @@ html.nb-has-wall #nb-titlebar {
 
 #nb-menu .nb-yes {
   background: var(--nb-accent);
-  color: #0b0716;
+  color: var(--nb-on-accent);
 }
 
 #nb-menu .nb-no {
@@ -879,12 +1207,45 @@ html.nb-has-wall #nb-titlebar {
   display: grid;
   place-items: center;
   background: var(--nb-accent);
-  color: #0b0716;
+  color: var(--nb-on-accent);
   font-weight: 800;
   font-size: 12px;
 }
 
+#nb-accounts .nb-acc-text {
+  min-width: 0;
+}
+
+#nb-accounts .nb-acc-current {
+  display: block;
+  color: var(--nb-accent);
+  font-size: 11px;
+}
+
+#nb-accounts .nb-current .nb-acc-letter {
+  box-shadow: 0 0 0 2px var(--nb-panel), 0 0 0 4px var(--nb-accent);
+}
+
+#nb-accounts .nb-acc-ask {
+  flex-wrap: wrap;
+  padding: 8px 14px;
+}
+
+#nb-accounts .nb-acc-ask .nb-acc-name {
+  flex: 1 1 100%;
+}
+
+#nb-accounts .nb-acc-ask button {
+  flex: 1;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 #nb-accounts .nb-acc-name {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -940,7 +1301,7 @@ html.nb-has-wall #nb-titlebar {
   padding: 7px 12px;
   border-radius: 8px;
   background: var(--nb-accent);
-  color: #0b0716;
+  color: var(--nb-on-accent);
   font-weight: 700;
 }
 
@@ -1115,9 +1476,9 @@ html.nb-glass #nb-accounts .nb-acc-save {
 }
 
 :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-primary {
-  color: #0b0716;
+  color: var(--nb-on-accent);
   font-weight: 700;
-  background: linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,.08) 60%, rgba(255,255,255,.12)), var(--nb-accent);
+  background: linear-gradient(180deg, var(--nb-shine-top), var(--nb-shine-mid) 60%, var(--nb-shine-low)), var(--nb-accent);
   border-color: rgba(255,255,255,.4);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 4px 16px color-mix(in srgb, var(--nb-accent) 45%, transparent);
 }
@@ -1126,6 +1487,15 @@ html.nb-glass #nb-accounts .nb-acc-save {
   color: #fff;
   background: linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,.03) 60%), rgba(255,70,105,.55);
   border-color: rgba(255,160,180,.35);
+}
+
+:is(#nb-accounts, #nb-update) button:focus-visible {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: 2px;
+}
+
+#nb-accounts .nb-acc-switch:focus-visible {
+  outline-offset: -2px;
 }
 
 :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:disabled {
@@ -1148,7 +1518,7 @@ html.nb-home a[href="/channels/@me"] svg {
 
 #nb-menu .nb-m-homes {
   display: grid;
-  grid-template-columns: repeat(6,1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(56px, 28%), 1fr));
   gap: 6px;
   padding: 0 12px 10px;
 }
@@ -1226,7 +1596,7 @@ html.nb-home a[href="/channels/@me"] svg {
 #nb-update {
   position: fixed;
   inset: 0;
-  z-index: 2147483645;
+  z-index: 2147483646;
   display: none;
   align-items: center;
   justify-content: center;
@@ -1235,6 +1605,13 @@ html.nb-home a[href="/channels/@me"] svg {
   backdrop-filter: blur(6px);
   font: 13px/1.45 'Segoe UI Variable','Segoe UI',sans-serif;
   color: var(--nb-text);
+}
+
+#nb-update,
+#nb-update *,
+#nb-accounts,
+#nb-accounts * {
+  app-region: no-drag;
 }
 
 #nb-update.open {
@@ -1265,8 +1642,15 @@ html.nb-home a[href="/channels/@me"] svg {
 }
 
 #nb-update .nb-u-card {
-  width: 352px;
+  box-sizing: border-box;
+  width: min(396px, calc(100% - 24px));
+  max-height: calc(100% - 88px);
   padding: 22px 22px 18px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.2) transparent;
   border-radius: 24px;
   background: linear-gradient(115deg, rgba(255,255,255,.18), rgba(255,255,255,0) 42%), linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,.04)), color-mix(in srgb, var(--nb-panel) 84%, transparent);
   -webkit-backdrop-filter: blur(30px) saturate(190%);
@@ -1283,7 +1667,7 @@ html.nb-home a[href="/channels/@me"] svg {
   display: grid;
   place-items: center;
   background: var(--nb-accent);
-  color: #0b0716;
+  color: var(--nb-on-accent);
   box-shadow: 0 8px 20px color-mix(in srgb, var(--nb-accent) 40%, transparent);
 }
 
@@ -1328,8 +1712,25 @@ html.nb-home a[href="/channels/@me"] svg {
   display: block;
 }
 
-#nb-update .nb-u-bar::after {
-  content: '';
+#nb-update .nb-u-percent {
+  display: none;
+  margin-top: 6px;
+  color: var(--nb-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#nb-update.busy .nb-u-percent {
+  display: block;
+}
+
+#nb-update .nb-u-bar.nb-known i {
+  width: var(--done);
+  animation: none;
+  transition: width .2s ease;
+}
+
+#nb-update .nb-u-bar i {
   display: block;
   width: 40%;
   height: 100%;
@@ -1340,12 +1741,13 @@ html.nb-home a[href="/channels/@me"] svg {
 
 #nb-update .nb-u-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 18px;
 }
 
 #nb-update .nb-u-row .nb-gbtn {
-  flex: 1;
+  flex: 1 1 96px;
   padding: 9px 12px;
   font-weight: 600;
   font-size: 12.5px;
@@ -1374,8 +1776,7 @@ html.nb-glass #nb-accounts.open {
   }
 }
 
-html.nb-glass #nb-menu .nb-m-sep {
-  height: 1px;
+html.nb-glass #nb-menu .nb-group + .nb-group::before {
   background: linear-gradient(90deg, transparent, rgba(255,255,255,.22), transparent);
 }
 
@@ -1401,11 +1802,12 @@ html.nb-glass #nb-menu .nb-toggle::after {
 }
 
 html.nb-glass #nb-menu .nb-toggle:checked::after {
-  background: #0b0716;
+  background: var(--nb-on-accent);
 }
 
 html.nb-glass #nb-titlebar .nb-avatar {
-  background: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,.05)), var(--nb-accent);
+  background: linear-gradient(180deg, var(--nb-shine-top), var(--nb-shine-mid)), var(--nb-accent);
+  color: var(--nb-on-accent);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.5);
 }
 
@@ -1419,9 +1821,31 @@ html.nb-glass [class*="panels_"] {
   box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
 }
 
-/* Background animations stop while Nebula is tabbed out. */
-#nb-ambient.nb-idle i {
-  animation-play-state: paused;
+/* Nebula's own windows stay dark over a light Discord, so they let less of it through. */
+html[data-nb-light]:is(.nb-glass, .nb-has-wall) #nb-titlebar {
+  background: color-mix(in srgb, var(--nb-panel) 94%, transparent);
+}
+
+html[data-nb-light] #nb-menu .nb-win,
+html[data-nb-light] #nb-update .nb-u-card,
+html[data-nb-light].nb-glass #nb-accounts {
+  background: linear-gradient(160deg, rgba(255,255,255,.1), rgba(255,255,255,.02)), color-mix(in srgb, var(--nb-panel) 95%, transparent);
+}
+
+/* Nebula's own movement. Discord looks after its own. */
+@media (prefers-reduced-motion: reduce) {
+  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient),
+  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient) *,
+  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient) *::before,
+  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient) *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:active,
+  #nb-menu .nb-home-sw:hover {
+    transform: none;
+  }
 }
 
 /* The drawn cursor cannot reach full-screen video, so the system one returns there. */
@@ -1623,12 +2047,13 @@ body.nb-cursor-on :fullscreen * {
 
 #nb-menu .nb-data-btns {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 0 14px 10px;
 }
 
 #nb-menu .nb-data-btns button {
-  flex: 1;
+  flex: 1 1 auto;
   cursor: pointer;
   padding: 8px 10px;
   font: inherit;
@@ -1648,7 +2073,7 @@ body.nb-cursor-on :fullscreen * {
   display: none;
 }
 
-#nb-menu .nb-data-pass {
+#nb-menu .nb-field {
   all: unset;
   box-sizing: border-box;
   width: 100%;
@@ -1658,7 +2083,11 @@ body.nb-cursor-on :fullscreen * {
   border: 1px solid rgba(255,255,255,.1);
 }
 
-#nb-menu .nb-data-pass:focus {
+#nb-menu .nb-field::placeholder {
+  color: var(--nb-muted);
+}
+
+#nb-menu .nb-field:focus {
   border-color: var(--nb-accent);
 }
 

@@ -17,6 +17,13 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 const LOCATION_URL: &str = "https://ipapi.co/json/";
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 
+/// Doubles with each failure in a row, up to the usual refresh interval, so a service that
+/// is down or refusing is not asked every minute.
+fn retry_after(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(5);
+    (RETRY_AFTER * (1 << doublings)).min(REFRESH_EVERY)
+}
+
 fn condition(code: u64) -> (&'static str, &'static str) {
     match code {
         0 => ("Clear", "☀️"),
@@ -42,6 +49,8 @@ pub fn weather_json(city: &str, is_chosen: bool, forecast: &Value) -> Option<Str
             "city": city,
             "chosen": is_chosen,
             "temp": temperature.round() as i64,
+            // Unrounded, as converting the rounded figure can be a degree off.
+            "celsius": temperature,
             "unit": "°C",
             "condition": description,
             "icon": icon,
@@ -60,7 +69,7 @@ fn get_json(request: ureq::Request, what: &str) -> Result<Value, String> {
 }
 
 /// Looks up roughly where this PC is from its IP address.
-fn locate(agent: &ureq::Agent) -> Result<(String, f64, f64), String> {
+fn locate(agent: &ureq::Agent) -> Result<Location, String> {
     let location = get_json(agent.get(LOCATION_URL), "location lookup")?;
     let coordinate = |key: &str| {
         location
@@ -74,11 +83,18 @@ fn locate(agent: &ureq::Agent) -> Result<(String, f64, f64), String> {
     Ok((city.to_owned(), latitude, longitude))
 }
 
-fn fetch(place: Option<&Place>) -> Result<String, String> {
+/// A city and its coordinates.
+type Location = (String, f64, f64);
+
+/// `located` keeps the looked-up location, so it is only asked for once a session.
+fn fetch(place: Option<&Place>, located: &mut Option<Location>) -> Result<String, String> {
     let agent = updater::agent()?;
     let (city, latitude, longitude) = match place {
         Some(place) => (place.name.clone(), place.latitude, place.longitude),
-        None => locate(&agent)?,
+        None => match located {
+            Some(known) => known.clone(),
+            None => located.insert(locate(&agent)?).clone(),
+        },
     };
 
     let request = agent
@@ -101,14 +117,20 @@ fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopPr
     let mut is_visible = true;
     let mut choice = 0;
     let mut next_fetch = Instant::now();
+    let mut failures = 0;
+    let mut located = None;
     loop {
         if is_visible && Instant::now() >= next_fetch {
-            let (report, wait) = match fetch(place.as_ref()) {
-                Ok(report) => (report, REFRESH_EVERY),
+            let (report, wait) = match fetch(place.as_ref(), &mut located) {
+                Ok(report) => {
+                    failures = 0;
+                    (report, REFRESH_EVERY)
+                }
                 Err(e) => {
                     eprintln!("weather: {e}");
                     let report = json!({ "error": "Weather unavailable" }).to_string();
-                    (report, RETRY_AFTER)
+                    failures += 1;
+                    (report, retry_after(failures))
                 }
             };
             next_fetch = Instant::now() + wait;
@@ -131,6 +153,7 @@ fn run(commands: Receiver<Command>, mut place: Option<Place>, proxy: EventLoopPr
             Ok(Command::Place(chosen, number)) => {
                 place = chosen;
                 choice = number;
+                failures = 0;
                 next_fetch = Instant::now();
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -198,8 +221,16 @@ mod tests {
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["city"], "Leeds");
         assert_eq!(value["temp"], 8);
+        assert_eq!(value["celsius"], 7.6);
         assert_eq!(value["condition"], "Rain");
         assert_eq!(weather_json("", false, &json!({})), None);
+    }
+
+    #[test]
+    fn retries_back_off_to_half_an_hour() {
+        let minutes: Vec<u64> = (1..=7).map(|n| retry_after(n).as_secs() / 60).collect();
+        assert_eq!(minutes, [1, 2, 4, 8, 16, 30, 30]);
+        assert_eq!(retry_after(u32::MAX), REFRESH_EVERY);
     }
 
     #[test]

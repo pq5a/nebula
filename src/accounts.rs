@@ -1,6 +1,7 @@
 use std::{
-    fs, io,
-    path::Path,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -153,19 +154,72 @@ fn decode(blob: &[u8]) -> Option<Vec<Account>> {
     from_plain_json(&dpapi::unprotect(blob)?)
 }
 
-/// A missing file is an empty list. A file that cannot be read is an error, never an empty list.
-pub fn load(path: &Path) -> io::Result<Vec<Account>> {
+#[derive(Debug)]
+pub enum LoadError {
+    /// The file opens but cannot be decrypted or understood. `backup` is a copy of it.
+    Damaged { backup: PathBuf },
+    /// The file could not be read, or a damaged one could not be copied.
+    Unreadable(io::Error),
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Damaged { backup } => write!(
+                f,
+                "The saved accounts file is damaged or belongs to another Windows user. A copy was kept as {}.",
+                backup.display()
+            ),
+            Self::Unreadable(e) => e.fmt(f),
+        }
+    }
+}
+
+/// Copies a damaged file beside itself, under a name no earlier copy has.
+fn keep_copy(path: &Path, blob: &[u8]) -> io::Result<PathBuf> {
+    for number in 0..100 {
+        let copy = match number {
+            0 => path.with_extension("bak"),
+            _ => path.with_extension(format!("bak{number}")),
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+        {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(blob).and_then(|()| file.sync_all()) {
+                    drop(file);
+                    let _ = fs::remove_file(&copy);
+                    return Err(e);
+                }
+                return Ok(copy);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::read(&copy).is_ok_and(|kept| kept == blob) {
+                    return Ok(copy);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("too many copies of damaged account files"))
+}
+
+/// A missing file is an empty list. A file that cannot be read or decrypted is an error,
+/// never an empty list.
+pub fn load(path: &Path) -> Result<Vec<Account>, LoadError> {
     let blob = match fs::read(path) {
         Ok(blob) => blob,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
+        Err(e) => return Err(LoadError::Unreadable(e)),
     };
     if let Some(accounts) = decode(&blob) {
         return Ok(accounts);
     }
     // Keep the undecodable file, so the next save does not destroy it.
-    fs::copy(path, path.with_extension("bak"))?;
-    Ok(Vec::new())
+    let backup = keep_copy(path, &blob).map_err(LoadError::Unreadable)?;
+    Err(LoadError::Damaged { backup })
 }
 
 /// Held while the list changes, so two running copies cannot overwrite each other.
@@ -198,7 +252,12 @@ pub fn update(
         fs::create_dir_all(dir).map_err(failed)?;
     }
     let _lock = lock(path).map_err(failed)?;
-    let mut accounts = load(path).map_err(failed)?;
+    let mut accounts = match load(path) {
+        Ok(accounts) => accounts,
+        // A copy of the damaged file is kept, so a new list can be started.
+        Err(LoadError::Damaged { .. }) => Vec::new(),
+        Err(LoadError::Unreadable(e)) => return Err(failed(e)),
+    };
     change(&mut accounts)?;
     save(path, &accounts).map_err(failed)?;
     Ok(accounts)
@@ -421,9 +480,33 @@ mod tests {
         drop(held);
         assert_eq!(load(&path).unwrap().len(), 1);
 
-        fs::write(&path, "damaged").unwrap();
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn damaged_files_are_reported_and_every_copy_is_kept() {
+        let path = scratch_file("damaged");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
         assert!(load(&path).unwrap().is_empty());
-        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), b"damaged");
+        let kept = |name: &str| fs::read(path.with_extension(name)).ok();
+
+        fs::write(&path, "first").unwrap();
+        for _ in 0..2 {
+            assert!(matches!(load(&path), Err(LoadError::Damaged { .. })));
+        }
+        assert_eq!(kept("bak").as_deref(), Some(&b"first"[..]));
+        assert_eq!(kept("bak1"), None);
+
+        fs::write(&path, "second").unwrap();
+        let list = update(&path, |list| {
+            add(list, "x", "a@b.c", "pw")?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(load(&path).unwrap(), list);
+        assert_eq!(kept("bak").as_deref(), Some(&b"first"[..]));
+        assert_eq!(kept("bak1").as_deref(), Some(&b"second"[..]));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -441,5 +524,44 @@ mod tests {
         assert_eq!(load(&path).unwrap(), list);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_empty_file_is_damaged_rather_than_an_empty_list() {
+        let path = scratch_file("empty");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "").unwrap();
+        let error = load(&path).unwrap_err();
+        assert!(matches!(&error, LoadError::Damaged { backup } if backup.is_file()));
+        assert!(error.to_string().contains("accounts.bak"), "{error}");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_file_that_cannot_be_copied_is_left_alone() {
+        let path = scratch_file("full");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "damaged").unwrap();
+        fs::write(path.with_extension("bak"), "other").unwrap();
+        for number in 1..100 {
+            fs::write(path.with_extension(format!("bak{number}")), "other").unwrap();
+        }
+        assert!(matches!(load(&path), Err(LoadError::Unreadable(_))));
+        assert!(update(&path, |_| panic!("the list was changed")).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"damaged");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_change_keeps_the_damaged_file() {
+        let path = scratch_file("refused");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "damaged").unwrap();
+        assert!(update(&path, |_| Err("no".into())).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"damaged");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

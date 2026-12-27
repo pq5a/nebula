@@ -4,30 +4,34 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::Sender,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{json, Value};
 use tao::{
-    dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopProxy},
-    window::{Icon, Window, WindowBuilder},
+    window::{Fullscreen, Icon, ResizeDirection, Window, WindowBuilder},
 };
 use wry::{Rect, WebContext, WebView, RGBA};
 
 use crate::{
     accounts, background,
     backup::{self, Backup},
-    dialogs,
+    badge, dialogs,
     dock::{self, Dock},
-    flavor, foreground, links,
+    flavor, foreground, instance,
+    links::{self, Sender as PageSender},
     lookup::{self, Avatar},
     message::{PageMessage, WindowCommand},
     pane,
     places::{self, Place},
-    prefs, setup, themes, updater, userdata, vencord, vencord_data,
+    prefs, setup, startup, themes,
+    tray::{self, Tray},
+    updater::{self, Offer},
+    userdata, vencord, vencord_data,
     weather::Weather,
+    window_state::{self, WindowState},
     wipe, APP_NAME,
 };
 
@@ -36,20 +40,46 @@ const RIGHT_PANE_PROFILE: &str = "right-pane";
 /// Gives Discord time to forget the old session before the login page loads.
 const SIGN_OUT_DELAY: Duration = Duration::from_millis(1500);
 const EXPORT_NAME: &str = "nebula-export.json";
-/// A second client that was just closed holds its profile for a moment, so opening it is retried.
-const SPLIT_RETRY_DELAY: Duration = Duration::from_millis(150);
-const SPLIT_RETRIES: u32 = 20;
+/// A client that was just closed holds its profile for a moment, so opening one is retried.
+const OPEN_RETRY_DELAY: Duration = Duration::from_millis(150);
+const OPEN_RETRIES: u32 = 20;
 /// Switching away briefly should not cost anything on the way back.
 const LOW_MEMORY_DELAY: Duration = Duration::from_secs(20);
+/// The window reports every step of a drag, so its place is saved once it rests.
+const SAVE_WINDOW_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub enum AppEvent {
-    /// A message from the page in pane number `pane`.
+    /// A message from the page in view number `view`.
     Page {
-        pane: usize,
+        view: u64,
+        sender: PageSender,
         body: String,
     },
+    /// A view started showing another page, or the same one again.
+    PageStarted {
+        view: u64,
+    },
+    /// The page's title names `count` unread mentions.
+    Unread {
+        view: u64,
+        count: u32,
+    },
+    /// The site could not be reached.
+    PageFailed {
+        view: u64,
+        url: String,
+    },
+    /// A page asked for a new window that belongs in its pane.
+    OpenInPane {
+        view: u64,
+        url: String,
+    },
     DockReady,
+    DockFocused,
+    DockResize(ResizeDirection),
+    /// F11 was pressed in the dock.
+    DockFullscreen,
     Weather {
         report: String,
         /// Which choice of place it is for.
@@ -61,6 +91,15 @@ pub enum AppEvent {
         change: u32,
         image: String,
     },
+    /// Chosen from the icon beside the clock.
+    ShowWindow,
+    Quit,
+    /// Nebula was started again while it runs.
+    SecondStart,
+    /// Explorer started again without Nebula's icon.
+    TaskbarCreated,
+    /// The window has a new taskbar button, without the badge.
+    TaskbarButtonCreated,
     ForegroundChanged,
     /// Nebula has been in the background for a while since switch number `switch`.
     StillInBackground {
@@ -91,12 +130,18 @@ pub enum AppEvent {
         result: Result<Vec<accounts::Account>, String>,
     },
     LoadLogin {
-        pane: usize,
+        view: u64,
     },
     RetrySplit {
         retries_left: u32,
     },
-    UpdateFound(String),
+    /// A check ended. `view` is the one whose user asked for it, if anyone did.
+    UpdateChecked {
+        view: Option<u64>,
+        result: Result<Option<Offer>, String>,
+    },
+    /// Percent.
+    UpdateProgress(u8),
     UpdateDownloaded,
     UpdateFailed(String),
     WipeCommand {
@@ -116,11 +161,57 @@ pub enum BackgroundTarget {
 
 /// A login that is filled in once the login page Nebula opens for it has loaded.
 struct PendingLogin {
-    pane: usize,
     account: accounts::Account,
     vencord: Option<String>,
     /// Set once the signed-out page is gone and the login page took its place.
     is_open: bool,
+}
+
+/// What Nebula keeps about each pane besides its view.
+struct PaneState {
+    /// A new number for every view, so messages from the one it replaced can be dropped.
+    view: u64,
+    login: Option<PendingLogin>,
+    /// The page to open again, while Nebula shows its own page in its place.
+    failed_url: Option<String>,
+    unread: u32,
+}
+
+impl PaneState {
+    fn new(view: u64) -> Self {
+        Self {
+            view,
+            login: None,
+            failed_url: None,
+            unread: 0,
+        }
+    }
+
+    /// Whether the page is being signed out, and may already have lost some of its data.
+    fn is_signing_out(&self) -> bool {
+        self.login.as_ref().is_some_and(|login| !login.is_open)
+    }
+}
+
+/// The update the user is offered, and how far it is.
+#[derive(Default)]
+struct Update {
+    /// `None` once the user answered "Later".
+    offer: Option<Offer>,
+    /// The view whose user asked for it. The first pane shows it otherwise.
+    view: Option<u64>,
+    is_downloading: bool,
+    /// Whether the last answer was yes. A page that was reloaded meanwhile can take it back.
+    is_wanted: bool,
+    /// Set if it is in place but could neither be started nor undone.
+    installed: Option<PathBuf>,
+}
+
+/// The view that gets the keyboard back when the window does.
+#[derive(Clone, Copy, PartialEq)]
+enum Focused {
+    Pane(usize),
+    Dock,
 }
 
 pub struct App {
@@ -131,6 +222,10 @@ pub struct App {
     // Views are declared before their contexts so they are dropped first.
     pub panes: Vec<WebView>,
     contexts: Vec<WebContext>,
+    /// One for each pane.
+    states: Vec<PaneState>,
+    last_view: u64,
+    focused: Focused,
     pub dock: Option<Dock>,
     weather: Weather,
     is_foreground: bool,
@@ -142,6 +237,18 @@ pub struct App {
     /// A backup waiting for its password, and the pane that chose it.
     pending_backup: Option<(usize, Backup)>,
     is_maximized: bool,
+    /// Where the window is when it is not full screen, and when to save that.
+    window_state: Option<WindowState>,
+    save_window_at: Option<Instant>,
+    /// The whole window is full screen, with everything in its usual place.
+    is_fullscreen: bool,
+    /// The pane whose page went full screen. It alone fills the window.
+    fullscreen_pane: Option<usize>,
+    tray: Option<Tray>,
+    /// Of the panes, where 1 is their normal size.
+    zoom: f64,
+    /// The badge that is on the taskbar button.
+    shown_badge: u32,
 
     // Replayed to the dock whenever it opens.
     dock_profile: Option<String>,
@@ -153,12 +260,10 @@ pub struct App {
 
     saved_accounts: Vec<accounts::Account>,
     accounts_file: PathBuf,
-    pending_login: Option<PendingLogin>,
+    vencord_writer: vencord_data::Writer,
 
-    update_answers: Sender<bool>,
-    update_version: Option<String>,
-    /// An update that is installed but could not be started.
-    installed_update: Option<PathBuf>,
+    update_jobs: Sender<updater::Job>,
+    update: Update,
     is_page_ready: bool,
     /// Set once the browser data was wiped, so nothing is saved again.
     is_wiped: bool,
@@ -192,6 +297,28 @@ fn profile_dir(data_dir: &Path, pane: usize) -> PathBuf {
     }
 }
 
+fn found_status(offer: &Offer) -> Value {
+    json!({ "state": "found", "version": offer.version, "notes": offer.notes })
+}
+
+fn saved_zoom(data_dir: &Path) -> f64 {
+    f64::from(prefs::zoom(data_dir)) / 100.0
+}
+
+fn webview_error(error: &wry::Error) -> String {
+    if wry::webview_version().is_err() {
+        return "Nebula needs Microsoft Edge WebView2, which is missing on this PC. Install the \
+                \"Evergreen\" version from https://developer.microsoft.com/microsoft-edge/webview2/ \
+                and start Nebula again."
+            .into();
+    }
+    format!(
+        "Nebula could not open Microsoft Edge WebView2, which shows Discord. Close any other \
+         copy of Nebula and try again. If that does not help, restart the PC, or repair \
+         \"Microsoft Edge WebView2 Runtime\" in Windows' list of installed apps.\n\n{error}"
+    )
+}
+
 fn background_color(data_dir: &Path) -> RGBA {
     themes::window_background(
         &themes::saved_theme(data_dir),
@@ -199,12 +326,24 @@ fn background_color(data_dir: &Path) -> RGBA {
     )
 }
 
+/// Opens the first view. The browser of a copy that is closing may still be in the way.
+fn open_with_retries(mut open: impl FnMut() -> wry::Result<WebView>) -> wry::Result<WebView> {
+    for _ in 0..OPEN_RETRIES {
+        match open() {
+            // Without WebView2 there is nothing to wait for.
+            Err(_) if wry::webview_version().is_ok() => thread::sleep(OPEN_RETRY_DELAY),
+            result => return result,
+        }
+    }
+    open()
+}
+
 impl App {
     pub fn new(
         event_loop: &EventLoop<AppEvent>,
         data_dir: PathBuf,
         icon: Option<Icon>,
-    ) -> wry::Result<Self> {
+    ) -> Result<Self, String> {
         let proxy = event_loop.create_proxy();
         let background = background_color(&data_dir);
         let is_in_setup = !setup::is_done(&data_dir);
@@ -214,15 +353,20 @@ impl App {
             let data_dir = data_dir.clone();
             thread::spawn(move || pane::page_scripts(&data_dir, &data_dir, dock_on))
         });
-        let window = WindowBuilder::new()
+        let window_state = window_state::load(&data_dir, event_loop);
+        let builder = WindowBuilder::new()
             .with_title(APP_NAME)
             .with_decorations(false)
             .with_window_icon(icon)
             .with_background_color(background)
-            .with_inner_size(LogicalSize::new(1280.0, 800.0))
-            .with_min_inner_size(LogicalSize::new(640.0, 480.0))
-            .build(event_loop)
-            .expect("failed to create window");
+            .with_always_on_top(prefs::on_top(&data_dir));
+        let window = window_state::build(builder, event_loop, window_state.as_ref())
+            .map_err(|e| format!("Nebula could not open its window: {e}"))?;
+        // Shown in the theme's colour while the page loads.
+        window_state::show(
+            &window,
+            window_state.is_some_and(|state| state.is_maximized),
+        );
 
         if prefs::vencord(&data_dir) {
             vencord::spawn_update(data_dir.clone());
@@ -230,35 +374,46 @@ impl App {
 
         let mut context = WebContext::new(Some(data_dir.clone()));
         let bounds = pane::rects(&window, dock_on, 1).remove(0);
-        let first_pane = if let Some(scripts) = scripts {
-            pane::build_discord(
+        let scripts = scripts
+            .map(|scripts| scripts.join())
+            .transpose()
+            .map_err(|_| "Nebula could not prepare its page.")?;
+        let first_view = 1;
+        let first_pane = open_with_retries(|| match &scripts {
+            Some(scripts) => pane::build_discord(
                 &window,
                 &mut context,
-                &scripts.join().expect("failed to prepare the page scripts"),
+                scripts,
                 background,
                 pane::Client {
-                    pane: 0,
+                    view: first_view,
+                    is_split: false,
                     url: pane::DISCORD_URL,
                     first_script: None,
                 },
                 proxy.clone(),
                 bounds,
-            )?
-        } else {
-            pane::build_setup(
+            ),
+            None => pane::build_setup(
                 &window,
                 &mut context,
+                first_view,
                 &data_dir,
                 background,
                 proxy.clone(),
                 bounds,
-            )?
-        };
+            ),
+        })
+        .map_err(|e| webview_error(&e))?;
         let old_profile_dir = data_dir.clone();
         thread::spawn(move || dock::remove_old_profile(&old_profile_dir));
 
         updater::remove_leftover();
-        let update_answers = updater::spawn_check(data_dir.clone(), proxy.clone());
+        let update_jobs = updater::start(data_dir.clone(), proxy.clone());
+        // Setup may be about to put Nebula somewhere else.
+        if !is_in_setup {
+            startup::refresh_path();
+        }
 
         let accounts_file = data_dir.join(accounts::FILE_NAME);
         // Read again whenever the list is shown or changed.
@@ -268,6 +423,9 @@ impl App {
             proxy,
             panes: vec![first_pane],
             contexts: vec![context],
+            states: vec![PaneState::new(first_view)],
+            last_view: first_view,
+            focused: Focused::Pane(0),
             dock: None,
             weather: Weather::new(places::saved(&data_dir, places::WEATHER_KEY)),
             is_foreground: true,
@@ -276,6 +434,13 @@ impl App {
             background_changes: 0,
             pending_backup: None,
             is_maximized: false,
+            window_state,
+            save_window_at: None,
+            is_fullscreen: false,
+            fullscreen_pane: None,
+            tray: None,
+            zoom: saved_zoom(&data_dir),
+            shown_badge: 0,
             dock_profile: None,
             dock_weather: None,
             dock_palette: None,
@@ -283,17 +448,21 @@ impl App {
             installed_exe: None,
             saved_accounts,
             accounts_file,
-            pending_login: None,
-            update_answers,
-            update_version: None,
-            installed_update: None,
+            vencord_writer: vencord_data::Writer::start(),
+            update_jobs,
+            update: Update::default(),
             is_page_ready: false,
             is_wiped: false,
             data_dir,
         };
+        if !is_in_setup {
+            app.zoom_pane(0);
+        }
         if dock_on {
             app.open_dock();
         }
+        tray::watch(app.window_handle(), app.proxy.clone());
+        app.sync_tray();
         foreground::watch(app.proxy.clone());
         Ok(app)
     }
@@ -307,23 +476,247 @@ impl App {
             match event {
                 Event::NewEvents(StartCause::Init) => {
                     self.layout();
+                    self.remember_window();
                     self.window.request_redraw();
                 }
                 Event::WindowEvent { event, .. } => match event {
-                    WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
+                    WindowEvent::CloseRequested => self.close(control_flow),
+                    WindowEvent::Moved(_) => self.remember_window(),
                     WindowEvent::Resized(_) => self.on_resized(),
-                    WindowEvent::Focused(true) => self.focus_single_pane(),
+                    // A maximized window can move to another scale without changing size.
+                    WindowEvent::ScaleFactorChanged { .. } => self.layout(),
+                    WindowEvent::Focused(true) => self.focus_view(),
                     _ => {}
                 },
                 Event::UserEvent(event) => self.on_event(event, control_flow),
+                Event::LoopDestroyed => {
+                    self.save_window();
+                    self.vencord_writer.flush();
+                    // Removes the icon, which would stay until the mouse passes over it.
+                    self.tray = None;
+                    return;
+                }
                 _ => {}
+            }
+            if self.save_window_at.is_some_and(|at| at <= Instant::now()) {
+                self.save_window();
+            }
+            if let (ControlFlow::Wait, Some(at)) = (*control_flow, self.save_window_at) {
+                *control_flow = ControlFlow::WaitUntil(at);
             }
         })
     }
 
+    /// Notes where the window is. Only its normal place counts, as maximizing, minimizing and
+    /// full screen all come back to it.
+    fn remember_window(&mut self) {
+        if self.covers_screen() || self.window.is_minimized() {
+            return;
+        }
+        let Some(mut state) = window_state::current(&self.window) else {
+            return;
+        };
+        if !window_state::is_normal(&self.window) {
+            // Hidden, or maximized: the area it has now is not the one to come back to.
+            let Some(known) = self.window_state.filter(|_| self.window.is_visible()) else {
+                return;
+            };
+            state.area = known.area;
+        }
+        if self.window_state != Some(state) {
+            self.window_state = Some(state);
+            self.save_window_at = Some(Instant::now() + SAVE_WINDOW_DELAY);
+        }
+    }
+
+    fn save_window(&mut self) {
+        if self.save_window_at.take().is_none() || self.is_wiped {
+            return;
+        }
+        if let Some(state) = self.window_state {
+            report(
+                "the window's place",
+                userdata::set(&self.data_dir, window_state::KEY, &state.to_text()),
+            );
+        }
+    }
+
+    /// Hides Nebula if it can be reached from beside the clock, and quits otherwise.
+    fn close(&mut self, control_flow: &mut ControlFlow) {
+        // Asked again now, as a hidden window without an icon could not be brought back.
+        let can_hide = !self.is_in_setup
+            && !self.is_wiped
+            && self.tray.as_ref().is_some_and(|tray| tray.ensure());
+        if !can_hide {
+            *control_flow = ControlFlow::Exit;
+            return;
+        }
+        self.leave_fullscreen();
+        self.settle_minimized();
+        self.window.set_visible(false);
+        self.on_foreground_changed();
+    }
+
+    fn show_window(&mut self) {
+        self.window.set_visible(true);
+        if self.window.is_minimized() {
+            self.window.set_minimized(false);
+        }
+        self.window.set_focus();
+    }
+
+    /// tao misses it when Windows minimizes the window. Changing anything about the window then
+    /// would leave it unable to come back, so tao is told first.
+    fn settle_minimized(&self) {
+        if self.window.is_minimized() {
+            self.window.set_minimized(true);
+        }
+    }
+
+    /// The icon beside the clock is only there while closing hides the window.
+    fn sync_tray(&mut self) {
+        if !prefs::close_to_tray(&self.data_dir) {
+            self.tray = None;
+        } else if self.tray.as_ref().is_none_or(|tray| !tray.ensure()) {
+            // Dropped before the new one is made, as both would use the same place.
+            self.tray = None;
+            let tooltip = badge::tooltip(self.unread());
+            self.tray = Tray::new(self.window_handle(), tooltip);
+        }
+        if self.tray.is_none() && !self.window.is_visible() {
+            self.show_window();
+        }
+    }
+
+    fn unread(&self) -> u32 {
+        if !prefs::badge(&self.data_dir) {
+            return 0;
+        }
+        self.states
+            .iter()
+            .fold(0, |total, state| total.saturating_add(state.unread))
+    }
+
+    fn sync_badge(&mut self) {
+        let unread = self.unread();
+        if let Some(tray) = &mut self.tray {
+            tray.set_tooltip(badge::tooltip(unread));
+        }
+        if badge::shown(unread) != self.shown_badge {
+            self.draw_badge();
+        }
+    }
+
+    fn draw_badge(&mut self) {
+        let unread = self.unread();
+        self.shown_badge = badge::shown(unread);
+        #[cfg(target_os = "windows")]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            let icon = (unread > 0)
+                .then(|| Icon::from_rgba(badge::draw(unread), badge::SIZE, badge::SIZE).ok())
+                .flatten();
+            self.window.set_overlay_icon(icon.as_ref());
+        }
+    }
+
+    fn zoom_pane(&self, pane: usize) {
+        if let Some(Err(e)) = self.panes.get(pane).map(|view| view.zoom(self.zoom)) {
+            eprintln!("could not zoom a page: {e}");
+        }
+    }
+
+    fn set_on_top(&self, is_on: bool) {
+        self.settle_minimized();
+        self.window.set_always_on_top(is_on);
+    }
+
+    /// `is_window` keeps the usual layout, `pane` gives the whole screen to one pane.
+    fn set_fullscreen(&mut self, is_window: bool, pane: Option<usize>) {
+        let was_on = self.covers_screen();
+        let old_pane = self.fullscreen_pane;
+        self.is_fullscreen = is_window;
+        self.fullscreen_pane = pane;
+        match (was_on, is_window || pane.is_some()) {
+            (false, true) => self.cover_screen(true),
+            (true, false) => self.cover_screen(false),
+            _ => {}
+        }
+        if pane != old_pane {
+            for (index, view) in self.panes.iter().enumerate() {
+                let _ = view.set_visible(pane.is_none_or(|pane| pane == index));
+            }
+            if let Some(dock) = &self.dock {
+                let _ = dock.view.set_visible(pane.is_none());
+            }
+            if let Some(pane) = pane {
+                self.focused = Focused::Pane(pane);
+            }
+            self.focus_view();
+        }
+        self.layout();
+    }
+
+    fn cover_screen(&self, is_on: bool) {
+        #[cfg(target_os = "windows")]
+        use tao::platform::windows::WindowExtWindows;
+
+        let is_maximized = self.window_state.is_some_and(|state| state.is_maximized);
+        if is_on {
+            // A maximized window would stop at the taskbar.
+            if is_maximized {
+                self.window.set_maximized(false);
+            }
+            // The shadow takes a pixel from every edge.
+            #[cfg(target_os = "windows")]
+            self.window.set_undecorated_shadow(false);
+            self.window
+                .set_fullscreen(Some(Fullscreen::Borderless(None)));
+        } else {
+            self.window.set_fullscreen(None);
+            #[cfg(target_os = "windows")]
+            self.window.set_undecorated_shadow(true);
+            if is_maximized {
+                self.window.set_maximized(true);
+            }
+        }
+    }
+
+    fn leave_fullscreen(&mut self) {
+        if let Some(pane) = self.fullscreen_pane {
+            run_script(
+                self.panes.get(pane),
+                "document.fullscreenElement && document.exitFullscreen();",
+            );
+        }
+        self.set_fullscreen(false, None);
+    }
+
+    /// Goes back to showing every pane, for when the page that filled the window is gone.
+    fn show_all_panes(&mut self) {
+        if self.fullscreen_pane.is_some() {
+            self.set_fullscreen(self.is_fullscreen, None);
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        if self.covers_screen() {
+            self.leave_fullscreen();
+        } else {
+            self.set_fullscreen(true, None);
+        }
+    }
+
     fn layout(&self) {
-        // A minimized window has no size; keep the last layout until it returns.
-        if self.window.inner_size().width == 0 {
+        // A minimized window is tiny; keep the last layout until it returns.
+        if self.window.is_minimized() || self.window.inner_size().width == 0 {
+            return;
+        }
+        if let Some(view) = self.fullscreen_pane.and_then(|pane| self.panes.get(pane)) {
+            if let Some(bounds) = pane::rects(&self.window, false, 1).pop() {
+                let _ = view.set_bounds(bounds);
+            }
+            self.send_edges();
             return;
         }
         let bounds = pane::rects(&self.window, self.dock.is_some(), self.panes.len());
@@ -333,7 +726,33 @@ impl App {
         if let Some(dock) = &self.dock {
             let _ = dock.view.set_bounds(pane::dock_rect(&self.window));
         }
+        self.send_edges();
         self.send_spans();
+    }
+
+    /// Which of the pane's sides can be dragged to resize the window.
+    fn edges(&self, pane: usize) -> Value {
+        let (left, right) = if self.fullscreen_pane == Some(pane) {
+            (true, true)
+        } else {
+            pane::window_edges(pane, self.panes.len(), self.dock.is_some())
+        };
+        json!({ "left": left, "right": right, "fullscreen": self.covers_screen() })
+    }
+
+    fn send_edges(&self) {
+        for pane in 0..self.panes.len() {
+            self.call_page(pane, "__nebulaEdges", &self.edges(pane).to_string());
+        }
+        self.send_dock_maximized();
+    }
+
+    /// The dock hides its edges while the window cannot be resized.
+    fn send_dock_maximized(&self) {
+        if let Some(dock) = &self.dock {
+            let is_fixed = self.is_maximized || self.covers_screen();
+            dock.call("__nebulaMaximized", &is_fixed.to_string());
+        }
     }
 
     /// Tells every view which part of the window it covers, so one picture runs across them all.
@@ -341,18 +760,21 @@ impl App {
         if !self.has_background {
             return;
         }
-        let scale = self.window.scale_factor();
-        let width = f64::from(self.window.inner_size().width) / scale;
-        let span = |bounds: &Rect| {
-            let x = bounds.position.to_logical::<f64>(scale).x;
-            json!({ "x": x, "width": width }).to_string()
+        let dock_scale = self.window.scale_factor();
+        // The panes are zoomed and the dock is not, so their pixels differ in size.
+        let pane_scale = dock_scale * self.zoom;
+        let width = f64::from(self.window.inner_size().width);
+        let span = |bounds: &Rect, scale: f64| {
+            let x = f64::from(bounds.position.to_physical::<i32>(dock_scale).x);
+            json!({ "x": x / scale, "width": width / scale }).to_string()
         };
         let bounds = pane::rects(&self.window, self.dock.is_some(), self.panes.len());
         for (pane, bounds) in bounds.iter().enumerate() {
-            self.call_page(pane, "__nebulaSpan", &span(bounds));
+            self.call_page(pane, "__nebulaSpan", &span(bounds, pane_scale));
         }
         if let Some(dock) = &self.dock {
-            dock.call("__nebulaSpan", &span(&pane::dock_rect(&self.window)));
+            let bounds = pane::dock_rect(&self.window);
+            dock.call("__nebulaSpan", &span(&bounds, dock_scale));
         }
     }
 
@@ -407,12 +829,18 @@ impl App {
     }
 
     fn on_resized(&mut self) {
-        self.layout();
-        let is_maximized = self.window.is_maximized();
-        if is_maximized == self.is_maximized {
+        // Minimizing also reports the window as no longer maximized, which it still is.
+        if self.window.is_minimized() {
             return;
         }
+        let is_maximized = self.window.is_maximized();
+        let has_changed = is_maximized != self.is_maximized;
         self.is_maximized = is_maximized;
+        self.layout();
+        self.remember_window();
+        if !has_changed {
+            return;
+        }
         let script =
             format!("window.__nebulaMaximized && window.__nebulaMaximized({is_maximized});");
         for view in &self.panes {
@@ -421,22 +849,169 @@ impl App {
     }
 
     /// Child web views do not take keyboard focus back by themselves after Alt+Tab.
-    fn focus_single_pane(&self) {
-        if let [only] = self.panes.as_slice() {
-            let _ = only.focus();
+    fn focus_view(&self) {
+        let view = match (self.focused, &self.dock) {
+            (Focused::Dock, Some(dock)) => Some(&dock.view),
+            (Focused::Pane(pane), _) => self.panes.get(pane).or(self.panes.first()),
+            (Focused::Dock, None) => self.panes.first(),
+        };
+        if let Some(view) = view {
+            let _ = view.focus();
+        }
+    }
+
+    fn pane_of(&self, view: u64) -> Option<usize> {
+        self.states.iter().position(|state| state.view == view)
+    }
+
+    fn next_view(&mut self) -> u64 {
+        self.last_view += 1;
+        self.last_view
+    }
+
+    /// Where pane number `pane` goes when there are `count` of them.
+    fn pane_bounds(&self, pane: usize, count: usize) -> Rect {
+        pane::rects(&self.window, self.dock.is_some(), count)
+            .into_iter()
+            .nth(pane)
+            .unwrap_or_default()
+    }
+
+    fn page_scripts(&self, pane: usize) -> Vec<String> {
+        // The scripts hold the saved copy of Vencord's data, which may still be on its way.
+        self.vencord_writer.flush();
+        pane::page_scripts(
+            &self.data_dir,
+            &profile_dir(&self.data_dir, pane),
+            self.dock.is_some(),
+        )
+    }
+
+    /// Puts a new view in place of the one in pane number `pane`.
+    fn replace_pane(&mut self, pane: usize, view: WebView, state: PaneState) {
+        self.show_all_panes();
+        self.panes[pane] = view;
+        self.states[pane] = state;
+        self.focused = Focused::Pane(pane);
+        self.layout();
+        self.sync_badge();
+    }
+
+    /// Closes every client but the first, and forgets what they were doing.
+    fn close_other_panes(&mut self) {
+        self.show_all_panes();
+        self.panes.truncate(1);
+        self.contexts.truncate(1);
+        self.states.truncate(1);
+        self.pending_backup.take_if(|(owner, _)| *owner > 0);
+        if self.focused != Focused::Dock {
+            self.focused = Focused::Pane(0);
+        }
+        self.sync_badge();
+    }
+
+    fn on_page_started(&mut self, view: u64) {
+        // A page that is reloaded leaves full screen without saying so.
+        if self
+            .pane_of(view)
+            .is_some_and(|pane| self.fullscreen_pane == Some(pane))
+        {
+            self.show_all_panes();
+        }
+    }
+
+    fn on_unread(&mut self, view: u64, count: u32) {
+        if let Some(pane) = self.pane_of(view) {
+            self.states[pane].unread = count;
+            self.sync_badge();
+        }
+    }
+
+    fn on_page(
+        &mut self,
+        view: u64,
+        sender: PageSender,
+        body: &str,
+        control_flow: &mut ControlFlow,
+    ) {
+        // Messages can outlive the page that sent them, such as Discord's once setup is open.
+        let Some(pane) = self.pane_of(view) else {
+            return;
+        };
+        match PageMessage::parse(body) {
+            Some(message) if message.is_allowed_from(sender) => {
+                self.on_message(pane, message, control_flow);
+            }
+            None if sender == PageSender::Discord && !self.is_in_setup => {
+                flavor::on_message(self, pane, body, control_flow);
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows Nebula's own page instead of the browser's, which has no way to move or close the
+    /// window. It asks for the page that failed again once Discord can be reached.
+    fn on_page_failed(&mut self, view: u64, url: String) {
+        let Some(pane) = self.pane_of(view).filter(|_| links::is_discord(&url)) else {
+            return;
+        };
+        let page = pane::offline_page(
+            background_color(&self.data_dir),
+            pane > 0,
+            &self.edges(pane),
+        );
+        match self.panes[pane].load_html(&page) {
+            Ok(()) => self.states[pane].failed_url = Some(url),
+            Err(e) => eprintln!("could not show the offline page: {e}"),
+        }
+    }
+
+    fn retry_page(&mut self, pane: usize) {
+        if let Some(url) = self.states[pane].failed_url.take() {
+            self.open_in_pane(pane, &url);
+        }
+    }
+
+    fn runs_client(&self, pane: usize) -> bool {
+        self.panes[pane]
+            .url()
+            .is_ok_and(|url| links::is_running_client(&url))
+    }
+
+    fn open_in_pane(&self, pane: usize, url: &str) {
+        if let Err(e) = self.panes[pane].load_url(url) {
+            eprintln!("could not open a page: {e}");
+        }
+    }
+
+    fn covers_screen(&self) -> bool {
+        self.is_fullscreen || self.fullscreen_pane.is_some()
+    }
+
+    fn start_resize(&self, edge: ResizeDirection) {
+        if !self.window.is_maximized() && !self.covers_screen() {
+            let _ = self.window.drag_resize_window(edge);
         }
     }
 
     fn on_event(&mut self, event: AppEvent, control_flow: &mut ControlFlow) {
         match event {
-            AppEvent::Page { pane, body } => match PageMessage::parse(&body) {
-                Some(message) => self.on_message(pane, message, control_flow),
-                None if !self.is_in_setup => {
-                    flavor::on_message(self, pane, &body, control_flow);
+            AppEvent::Page { view, sender, body } => {
+                self.on_page(view, sender, &body, control_flow);
+            }
+            AppEvent::PageStarted { view } => self.on_page_started(view),
+            AppEvent::Unread { view, count } => self.on_unread(view, count),
+            AppEvent::PageFailed { view, url } => self.on_page_failed(view, url),
+            AppEvent::OpenInPane { view, url } => {
+                // Loading a page would end a call, which a middle click on a channel must not do.
+                if let Some(pane) = self.pane_of(view).filter(|pane| !self.runs_client(*pane)) {
+                    self.open_in_pane(pane, &url);
                 }
-                None => {}
-            },
+            }
             AppEvent::DockReady => self.fill_dock(),
+            AppEvent::DockFocused => self.focused = Focused::Dock,
+            AppEvent::DockResize(edge) => self.start_resize(edge),
+            AppEvent::DockFullscreen => self.toggle_fullscreen(),
             AppEvent::Weather { report, choice } => {
                 if !self.weather.is_current(choice) {
                     return;
@@ -456,6 +1031,14 @@ impl App {
                     self.show_background(target, &image);
                 }
             }
+            AppEvent::ShowWindow => self.show_window(),
+            AppEvent::SecondStart => {
+                self.show_window();
+                instance::answer();
+            }
+            AppEvent::Quit => *control_flow = ControlFlow::Exit,
+            AppEvent::TaskbarCreated => self.sync_tray(),
+            AppEvent::TaskbarButtonCreated => self.draw_badge(),
             AppEvent::ForegroundChanged => self.on_foreground_changed(),
             AppEvent::StillInBackground { switch } => {
                 if !self.is_foreground && switch == self.foreground_switches {
@@ -501,16 +1084,25 @@ impl App {
                     self.call_page(pane, "__nebulaData", &status.to_string());
                 }
             },
-            AppEvent::LoadLogin { pane } => self.open_login(pane),
+            AppEvent::LoadLogin { view } => self.open_login(view),
             AppEvent::RetrySplit { retries_left } => self.split(retries_left),
-            AppEvent::UpdateFound(version) => {
-                self.update_version = Some(version);
-                if self.is_page_ready {
-                    self.show_update_prompt();
+            AppEvent::UpdateChecked { view, result } => self.on_update_checked(view, result),
+            AppEvent::UpdateProgress(percent) => {
+                let pane = self.update_pane();
+                self.call_page(pane, "__nebulaUpdateProgress", &percent.to_string());
+            }
+            AppEvent::UpdateDownloaded => {
+                self.update.is_downloading = false;
+                if self.update.is_wanted {
+                    self.install_update(control_flow);
                 }
             }
-            AppEvent::UpdateDownloaded => self.install_update(control_flow),
-            AppEvent::UpdateFailed(error) => self.show_update_error(&error),
+            AppEvent::UpdateFailed(error) => {
+                self.update.is_downloading = false;
+                if self.update.is_wanted {
+                    self.show_update_error(&error);
+                }
+            }
             AppEvent::WipeCommand { pane, result } => self.show_wipe_command(pane, result),
             AppEvent::SetupFinished(result) => self.on_setup_finished(result),
         }
@@ -532,17 +1124,12 @@ impl App {
         match message {
             PageMessage::Window(command) => self.on_window_command(command, control_flow),
             PageMessage::AppReady => self.on_page_ready(pane),
-            PageMessage::Split => self.split(SPLIT_RETRIES),
+            PageMessage::Focus => self.focused = Focused::Pane(pane),
+            PageMessage::Retry => self.retry_page(pane),
+            PageMessage::Split => self.split(OPEN_RETRIES),
             PageMessage::Unsplit => self.unsplit(pane),
             PageMessage::UpdateAnswer(wants_update) => {
-                if !wants_update {
-                    // Do not ask again when the page reloads.
-                    self.update_version = None;
-                }
-                if wants_update && self.installed_update.is_some() {
-                    return self.install_update(control_flow);
-                }
-                let _ = self.update_answers.send(wants_update);
+                self.answer_update(pane, wants_update, control_flow);
             }
             PageMessage::Theme(id) => {
                 if themes::can_select(id, data_dir) {
@@ -578,6 +1165,79 @@ impl App {
                 self.sync_other_panes(pane);
                 self.send_dock_idle();
             }
+            PageMessage::Zoom(percent) => {
+                report(
+                    "the zoom",
+                    userdata::set(data_dir, prefs::ZOOM_KEY, &percent.to_string()),
+                );
+                self.zoom = f64::from(percent) / 100.0;
+                for pane in 0..self.panes.len() {
+                    self.zoom_pane(pane);
+                }
+                self.send_spans();
+                self.sync_other_panes(pane);
+            }
+            PageMessage::OnTop(is_on) => {
+                report(
+                    "the always on top setting",
+                    prefs::set_switch(data_dir, prefs::ON_TOP_KEY, is_on),
+                );
+                self.set_on_top(is_on);
+                self.sync_other_panes(pane);
+            }
+            PageMessage::CloseToTray(is_on) => {
+                report(
+                    "the tray setting",
+                    prefs::set_switch(data_dir, prefs::CLOSE_TO_TRAY_KEY, is_on),
+                );
+                self.sync_tray();
+                self.sync_other_panes(pane);
+            }
+            PageMessage::Badge(is_on) => {
+                report(
+                    "the badge setting",
+                    prefs::set_switch(data_dir, prefs::BADGE_KEY, is_on),
+                );
+                self.sync_badge();
+                self.sync_other_panes(pane);
+            }
+            PageMessage::PageFullscreen(true) => {
+                self.set_fullscreen(self.is_fullscreen, Some(pane))
+            }
+            PageMessage::PageFullscreen(false) => {
+                if self.fullscreen_pane == Some(pane) {
+                    self.show_all_panes();
+                }
+            }
+            PageMessage::ToggleFullscreen => self.toggle_fullscreen(),
+            PageMessage::ClockHours(hours) => {
+                report(
+                    "the clock setting",
+                    userdata::set(data_dir, prefs::CLOCK_HOURS_KEY, hours),
+                );
+                self.send_dock_units();
+                self.sync_other_panes(pane);
+            }
+            PageMessage::TempUnit(unit) => {
+                report(
+                    "the temperature setting",
+                    userdata::set(data_dir, prefs::TEMP_UNIT_KEY, unit),
+                );
+                self.send_dock_units();
+                self.sync_other_panes(pane);
+            }
+            PageMessage::Startup(is_on) => {
+                let result = startup::set_enabled(is_on);
+                self.sync_other_panes(pane);
+                if let Err(e) = result {
+                    // Puts the switch back.
+                    self.sync_pane(pane);
+                    updater::show_error(&format!(
+                        "Nebula could not change whether it starts with Windows: {e}"
+                    ));
+                }
+            }
+            PageMessage::UpdateCheck => self.check_for_update(pane),
             PageMessage::Cursor(id) => {
                 if let Some(id) = prefs::known_cursor(id) {
                     report("the cursor", userdata::set(data_dir, "cursor", id));
@@ -596,10 +1256,7 @@ impl App {
             PageMessage::Dock(is_on) => self.set_dock(pane, is_on),
             PageMessage::HiddenWidgets(list) => {
                 if let Some(hidden) = dock::parse_hidden(list) {
-                    report(
-                        "the widgets",
-                        userdata::set(data_dir, dock::HIDDEN_KEY, &hidden.join(",")),
-                    );
+                    report("the widgets", dock::save_hidden(data_dir, &hidden));
                     if let Some(dock) = &self.dock {
                         dock.call("__nebulaSetHidden", &json!(hidden).to_string());
                     }
@@ -702,11 +1359,15 @@ impl App {
     fn on_window_command(&mut self, command: WindowCommand, control_flow: &mut ControlFlow) {
         match command {
             WindowCommand::Drag => {
-                let _ = self.window.drag_window();
+                if !self.covers_screen() {
+                    let _ = self.window.drag_window();
+                }
             }
             WindowCommand::Minimize => self.window.set_minimized(true),
+            WindowCommand::Maximize if self.covers_screen() => self.leave_fullscreen(),
             WindowCommand::Maximize => self.window.set_maximized(!self.window.is_maximized()),
-            WindowCommand::Close => *control_flow = ControlFlow::Exit,
+            WindowCommand::Close => self.close(control_flow),
+            WindowCommand::Resize(edge) => self.start_resize(edge),
         }
     }
 
@@ -715,11 +1376,12 @@ impl App {
         self.on_foreground_changed();
         if pane == 0 {
             self.is_page_ready = true;
+        }
+        if pane == self.update_pane() {
             self.show_update_prompt();
         }
         // The login page asks for the login before it reports ready. Any other page never may.
-        self.pending_login
-            .take_if(|login| login.is_open && login.pane == pane);
+        self.states[pane].login.take_if(|login| login.is_open);
         self.sync_pane(pane);
     }
 
@@ -734,6 +1396,7 @@ impl App {
                  window.__nebulaMaximized && window.__nebulaMaximized({is_maximized});"
             ),
         );
+        self.call_page(pane, "__nebulaEdges", &self.edges(pane).to_string());
         self.send_foreground(pane);
     }
 
@@ -750,7 +1413,14 @@ impl App {
     }
 
     fn on_foreground_changed(&mut self) {
-        let is_foreground = foreground::is_foreground();
+        let dock_view = self.dock.as_ref().map(|dock| &dock.view);
+        let browsers: Vec<u32> = self
+            .panes
+            .iter()
+            .chain(dock_view)
+            .filter_map(pane::browser_process)
+            .collect();
+        let is_foreground = foreground::is_foreground(&browsers);
         if is_foreground == self.is_foreground {
             return;
         }
@@ -883,6 +1553,9 @@ impl App {
 
     /// Applies a backup straight away. Accounts are added to the ones already saved.
     fn restore(&mut self, pane: usize, backup: &Backup, accounts: &[accounts::Account]) {
+        // Closed first, or it could still save its old notes and timer over the imported ones.
+        // Opened again below, it starts with everything that was imported.
+        self.close_dock();
         let mut result = backup.restore_settings(&self.data_dir);
         if result.is_ok() && !accounts.is_empty() {
             let merged = accounts::update(&self.accounts_file, |list| {
@@ -899,13 +1572,16 @@ impl App {
             }
         }
 
+        self.zoom = saved_zoom(&self.data_dir);
+        self.set_on_top(prefs::on_top(&self.data_dir));
+        self.sync_tray();
+        self.sync_badge();
         self.use_weather_place(places::saved(&self.data_dir, places::WEATHER_KEY));
-        // Reopened, so it starts with the imported order, cursor and clock.
-        self.close_dock();
         if dock::saved(&self.data_dir) {
             self.open_dock();
         }
         for pane in 0..self.panes.len() {
+            self.zoom_pane(pane);
             self.sync_pane(pane);
         }
         let status = match result {
@@ -922,12 +1598,85 @@ impl App {
     }
 
     fn show_update_prompt(&self) {
-        if let Some(version) = &self.update_version {
-            let info = json!({ "version": version, "current": env!("CARGO_PKG_VERSION") });
-            run_script(
-                self.panes.first(),
-                &format!("window.__nebulaUpdate && window.__nebulaUpdate({info});"),
-            );
+        if let Some(offer) = &self.update.offer {
+            let info = json!({
+                "version": offer.version,
+                "current": env!("CARGO_PKG_VERSION"),
+                "notes": offer.notes,
+            });
+            self.call_page(self.update_pane(), "__nebulaUpdate", &info.to_string());
+        }
+    }
+
+    /// Where the prompt about an update is shown.
+    fn update_pane(&self) -> usize {
+        let asker = self.update.view.and_then(|view| self.pane_of(view));
+        asker.unwrap_or(0)
+    }
+
+    /// Always answered through `__nebulaUpdateStatus`, sooner or later.
+    fn check_for_update(&self, pane: usize) {
+        let update = &self.update;
+        let status = match &update.offer {
+            _ if !updater::IS_ENABLED => json!({ "state": "none" }),
+            // Already on its way, and a check would have to wait for it.
+            Some(offer) if update.is_downloading => found_status(offer),
+            _ => {
+                let view = Some(self.states[pane].view);
+                if self.update_jobs.send(updater::Job::Check { view }).is_ok() {
+                    return;
+                }
+                json!({ "state": "error" })
+            }
+        };
+        self.call_page(pane, "__nebulaUpdateStatus", &status.to_string());
+    }
+
+    fn on_update_checked(&mut self, view: Option<u64>, result: Result<Option<Offer>, String>) {
+        let status = match &result {
+            Ok(Some(offer)) => found_status(offer),
+            Ok(None) => json!({ "state": "none" }),
+            Err(e) => {
+                eprintln!("update check failed: {e}");
+                // The page has a plainer text for this.
+                json!({ "state": "error" })
+            }
+        };
+        if let Some(pane) = view.and_then(|view| self.pane_of(view)) {
+            self.call_page(pane, "__nebulaUpdateStatus", &status.to_string());
+        }
+        // A prompt that shows a download is left alone.
+        let Some(offer) = result
+            .ok()
+            .flatten()
+            .filter(|_| !self.update.is_downloading)
+        else {
+            return;
+        };
+        self.update.offer = Some(offer);
+        self.update.view = view;
+        // The first page may still be loading, and is told once it is ready.
+        if self.is_page_ready || view.is_some() {
+            self.show_update_prompt();
+        }
+    }
+
+    fn answer_update(&mut self, pane: usize, is_wanted: bool, control_flow: &mut ControlFlow) {
+        self.update.is_wanted = is_wanted;
+        if !is_wanted {
+            // Do not ask again when the page reloads.
+            self.update.offer = None;
+            return;
+        }
+        self.update.view = Some(self.states[pane].view);
+        if self.update.installed.is_some() {
+            return self.install_update(control_flow);
+        }
+        if !self.update.is_downloading {
+            self.update.is_downloading = self.update_jobs.send(updater::Job::Download).is_ok();
+            if !self.update.is_downloading {
+                self.show_update_error("Nebula could not start the download. Start it again.");
+            }
         }
     }
 
@@ -938,7 +1687,15 @@ impl App {
         }
     }
 
+    fn send_dock_units(&self) {
+        if let Some(dock) = &self.dock {
+            let units = prefs::units_json(&self.data_dir);
+            dock.call("__nebulaUnits", &units.to_string());
+        }
+    }
+
     pub fn open_dock(&mut self) {
+        self.show_all_panes();
         if self.dock.is_none() {
             let background = background_color(&self.data_dir);
             match Dock::open(&self.window, &self.data_dir, background, self.proxy.clone()) {
@@ -962,6 +1719,9 @@ impl App {
 
     pub fn close_dock(&mut self) {
         self.dock = None;
+        if self.focused == Focused::Dock {
+            self.focused = Focused::Pane(0);
+        }
         self.sync_weather();
         self.layout();
     }
@@ -978,6 +1738,8 @@ impl App {
                 dock.call(function, value);
             }
         }
+        self.send_dock_maximized();
+        self.send_dock_units();
         self.send_dock_blur();
         self.send_background(BackgroundTarget::Dock);
         self.send_spans();
@@ -990,33 +1752,37 @@ impl App {
         if self.is_in_setup || self.panes.len() != 1 {
             return;
         }
-        let bounds = pane::rects(&self.window, self.dock.is_some(), 2).remove(1);
-        let profile_dir = profile_dir(&self.data_dir, 1);
-        let mut context = WebContext::new(Some(profile_dir.clone()));
+        self.show_all_panes();
+        let view_number = self.next_view();
+        let mut context = WebContext::new(Some(profile_dir(&self.data_dir, 1)));
         let built = pane::build_discord(
             &self.window,
             &mut context,
-            &pane::page_scripts(&self.data_dir, &profile_dir, self.dock.is_some()),
+            &self.page_scripts(1),
             background_color(&self.data_dir),
             pane::Client {
-                pane: 1,
+                view: view_number,
+                is_split: true,
                 url: pane::DISCORD_URL,
                 first_script: None,
             },
             self.proxy.clone(),
-            bounds,
+            self.pane_bounds(1, 2),
         );
         match built {
             Ok(view) => {
                 let _ = view.focus();
                 self.contexts.push(context);
                 self.panes.push(view);
+                self.states.push(PaneState::new(view_number));
+                self.focused = Focused::Pane(1);
+                self.zoom_pane(1);
                 self.layout();
             }
             Err(_) if retries_left > 0 => {
                 let proxy = self.proxy.clone();
                 thread::spawn(move || {
-                    thread::sleep(SPLIT_RETRY_DELAY);
+                    thread::sleep(OPEN_RETRY_DELAY);
                     let _ = proxy.send_event(AppEvent::RetrySplit {
                         retries_left: retries_left - 1,
                     });
@@ -1031,12 +1797,9 @@ impl App {
         if pane == 0 || pane >= self.panes.len() {
             return;
         }
-        self.panes.truncate(1);
-        self.contexts.truncate(1);
-        self.pending_login.take_if(|login| login.pane == pane);
-        self.pending_backup.take_if(|(owner, _)| *owner == pane);
+        self.close_other_panes();
         self.layout();
-        self.focus_single_pane();
+        self.focus_view();
         // The closed client may have been previewing a theme in the dock.
         self.sync_pane(0);
     }
@@ -1064,9 +1827,9 @@ impl App {
             }),
             accounts::Request::LoginPage => {
                 let is_login = view.url().is_ok_and(|url| links::is_login_page(&url));
-                let login = self
-                    .pending_login
-                    .take_if(|login| is_login && login.is_open && login.pane == pane);
+                let login = self.states[pane]
+                    .login
+                    .take_if(|login| is_login && login.is_open);
                 if let Some(PendingLogin { account, .. }) = login {
                     let credentials =
                         json!({ "email": account.email, "password": account.password });
@@ -1078,20 +1841,27 @@ impl App {
                 let Some(account) = self.saved_accounts.iter().find(|a| a.id == id) else {
                     return;
                 };
-                self.pending_login = Some(PendingLogin {
-                    pane,
+                let state = &mut self.states[pane];
+                if let Some(login) = state.login.as_mut().filter(|login| !login.is_open) {
+                    // Another account was picked while the page was being signed out.
+                    login.account = account.clone();
+                    return;
+                }
+                state.login = Some(PendingLogin {
                     account: account.clone(),
                     vencord,
                     is_open: false,
                 });
+                let number = state.view;
                 self.call_page(pane, "__nebulaVencordStop", "");
+                self.vencord_writer.flush();
                 if let Err(e) = view.clear_all_browsing_data() {
                     eprintln!("could not clear browsing data: {e}");
                 }
                 let proxy = self.proxy.clone();
                 thread::spawn(move || {
                     thread::sleep(SIGN_OUT_DELAY);
-                    let _ = proxy.send_event(AppEvent::LoadLogin { pane });
+                    let _ = proxy.send_event(AppEvent::LoadLogin { view: number });
                 });
                 return;
             }
@@ -1116,27 +1886,25 @@ impl App {
 
     /// Opens the login page in a new view. The page that asked for the switch is closed, along
     /// with its scripts and its hold on any window it opened, so none of them see the login.
-    fn open_login(&mut self, index: usize) {
-        let Some(login) = self
-            .pending_login
-            .as_mut()
-            .filter(|login| login.pane == index && !login.is_open)
-        else {
+    fn open_login(&mut self, old_view: u64) {
+        let Some(index) = self.pane_of(old_view) else {
+            return;
+        };
+        let Some(mut login) = self.states[index].login.take_if(|login| !login.is_open) else {
             return;
         };
         let first_script = login.vencord.take().map(|s| pane::restore_vencord(&s));
-        let bounds = pane::rects(&self.window, self.dock.is_some(), self.panes.len()).remove(index);
+        let bounds = self.pane_bounds(index, self.panes.len());
+        let scripts = self.page_scripts(index);
+        let view_number = self.next_view();
         let built = pane::build_discord(
             &self.window,
             &mut self.contexts[index],
-            &pane::page_scripts(
-                &self.data_dir,
-                &profile_dir(&self.data_dir, index),
-                self.dock.is_some(),
-            ),
+            &scripts,
             background_color(&self.data_dir),
             pane::Client {
-                pane: index,
+                view: view_number,
+                is_split: index > 0,
                 url: pane::LOGIN_URL,
                 first_script,
             },
@@ -1146,21 +1914,23 @@ impl App {
         match built {
             Ok(view) => {
                 login.is_open = true;
-                self.panes[index] = view;
-                self.layout();
+                let mut state = PaneState::new(view_number);
+                state.login = Some(login);
+                self.replace_pane(index, view, state);
+                self.zoom_pane(index);
             }
             Err(e) => {
                 // The old page's scripts may still be running, so the login is not filled in.
                 eprintln!("could not open the login page: {e}");
-                self.pending_login = None;
-                let _ = self.panes[index].load_url(pane::LOGIN_URL);
+                self.open_in_pane(index, pane::LOGIN_URL);
             }
         }
     }
 
-    /// Installs the downloaded update, unless that is done already, and restarts into it.
+    /// Installs the downloaded update, unless that is done already, and restarts into it. If it
+    /// cannot start, the version before it is put back, and trying again downloads it again.
     fn install_update(&mut self, control_flow: &mut ControlFlow) {
-        let exe = match self.installed_update.take() {
+        let exe = match self.update.installed.take() {
             Some(exe) => exe,
             None => match updater::install(&self.data_dir) {
                 Ok(exe) => exe,
@@ -1170,14 +1940,20 @@ impl App {
         match setup::launch(&exe) {
             Ok(()) => *control_flow = ControlFlow::Exit,
             Err(e) => {
-                self.installed_update = Some(exe);
-                self.show_update_error(&format!("The new version is in place, but {e}"));
+                let error = match updater::rollback(&exe) {
+                    Ok(()) => format!("The previous version was put back, as Nebula {e}"),
+                    Err(back) => {
+                        self.update.installed = Some(exe);
+                        format!("The new version is in place, but Nebula {e}, and {back}")
+                    }
+                };
+                self.show_update_error(&error);
             }
         }
     }
 
     fn show_update_error(&self, error: &str) {
-        self.call_page(0, "__nebulaUpdateError", &js_string(error));
+        self.call_page(self.update_pane(), "__nebulaUpdateError", &js_string(error));
     }
 
     /// Looks up the files in the background. Nothing is cleared until the command is ready.
@@ -1191,28 +1967,27 @@ impl App {
     }
 
     fn save_vencord_data(&self, pane: usize, copy: &str) {
-        // A page that is being signed out may already have lost some of it.
-        let is_signing_out = self
-            .pending_login
-            .as_ref()
-            .is_some_and(|login| login.pane == pane && !login.is_open);
-        if self.is_wiped || is_signing_out {
+        if self.states[pane].is_signing_out() {
             return;
         }
-        let profile_dir = profile_dir(&self.data_dir, pane);
-        report("Vencord's data", vencord_data::save(&profile_dir, copy));
+        self.vencord_writer
+            .save(profile_dir(&self.data_dir, pane), copy.to_owned());
     }
 
     fn show_wipe_command(&mut self, pane: usize, result: Result<String, String>) {
         match result {
             Ok(command) => {
                 self.is_wiped = true;
+                self.vencord_writer.close();
                 for pane in 0..self.panes.len() {
                     self.call_page(pane, "__nebulaVencordStop", "");
                 }
                 for pane in 0..2 {
                     let profile_dir = profile_dir(&self.data_dir, pane);
                     report("the wipe", vencord_data::remove(&profile_dir));
+                }
+                if let Err(e) = startup::set_enabled(false) {
+                    eprintln!("{e}");
                 }
                 let dock_view = self.dock.as_ref().map(|dock| &dock.view);
                 for view in self.panes.iter().chain(dock_view) {
@@ -1237,16 +2012,19 @@ impl App {
             eprintln!("could not restart setup: {e}");
             return;
         }
+        // Setup has no way to leave full screen.
+        self.leave_fullscreen();
         // Setup takes the whole window: close the dock and any second client.
         self.dock = None;
         self.weather.set_visible(false, &self.proxy);
-        self.panes.truncate(1);
-        self.contexts.truncate(1);
+        self.close_other_panes();
 
-        let bounds = pane::rects(&self.window, false, 1).remove(0);
+        let bounds = self.pane_bounds(0, 1);
+        let view_number = self.next_view();
         let built = pane::build_setup(
             &self.window,
             &mut self.contexts[0],
+            view_number,
             &self.data_dir,
             background_color(&self.data_dir),
             self.proxy.clone(),
@@ -1254,16 +2032,17 @@ impl App {
         );
         match built {
             Ok(view) => {
-                self.panes[0] = view;
                 self.is_in_setup = true;
+                self.replace_pane(0, view, PaneState::new(view_number));
                 self.is_page_ready = false;
-                self.pending_login = None;
                 self.pending_backup = None;
                 self.installed_exe = None;
             }
-            Err(e) => eprintln!("could not open setup: {e}"),
+            Err(e) => {
+                eprintln!("could not open setup: {e}");
+                self.layout();
+            }
         }
-        self.layout();
     }
 
     /// Installing runs PowerShell, so it happens off the UI thread.

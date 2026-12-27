@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Map, Value};
 
-use crate::updater::{agent, sha256_hex};
+use crate::updater::{agent, download_agent, sha256_hex};
 
 const RELEASE_API: &str = "https://api.github.com/repos/Vendicated/Vencord/releases/tags/devbuild";
 const DOWNLOAD_BASE: &str = "https://github.com/Vendicated/Vencord/releases/download/devbuild/";
@@ -101,8 +101,9 @@ pub fn update(data_dir: &Path) -> Result<bool, String> {
 
     let staging = root.join("versions").join(format!(".staging-{version}"));
     let _ = fs::remove_dir_all(&staging);
-    let result =
-        stage(&agent, &expected, &staging).and_then(|()| activate(&root, &staging, &version));
+    let result = download_agent()
+        .and_then(|agent| stage(&agent, &expected, &staging))
+        .and_then(|()| activate(&root, &staging, &version));
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }

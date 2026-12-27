@@ -1,6 +1,8 @@
 //! The text messages the in-page scripts send to Nebula.
 
-use crate::accounts;
+use tao::window::ResizeDirection;
+
+use crate::{accounts, links::Sender, prefs};
 
 #[derive(Debug, PartialEq)]
 pub enum WindowCommand {
@@ -8,12 +10,18 @@ pub enum WindowCommand {
     Minimize,
     Maximize,
     Close,
+    /// Starts resizing at an edge or corner. The panes cover the window's own edges.
+    Resize(ResizeDirection),
 }
 
 #[derive(Debug, PartialEq)]
 pub enum PageMessage<'a> {
     Window(WindowCommand),
     AppReady,
+    /// The pane got the keyboard.
+    Focus,
+    /// The page shown without a connection found one.
+    Retry,
     Split,
     Unsplit,
     UpdateAnswer(bool),
@@ -22,6 +30,20 @@ pub enum PageMessage<'a> {
     Palette(&'a str),
     Glass(bool),
     Throttle(bool),
+    /// Percent.
+    Zoom(u32),
+    OnTop(bool),
+    CloseToTray(bool),
+    /// Whether Nebula opens when Windows starts.
+    Startup(bool),
+    Badge(bool),
+    /// Something on the page, such as a video, went full screen or came back.
+    PageFullscreen(bool),
+    /// F11.
+    ToggleFullscreen,
+    ClockHours(&'static str),
+    TempUnit(&'static str),
+    UpdateCheck,
     Cursor(&'a str),
     HomeColor(&'a str),
     Dock(bool),
@@ -53,6 +75,20 @@ pub enum PageMessage<'a> {
     SetupClose,
 }
 
+pub fn parse_edge(text: &str) -> Option<ResizeDirection> {
+    Some(match text {
+        "n" => ResizeDirection::North,
+        "ne" => ResizeDirection::NorthEast,
+        "e" => ResizeDirection::East,
+        "se" => ResizeDirection::SouthEast,
+        "s" => ResizeDirection::South,
+        "sw" => ResizeDirection::SouthWest,
+        "w" => ResizeDirection::West,
+        "nw" => ResizeDirection::NorthWest,
+        _ => return None,
+    })
+}
+
 fn switch(value: &str) -> Option<bool> {
     match value {
         "on" => Some(true),
@@ -72,8 +108,12 @@ impl<'a> PageMessage<'a> {
             "maximize" => Self::Window(WindowCommand::Maximize),
             "close" => Self::Window(WindowCommand::Close),
             "app:ready" => Self::AppReady,
+            "focus" => Self::Focus,
+            "offline:retry" => Self::Retry,
             "split" => Self::Split,
             "unsplit" => Self::Unsplit,
+            "fullscreen:toggle" => Self::ToggleFullscreen,
+            "update:check" => Self::UpdateCheck,
             "update:yes" => Self::UpdateAnswer(true),
             "update:no" => Self::UpdateAnswer(false),
             "background-get" => Self::BackgroundGet,
@@ -90,11 +130,20 @@ impl<'a> PageMessage<'a> {
                 }
                 let (kind, value) = text.split_once(':')?;
                 match kind {
+                    "resize" => Self::Window(WindowCommand::Resize(parse_edge(value)?)),
                     "theme" => Self::Theme(value),
                     "custom" => Self::CustomTheme(value),
                     "palette" => Self::Palette(value),
                     "glass" => Self::Glass(switch(value)?),
                     "throttle" => Self::Throttle(switch(value)?),
+                    "zoom" => Self::Zoom(prefs::parse_zoom(value)?),
+                    "on-top" => Self::OnTop(switch(value)?),
+                    "close-to-tray" => Self::CloseToTray(switch(value)?),
+                    "startup" => Self::Startup(switch(value)?),
+                    "badge" => Self::Badge(switch(value)?),
+                    "fullscreen" => Self::PageFullscreen(switch(value)?),
+                    "clock-hours" => Self::ClockHours(prefs::known_clock_hours(value)?),
+                    "temp-unit" => Self::TempUnit(prefs::known_temp_unit(value)?),
                     "cursor" => Self::Cursor(value),
                     "home" => Self::HomeColor(value),
                     "dock" => Self::Dock(switch(value)?),
@@ -114,6 +163,24 @@ impl<'a> PageMessage<'a> {
             }
         };
         Some(message)
+    }
+
+    /// Only Discord's client is trusted with settings, accounts and files.
+    pub fn is_allowed_from(&self, sender: Sender) -> bool {
+        match sender {
+            Sender::Discord => !matches!(self, Self::Retry),
+            Sender::OtherPage => matches!(self, Self::Window(_)),
+            Sender::BuiltIn => matches!(
+                self,
+                Self::Window(_)
+                    | Self::Focus
+                    | Self::Retry
+                    | Self::Unsplit
+                    | Self::ToggleFullscreen
+                    | Self::SetupFinish(_)
+                    | Self::SetupClose
+            ),
+        }
     }
 }
 
@@ -136,6 +203,39 @@ mod tests {
     }
 
     #[test]
+    fn only_discord_may_send_everything() {
+        let allowed = |text: &str| {
+            let message = PageMessage::parse(text).unwrap();
+            [Sender::Discord, Sender::OtherPage, Sender::BuiltIn]
+                .map(|sender| message.is_allowed_from(sender))
+        };
+        assert_eq!(allowed("close"), [true, true, true]);
+        assert_eq!(allowed("resize:n"), [true, true, true]);
+        assert_eq!(allowed("offline:retry"), [false, false, true]);
+        assert_eq!(allowed("setup:close"), [true, false, true]);
+        for text in ["wipe:all", "import", "vencord-data:{}", r#"{"op":"list"}"#] {
+            assert_eq!(allowed(text), [true, false, false], "{text}");
+        }
+    }
+
+    #[test]
+    fn every_edge_can_be_dragged() {
+        for edge in ["n", "ne", "e", "se", "s", "sw", "w", "nw"] {
+            let message = format!("resize:{edge}");
+            assert!(
+                matches!(
+                    PageMessage::parse(&message),
+                    Some(PageMessage::Window(WindowCommand::Resize(_)))
+                ),
+                "{edge}"
+            );
+        }
+        assert_eq!(parse_edge("sw"), Some(ResizeDirection::SouthWest));
+        assert_eq!(PageMessage::parse("resize:x"), None);
+        assert_eq!(PageMessage::parse("resize:"), None);
+    }
+
+    #[test]
     fn values_keep_their_own_colons() {
         assert_eq!(
             PageMessage::parse(r#"custom:{"bg":"x"}"#),
@@ -155,6 +255,34 @@ mod tests {
             Some(PageMessage::Glass(false))
         );
         assert_eq!(PageMessage::parse("throttle:maybe"), None);
+    }
+
+    #[test]
+    fn window_settings_are_checked() {
+        for (text, message) in [
+            ("zoom:125", PageMessage::Zoom(125)),
+            ("on-top:on", PageMessage::OnTop(true)),
+            ("close-to-tray:off", PageMessage::CloseToTray(false)),
+            ("startup:on", PageMessage::Startup(true)),
+            ("badge:off", PageMessage::Badge(false)),
+            ("fullscreen:on", PageMessage::PageFullscreen(true)),
+            ("fullscreen:toggle", PageMessage::ToggleFullscreen),
+            ("clock-hours:24", PageMessage::ClockHours("24")),
+            ("temp-unit:f", PageMessage::TempUnit("f")),
+            ("update:check", PageMessage::UpdateCheck),
+        ] {
+            assert_eq!(PageMessage::parse(text), Some(message), "{text}");
+        }
+        for text in [
+            "zoom:20",
+            "zoom:x",
+            "on-top:yes",
+            "clock-hours:13",
+            "temp-unit:k",
+            "fullscreen:",
+        ] {
+            assert_eq!(PageMessage::parse(text), None, "{text}");
+        }
     }
 
     #[test]
@@ -185,5 +313,57 @@ mod tests {
             PageMessage::parse(r#"{"op":"list"}"#),
             Some(PageMessage::Account(accounts::Request::List))
         );
+    }
+
+    #[test]
+    fn malformed_window_messages_are_refused() {
+        for text in [
+            "zoom:",
+            "zoom:49",
+            "zoom:201",
+            "zoom:-100",
+            "zoom:125%",
+            "zoom:99999999999999999999",
+            "resize:N",
+            "resize:ne ",
+            "resize:n:s",
+            "fullscreen:ON",
+            "fullscreen:toggle ",
+            "startup:",
+            "badge:true",
+            "update:check:now",
+            "Focus",
+            "{",
+            r#"{"op":1}"#,
+        ] {
+            assert_eq!(PageMessage::parse(text), None, "{text}");
+        }
+        assert_eq!(PageMessage::parse("zoom:50"), Some(PageMessage::Zoom(50)));
+        assert_eq!(PageMessage::parse("zoom:200"), Some(PageMessage::Zoom(200)));
+    }
+
+    #[test]
+    fn settings_of_this_pc_are_only_taken_from_discord() {
+        let allowed = |text: &str| {
+            let message = PageMessage::parse(text).unwrap();
+            [Sender::Discord, Sender::OtherPage, Sender::BuiltIn]
+                .map(|sender| message.is_allowed_from(sender))
+        };
+        for text in [
+            "zoom:100",
+            "on-top:on",
+            "close-to-tray:on",
+            "startup:on",
+            "badge:off",
+            "fullscreen:on",
+            "clock-hours:12",
+            "temp-unit:c",
+            "update:check",
+            "update:yes",
+        ] {
+            assert_eq!(allowed(text), [true, false, false], "{text}");
+        }
+        assert_eq!(allowed("fullscreen:toggle"), [true, false, true]);
+        assert_eq!(allowed("focus"), [true, false, true]);
     }
 }

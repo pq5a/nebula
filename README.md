@@ -10,7 +10,9 @@ with [Vencord](https://github.com/Vendicated/Vencord) injected into the page.
    and click the download button, or open the [latest release](https://github.com/pq5a/nebula/releases/latest)
    directly.
 2. Download `Nebula.exe` from the release and save it to a folder of your choice.
-3. Run `Nebula.exe`. Discord opens in its own window.
+3. Run `Nebula.exe`. The first run opens setup. It copies `Nebula.exe` to a folder you choose,
+   can add desktop and Start menu shortcuts, and then opens the installed copy. Discord opens in
+   its own window.
 
 All versions are listed on the [releases page](https://github.com/pq5a/nebula/releases).
 Nebula runs on Windows only.
@@ -57,9 +59,9 @@ The hash must match the one listed for that release.
   client's is in the `right-pane` folder) and is not encrypted, just like the browser
   profile it comes from. If the browser loses that data in an update, a restart or a
   sign-out, Nebula puts it back before Vencord starts.
-- Nebula checks GitHub for a newer release each time it starts, after the window
-  has loaded. If one exists, a prompt appears. Choosing **Update now** downloads
-  `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
+- Nebula checks GitHub for a newer release each time it starts. If one exists, the prompt
+  appears once Discord has loaded, with that release's notes. Choosing **Update now**
+  downloads `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
   publishes for it, replaces the running copy and restarts Nebula. **Later** keeps the
   current version. Debug builds never check.
 - Press **F12** in Discord to split the window in half, like a tiling window manager.
@@ -68,11 +70,12 @@ The hash must match the one listed for that release.
   (`%APPDATA%\Nebula\right-pane`), so it starts signed out and can be logged in to a
   second account. The **X** next to the right client's account button
   closes it again, and F12 can then reopen it. The split is not saved, so the next launch starts with one client.
-- Right dock (off by default): turn on **Right dock** in the settings menu to show a
-  panel along the right edge of the window. It has four glass-style cards that lean
+- Right dock (off by default): turn on **Right dock** under **Widgets** in the settings menu to
+  show a panel along the right edge of the window. It has six glass-style cards that lean
   toward the pointer: the time and date, the current temperature and conditions,
-  the signed-in Discord user (with a button that copies the user ID), and a user lookup. Each
-  can be switched off under **Widgets**; with all of them off the dock is an empty panel. The Discord panes share the rest of the
+  the signed-in Discord user (with a button that copies the user ID), a user lookup, and two
+  cards that are off until you switch them on, **Notes** and **Timer**. Each card can be switched
+  on or off under **Widgets**; with all of them off the dock is an empty panel. The Discord panes share the rest of the
   window. Cards can be dragged into any order, which is
   remembered. Weather comes from [Open-Meteo](https://open-meteo.com), refreshed every 30
   minutes and only while the dock is open. Unless you pick a city under **Locations**, the
@@ -81,6 +84,12 @@ The hash must match the one listed for that release.
   picture. The join date is read from the ID itself. **Download picture** saves the picture from
   Discord's CDN to a file you choose. Nebula does not read or send anything else for the dock. The dock's animations rest while Nebula is in the background. The choice
   is saved to `%APPDATA%\Nebula\user-data.txt`.
+- **Notes** is a text box that saves as you type, up to 4,000 characters. **Timer** counts
+  down from a preset or a custom time of up to 24 hours. Both are saved in
+  `%APPDATA%\Nebula\user-data.txt`, as plain text, and both are included in exports.
+- The dock's time uses 12-hour or 24-hour format, and its temperature is in °C or °F. Both are
+  set under **Widgets**, in **Locations**. **Auto**, the default clock setting, follows the Windows
+  display language.
 - **Background picture** (Appearance tab of the settings): shows a picture behind Discord and the
   dock instead of a solid colour, with an adjustable blur. Pictures are shrunk to at most 2560
   pixels a side, and animated ones stay still. It is saved to
@@ -102,11 +111,18 @@ The hash must match the one listed for that release.
   tall to match Windows 11's caption buttons, with minimize, maximize and close
   buttons. Close turns red on hover. While the window is maximized, the maximize
   button shows a restore icon. Double-clicking the bar toggles maximize.
+- **Window memory:** Nebula opens at the place, size and maximized state it had when it was last closed.
+- **One copy:** starting Nebula again brings the window that is already open to the front.
+- **Full screen:** **F11** fills the screen with the whole window. A video that Discord puts full
+  screen fills the window too.
+- **Offline page:** if Discord can't be reached, Nebula shows a page that says so, and keeps
+  trying until Discord answers.
 - A settings icon at the top-left of the title bar opens the settings window over a blurred
-  Discord. Its tabs are Themes, Appearance, Widgets, Performance, and Data & setup, and the
-  signed-in Discord user is shown in its corner. Escape or a click outside closes it. It has:
-  - **Theme:** eight built-in themes: Nebula, Midnight, Ember, Aurora, Rose, Forest,
-    Solar and Graphite. A theme recolors the whole Discord client: backgrounds, text,
+  Discord. Its tabs are Themes, Appearance, Widgets, Window, Performance, Shortcuts, and Data & setup,
+  and the signed-in Discord user is shown in its corner. Escape or a click outside closes it.
+  A search box at the top finds a setting on any tab. It has:
+  - **Theme:** twelve built-in themes: Nebula, Midnight, Ember, Aurora, Rose, Forest,
+    Solar, Graphite, Eclipse, Crimson, Orchid and Mocha. A theme recolors the whole Discord client: backgrounds, text,
     and the brand accent. Discord's darkest surface becomes the theme's background, its main
     surface the panel colour and its brand colour the accent, with the shades between placed
     in proportion. Light text is lifted to at least 4.5:1 contrast against the surfaces. Red, green and yellow are
@@ -117,11 +133,20 @@ The hash must match the one listed for that release.
     are darkened to a dark shade of the same hue), and the accent's lightness is kept
     within a range that reads on dark surfaces. Closing the settings without saving goes back to the saved
     theme.
+  - **Theme codes:** **Copy theme code** gives a code such as `NB1-0d0a1f-a78bfa`, which holds a
+    theme's background and accent colours. Paste a code into the box and press **Preview code**
+    to try it. **Match my picture** takes both colours from your background picture.
   - **Cursor:** System (Windows' own pointer, the default), or one of four custom
     pointers: Cross, Dot, Ring or Corners. The custom pointers are white with
     `mix-blend-mode: difference`, so each one shows the inverse of the colour beneath
     it. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
-  - **Power:** "Slow to 10 FPS when tabbed out", on by default. While the Nebula
+  - **Discord home button:** the Discord logo, or one of ten colours (blue, red, green, purple,
+    orange, pink, teal, yellow, white or black) for the home button in the server list.
+  - **Window:** zoom from 50% to 200% (also **Ctrl+=**, **Ctrl+-** and **Ctrl+0**), **Always on top**,
+    **Close to tray** (the close button hides Nebula beside the clock instead of quitting),
+    **Start with Windows** (adds Nebula to your sign-in apps through the registry's `Run` key),
+    and **Unread badge** (the unread count on the taskbar button, shown as `9+` above nine).
+  - **Power** (Performance tab): "Slow to 10 FPS when tabbed out", on by default. While the Nebula
     window is not the one in front, script and CSS animations run 10 times a second instead
     of at the display rate, which cuts background CPU and GPU use. Videos and calls are not
     slowed. Turn it off to keep
@@ -129,15 +154,15 @@ The hash must match the one listed for that release.
     `%APPDATA%\Nebula\user-data.txt`.
   - **Locations:** where the dock's weather and time come from. Search for a city, or keep
     "Automatic" weather and this PC's clock. Searches go to Open-Meteo's geocoding service.
+  - **Updates:** "Check for updates" looks for a newer release and shows its notes. A download shows its progress.
   - **Setup:** "Restart set up" runs the first-run screens again, with your current
     choices already filled in.
-  - **Data:** "Export data" saves your settings, card order, locations and saved accounts to
-    one JSON file, and "Import data" applies such a file straight away. Accounts are encrypted
+  - **Data:** "Export data" saves your settings, card order, locations, notes, timer and saved accounts to
+    one JSON file. The settings are plain text, while accounts are encrypted, and "Import data" applies such a file straight away. Accounts are encrypted
     with a password you choose (AES-256-GCM), or left out if you give none. Importing replaces
-    settings and adds accounts to the ones you have. Discord logins are not included.
-    "Wipe all data" shows a PowerShell command that removes Nebula and what it
-    saved. A folder is only deleted as a whole if it is named `Nebula` and holds nothing but
-    Nebula's own files; anywhere else, just those files are removed.
+    settings and adds accounts to the ones you have. Discord logins and the background picture are
+    not included.
+    "Wipe all data" shows a PowerShell command that removes what Nebula saved, see below.
 - An account button (person icon) sits in the top-right title bar. It opens a
   dropdown of saved accounts. To add one, enter a name, email and password and press
   Save. To switch, click the account: Nebula signs out the current session and opens
@@ -159,6 +184,26 @@ The hash must match the one listed for that release.
   startup never shows a white screen.
 - The client recolors only when Discord's theme class actually changes or a new
   stylesheet appears, so idle Discord pages do no recoloring work.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| F12 | Split the window into two clients |
+| F11 | Full screen |
+| Ctrl+= and Ctrl+- | Zoom in and out |
+| Ctrl+0 | Reset zoom |
+| Alt+Shift+S | Open or close settings |
+| Alt+Shift+D | Show or hide the right dock |
+| Alt+Shift+T | Always on top |
+
+### Wipe all data
+
+"Wipe all data" in the settings shows a PowerShell command. Run it in an administrator
+PowerShell after closing Nebula. It deletes what Nebula saved, including saved accounts,
+Discord logins and settings in `%APPDATA%\Nebula`. It also removes Nebula's shortcuts and
+every copy of `Nebula.exe` it can find. Other files are never deleted: a folder is removed only
+if it is named `Nebula` and is empty once Nebula's own files are gone. Nothing can be undone.
 
 ## Building
 
@@ -193,9 +238,16 @@ The build does not download anything.
 - `src/wipe.rs` — the command that removes Nebula and its data.
 - `src/chrome.js`, `src/chrome.css` — title bar, menus, cursor, theming and background throttle (injected).
 - `src/dock.rs`, `src/dock.html`, `src/weather.rs` — right dock and its weather lookup.
+- `src/badge.rs` — the unread count on the taskbar button.
+- `src/tray.rs` — Nebula's icon beside the clock, and what the taskbar tells the window.
+- `src/window_state.rs` — remembers the window's place and size.
+- `src/instance.rs` — keeps Nebula to one copy.
+- `src/startup.rs` — start with Windows, through the registry's `Run` key.
+- `src/offline.html` — the page shown when Discord cannot be reached.
 - `src/flavor.rs` — what differs between builds.
 - `build.rs` — embeds the Windows icon.
 - `vendor/` — third-party Vencord files (fallback copy).
+- `vendor/wry/` — wry 0.47.2 with Nebula's changes, used through `[patch.crates-io]`. See `vendor/wry/NEBULA-PATCHES.md`.
 - `assets/icon.ico`, `Logo.png` — application icon and logo.
 
 ## License

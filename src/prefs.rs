@@ -4,7 +4,21 @@ use std::{io, path::Path};
 
 use serde_json::{json, Value};
 
-use crate::{background, dock, places, themes, userdata};
+use crate::{background, dock, flavor, places, startup, themes, userdata};
+
+pub const ZOOM_KEY: &str = "zoom";
+pub const ON_TOP_KEY: &str = "on-top";
+pub const CLOSE_TO_TRAY_KEY: &str = "close-to-tray";
+pub const BADGE_KEY: &str = "badge";
+pub const CLOCK_HOURS_KEY: &str = "clock-hours";
+pub const TEMP_UNIT_KEY: &str = "temp-unit";
+
+/// Percent.
+const DEFAULT_ZOOM: u32 = 100;
+const ZOOM_RANGE: std::ops::RangeInclusive<u32> = 50..=200;
+/// "auto" follows Windows.
+const CLOCK_HOURS: [&str; 3] = ["auto", "12", "24"];
+const TEMP_UNITS: [&str; 2] = ["c", "f"];
 
 const CURSORS: [&str; 5] = ["system", "cross", "dot", "ring", "corners"];
 
@@ -25,6 +39,61 @@ pub fn known_cursor(id: &str) -> Option<&'static str> {
 
 pub fn known_home_color(id: &str) -> Option<&'static str> {
     find_known(&HOME_COLORS, id)
+}
+
+pub fn known_clock_hours(id: &str) -> Option<&'static str> {
+    find_known(&CLOCK_HOURS, id)
+}
+
+pub fn known_temp_unit(id: &str) -> Option<&'static str> {
+    find_known(&TEMP_UNITS, id)
+}
+
+fn clock_hours(data_dir: &Path) -> &'static str {
+    userdata::get(data_dir, CLOCK_HOURS_KEY)
+        .and_then(|id| known_clock_hours(&id))
+        .unwrap_or(CLOCK_HOURS[0])
+}
+
+fn temp_unit(data_dir: &Path) -> &'static str {
+    userdata::get(data_dir, TEMP_UNIT_KEY)
+        .and_then(|id| known_temp_unit(&id))
+        .unwrap_or(TEMP_UNITS[0])
+}
+
+/// How the dock writes times and temperatures.
+pub fn units_json(data_dir: &Path) -> Value {
+    json!({ "hours": clock_hours(data_dir), "temp": temp_unit(data_dir) })
+}
+
+pub fn parse_zoom(text: &str) -> Option<u32> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|percent| ZOOM_RANGE.contains(percent))
+}
+
+pub fn zoom(data_dir: &Path) -> u32 {
+    userdata::get(data_dir, ZOOM_KEY)
+        .and_then(|text| parse_zoom(&text))
+        .unwrap_or(DEFAULT_ZOOM)
+}
+
+fn is_on(data_dir: &Path, key: &str) -> bool {
+    userdata::get(data_dir, key).is_some_and(|value| value == "on")
+}
+
+pub fn on_top(data_dir: &Path) -> bool {
+    is_on(data_dir, ON_TOP_KEY)
+}
+
+pub fn close_to_tray(data_dir: &Path) -> bool {
+    is_on(data_dir, CLOSE_TO_TRAY_KEY)
+}
+
+/// On unless explicitly turned off.
+pub fn badge(data_dir: &Path) -> bool {
+    userdata::get(data_dir, BADGE_KEY).is_none_or(|value| value != "off")
 }
 
 pub fn cursor(data_dir: &Path) -> &'static str {
@@ -72,12 +141,52 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "blur": background::blur(data_dir),
         "weatherPlace": places::saved(data_dir, places::WEATHER_KEY).map(|place| place.to_json()),
         "clockPlace": places::saved(data_dir, places::CLOCK_KEY).map(|place| place.to_json()),
+        "zoom": zoom(data_dir),
+        "onTop": on_top(data_dir),
+        "closeToTray": close_to_tray(data_dir),
+        "startup": startup::is_enabled(),
+        "badge": badge(data_dir),
+        "clockHours": clock_hours(data_dir),
+        "tempUnit": temp_unit(data_dir),
+        "version": env!("CARGO_PKG_VERSION"),
+        "canUpdate": flavor::CHECKS_FOR_UPDATES,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_stays_in_range() {
+        assert_eq!(parse_zoom("50"), Some(50));
+        assert_eq!(parse_zoom("200\n"), Some(200));
+        for text in ["49", "201", "-100", "1e2", "100.5", ""] {
+            assert_eq!(parse_zoom(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_new_user_gets_the_defaults() {
+        let dir = std::env::temp_dir().join(format!("nebula-prefs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = page_settings(&dir, false);
+        for (key, value) in [
+            ("zoom", json!(100)),
+            ("onTop", json!(false)),
+            ("closeToTray", json!(false)),
+            ("badge", json!(true)),
+            ("clockHours", json!("auto")),
+            ("tempUnit", json!("c")),
+        ] {
+            assert_eq!(settings[key], value, "{key}");
+        }
+        assert_eq!(units_json(&dir), json!({ "hours": "auto", "temp": "c" }));
+
+        set_switch(&dir, BADGE_KEY, false).unwrap();
+        set_switch(&dir, CLOSE_TO_TRAY_KEY, true).unwrap();
+        assert!(!badge(&dir) && close_to_tray(&dir));
+    }
 
     #[test]
     fn only_known_cursors_are_accepted() {
@@ -94,5 +203,29 @@ mod tests {
         assert_eq!(known_home_color("default\n"), Some("default"));
         assert_eq!(known_home_color("#ff0000"), None);
         assert_eq!(known_home_color("blue\";alert(1)//"), None);
+    }
+
+    #[test]
+    fn damaged_saved_values_fall_back_to_the_defaults() {
+        let dir = std::env::temp_dir().join(format!("nebula-prefs-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (key, value) in [
+            (ZOOM_KEY, "5000"),
+            (ON_TOP_KEY, "ON"),
+            (CLOSE_TO_TRAY_KEY, "yes"),
+            (BADGE_KEY, "nope"),
+            (CLOCK_HOURS_KEY, "13"),
+            (TEMP_UNIT_KEY, "K"),
+        ] {
+            userdata::set(&dir, key, value).unwrap();
+        }
+        assert_eq!(zoom(&dir), 100);
+        assert!(!on_top(&dir) && !close_to_tray(&dir) && badge(&dir));
+        assert_eq!(units_json(&dir), json!({ "hours": "auto", "temp": "c" }));
+        for (text, percent) in [("50", 50), ("200", 200), ("49", 100), ("201", 100)] {
+            userdata::set(&dir, ZOOM_KEY, text).unwrap();
+            assert_eq!(zoom(&dir), percent, "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

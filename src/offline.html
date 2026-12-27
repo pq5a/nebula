@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nebula</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 48px 24px 24px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+    text-align: center;
+    user-select: none;
+    cursor: default;
+  }
+  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+  p { max-width: 380px; margin: 0 0 20px; opacity: 0.7; }
+  button { all: unset; box-sizing: border-box; border-radius: 8px; }
+  button:hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  #retry { padding: 9px 22px; background: color-mix(in srgb, var(--text) 10%, transparent); font-weight: 600; }
+  #status { min-height: 21px; margin-top: 12px; opacity: 0.6; font-size: 13px; }
+  #titlebar { position: fixed; inset: 0 0 auto; height: 34px; display: flex; align-items: center; justify-content: flex-end; padding: 0 6px; }
+  #titlebar button { width: 38px; height: 28px; opacity: 0.75; }
+  #titlebar svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
+  .edge { position: fixed; z-index: 2; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="titlebar">
+  <button type="button" data-send="unsplit" title="Close split" hidden>Close</button>
+  <button type="button" data-send="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5.5h8"/></svg></button>
+  <button type="button" data-send="maximize" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+  <button type="button" data-send="close" title="Close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+</div>
+<h1>Discord can't be reached</h1>
+<p>Check your internet connection. Nebula keeps trying, and opens Discord as soon as it answers.</p>
+<button type="button" id="retry">Retry</button>
+<div id="status" role="status"></div>
+<script>
+(function () {
+  "use strict";
+  var config = window.__nebulaOffline || {};
+  var RETRY_INTERVAL = 5000;
+  var CHECK_LIMIT = 10000;
+  var status = document.getElementById("status");
+  var isChecking = false;
+
+  function send(message) {
+    if (window.ipc) window.ipc.postMessage(message);
+  }
+
+  var background = config.background || [13, 10, 31];
+  var isLight = background[0] * 0.3 + background[1] * 0.59 + background[2] * 0.11 > 140;
+  document.documentElement.style.setProperty("--bg", "rgb(" + background.join(",") + ")");
+  document.documentElement.style.setProperty("--text", isLight ? "#15151a" : "#f1f0f7");
+
+  // Discord is only opened again once it answers, so the browser's own error page never flashes by.
+  function check(isAsked) {
+    if (isChecking) return;
+    isChecking = true;
+    if (isAsked) status.textContent = "Trying again…";
+    var stop = new AbortController();
+    var timer = setTimeout(function () { stop.abort(); }, CHECK_LIMIT);
+    fetch("https://discord.com/favicon.ico?" + Date.now(), { mode: "no-cors", cache: "no-store", signal: stop.signal })
+      .then(function () {
+        status.textContent = "Connecting…";
+        send("offline:retry");
+      }, function () {
+        if (isAsked) status.textContent = "Still no connection.";
+      })
+      .then(function () {
+        clearTimeout(timer);
+        isChecking = false;
+      });
+  }
+
+  document.getElementById("retry").addEventListener("click", function () { check(true); });
+  window.addEventListener("online", function () { check(false); });
+  setInterval(function () { check(false); }, RETRY_INTERVAL);
+
+  var titlebar = document.getElementById("titlebar");
+  titlebar.querySelector('[data-send="unsplit"]').hidden = !config.isSplit;
+  titlebar.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (button) send(button.dataset.send);
+  });
+  titlebar.addEventListener("mousedown", function (event) {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    send(event.detail === 2 ? "maximize" : "drag");
+  });
+  window.addEventListener("keydown", function (event) {
+    if (event.key === "F11") {
+      event.preventDefault();
+      if (!event.repeat) send("fullscreen:toggle");
+    }
+  });
+  window.addEventListener("focus", function () { send("focus"); });
+
+  var strips = [
+    ["n", "ns", "top:0;left:0;right:0;height:5px"], ["s", "ns", "bottom:0;left:0;right:0;height:5px"],
+    ["w", "ew", "top:0;bottom:0;left:0;width:5px"], ["e", "ew", "top:0;bottom:0;right:0;width:5px"],
+    ["nw", "nwse", "top:0;left:0;width:10px;height:10px"], ["se", "nwse", "bottom:0;right:0;width:10px;height:10px"],
+    ["ne", "nesw", "top:0;right:0;width:10px;height:10px"], ["sw", "nesw", "bottom:0;left:0;width:10px;height:10px"]
+  ].map(function (edge) {
+    var strip = document.createElement("div");
+    strip.className = "edge";
+    strip.style.cssText = edge[2] + ";cursor:" + edge[1] + "-resize";
+    strip.addEventListener("mousedown", function (event) {
+      if (event.button === 0) send("resize:" + edge[0]);
+    });
+    document.body.appendChild(strip);
+    return { direction: edge[0], element: strip };
+  });
+
+  // Only the sides that lie on the window's own edge can be dragged.
+  window.__nebulaEdges = function (edges) {
+    strips.forEach(function (strip) {
+      strip.element.hidden = edges.fullscreen || (/w$/.test(strip.direction) && !edges.left) || (/e$/.test(strip.direction) && !edges.right);
+    });
+  };
+  window.__nebulaEdges(config.edges || { left: true, right: true });
+})();
+</script>
+</body>
+</html>

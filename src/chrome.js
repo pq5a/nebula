@@ -22,7 +22,11 @@
     { id: "rose", name: "Rose", blurb: "Soft pink on deep plum", bg: "#170a12", panel: "#251020", accent: "#f472b6", text: "#ffe4f1", muted: "#b38a9e", hue: 330, tint: 50, accentHue: 330 },
     { id: "forest", name: "Forest", blurb: "Moss green, earthy and quiet", bg: "#09120a", panel: "#0f1d12", accent: "#84cc16", text: "#e6f5d9", muted: "#86a374", hue: 105, tint: 45, accentHue: 100 },
     { id: "solar", name: "Solar", blurb: "Gold on warm charcoal", bg: "#15110a", panel: "#221b0e", accent: "#fbbf24", text: "#fef3c7", muted: "#b5a074", hue: 42, tint: 50, accentHue: 40 },
-    { id: "graphite", name: "Graphite", blurb: "Neutral grey, no colour cast", bg: "#0b0c0f", panel: "#16181d", accent: "#94a3b8", text: "#e2e8f0", muted: "#7b8594", hue: 215, tint: 8, accentHue: 215 }
+    { id: "graphite", name: "Graphite", blurb: "Neutral grey, no colour cast", bg: "#0b0c0f", panel: "#16181d", accent: "#94a3b8", text: "#e2e8f0", muted: "#7b8594", hue: 215, tint: 8, accentHue: 215 },
+    { id: "eclipse", name: "Eclipse", blurb: "True black, white light", bg: "#000000", panel: "#0d0d0d", accent: "#e5e5e5", text: "#f5f5f5", muted: "#9a9a9a", hue: 0, tint: 0, accentHue: 0 },
+    { id: "crimson", name: "Crimson", blurb: "Bright red on near black", bg: "#12060a", panel: "#200b11", accent: "#ff5c6c", text: "#ffe4e6", muted: "#b58089", hue: 350, tint: 45, accentHue: 354 },
+    { id: "orchid", name: "Orchid", blurb: "Electric magenta at dusk", bg: "#130717", panel: "#200d27", accent: "#e879f9", text: "#fbe8ff", muted: "#aa86b5", hue: 288, tint: 48, accentHue: 292 },
+    { id: "mocha", name: "Mocha", blurb: "Cream on dark coffee", bg: "#14100d", panel: "#211a15", accent: "#dcb999", text: "#f6ebe1", muted: "#a59384", hue: 28, tint: 22, accentHue: 29 }
   ];
 
   var CURSORS = [
@@ -63,6 +67,8 @@
     widgets: '<svg viewBox="0 0 16 16"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.2"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1.2"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1.2"/><rect x="9" y="9" width="4.6" height="4.6" rx="1.2"/></svg>',
     power: '<svg viewBox="0 0 16 16"><path d="M8.8 1.8 3.6 9h3.8l-.6 5.2L12.4 7H8.4z"/></svg>',
     data: '<svg viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="1.9"/><path d="M3 4v8c0 1.05 2.24 1.9 5 1.9s5-.85 5-1.9V4M3 8c0 1.05 2.24 1.9 5 1.9S13 9.05 13 8"/></svg>',
+    window: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M2 6.2h12M4.4 4.6h.01M6.4 4.6h.01"/></svg>',
+    keyboard: '<svg viewBox="0 0 16 16"><rect x="1.6" y="4" width="12.8" height="8" rx="1.8"/><path d="M4.2 6.7h.01M6.7 6.7h.01M9.2 6.7h.01M11.7 6.7h.01M5.4 9.6h5.2"/></svg>',
     download: '<svg viewBox="0 0 16 16"><path d="M8 2.5v7.6M4.9 7.1 8 10.2l3.1-3.1M3 13.5h10"/></svg>'
   };
 
@@ -70,14 +76,31 @@
   var GLASS_SURFACE = /^--(background|bg)-(primary|secondary|tertiary|base-)/;
   // Text and icons drawn on top of the accent colour.
   var ON_ACCENT = /^--(control-primary|button-filled-brand|badge-primary)-(text|icon)/;
+  // Text on Nebula's own accent-coloured buttons, and how much shine each kind leaves readable.
+  var DARK_ON_ACCENT = { color: "#0b0716", shine: [0.5, 0.08, 0.12] };
+  var LIGHT_ON_ACCENT = { color: "#ffffff", shine: [0.1, 0, 0.02] };
   // Below this contrast the light account symbol is hard to see on the accent colour.
   var MIN_SYMBOL_CONTRAST = 3;
+  var MIN_ZOOM = 50;
+  var MAX_ZOOM = 200;
+  var ZOOM_STEP = 10;
+  var THEME_CODE = /^NB1-([0-9a-f]{6})-([0-9a-f]{6})$/i;
+  // A picture is shrunk to this many pixels a side to find its colours.
+  var SAMPLE_SIDE = 64;
+  // A picture with fewer colourful pixels than this share counts as grey.
+  var MIN_VIVID_SHARE = 0.01;
+  // The right scrollbar keeps all but this much of its width where the resize edge lies over it.
+  var EDGE_WIDTH = 5;
   var PLACE_SEARCH_DELAY_MS = 250;
   // How long a colour picker rests before the whole page takes its colour.
   var COLOR_SETTLE_MS = 250;
   var THROTTLED_FRAME_MS = 100;
+  // How long after the last input the glass colours come to rest, and how gently.
+  var DRIFT_REST_MS = 8000;
+  var DRIFT_EASE_MS = 1200;
   var IDLE_CHECK_MS = 1000;
   var PROFILE_POLL_MS = 3000;
+  var DISCORD_BRAND = "#5865f2";
   var DISCORD_EPOCH_MS = 1420070400000n;
   // Searching all of Discord's code takes a moment, so a failed search waits before the next.
   var STORE_SEARCH_WAIT_MS = 10000;
@@ -86,11 +109,22 @@
   // How solid Discord's surfaces stay over a background picture. They stack two deep.
   var WALL_BASE_ALPHA = 0.3;
   var WALL_SURFACE_ALPHA = 0.45;
+  // Dark text needs more of a light surface left.
+  var LIGHT_WALL_ALPHA = 0.6;
   var GLASS_ALPHA = 0.72;
   // Text is lifted as if on a surface at least this bright, as pictures shine through.
   var WALL_LUMINANCE = 0.05;
+  // In light mode a picture can only darken the surfaces, so text is checked against this at most.
+  var LIGHT_WALL_LUMINANCE = 0.7;
+  var MIN_TEXT_CONTRAST = 4.5;
+  // Light mode's fainter colours are surfaces and borders rather than text.
+  var MIN_FOREGROUND_CONTRAST = 3;
 
   // ---------------------------------------------------------------- state
+
+  function clampZoom(percent) {
+    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(percent)));
+  }
 
   function readSettings(prefs) {
     return {
@@ -104,7 +138,16 @@
       hiddenWidgets: prefs.hiddenWidgets || [],
       blur: prefs.blur || 0,
       weatherPlace: prefs.weatherPlace || null,
-      clockPlace: prefs.clockPlace || null
+      clockPlace: prefs.clockPlace || null,
+      zoom: clampZoom(prefs.zoom || 100),
+      onTop: prefs.onTop === true,
+      closeToTray: prefs.closeToTray === true,
+      startup: prefs.startup === true,
+      badge: prefs.badge !== false,
+      clockHours: String(prefs.clockHours || "auto"),
+      tempUnit: prefs.tempUnit || "c",
+      version: prefs.version || "",
+      canUpdate: prefs.canUpdate === true
     };
   }
 
@@ -132,10 +175,13 @@
 
   function markSelected(container, selector, selectedId) {
     if (!container) return;
-    container.querySelectorAll(selector).forEach(function (button) {
-      var isSelected = button.dataset.id === selectedId;
-      button.classList.toggle("active", isSelected);
-      button.setAttribute("aria-checked", String(isSelected));
+    var buttons = Array.from(container.querySelectorAll(selector));
+    var selected = buttons.filter(function (button) { return button.dataset.id === selectedId; })[0];
+    buttons.forEach(function (button, index) {
+      button.classList.toggle("active", button === selected);
+      button.setAttribute("aria-checked", String(button === selected));
+      // Tab stops at one choice of the group, and the arrow keys reach the others.
+      button.tabIndex = button === selected || (!selected && index === 0) ? 0 : -1;
     });
   }
 
@@ -182,8 +228,10 @@
     runningFrames.delete(id);
   };
 
-  // CSS animations never ask for frames, so they are paused and moved on by hand instead.
-  var heldAnimations = new Set();
+  // CSS animations never ask for frames, so they are stopped and moved on by hand instead.
+  // Pausing them would make the browser ignore `animation-play-state` on them from then on, so
+  // their speed is set to zero, which costs as little. Each one's own speed is kept here.
+  var heldAnimations = new Map();
   var stepTimer = 0;
   var stepPace = 0;
   var lastStepAt = 0;
@@ -204,16 +252,19 @@
     var elapsed = now - lastStepAt;
     lastStepAt = now;
     var live = new Set(document.getAnimations());
-    heldAnimations.forEach(function (animation) {
-      if (!live.has(animation) || animation.playState !== "paused" || !animation.effect) {
+    heldAnimations.forEach(function (rate, animation) {
+      if (!live.has(animation) || animation.playbackRate !== 0 || !animation.effect) {
         heldAnimations.delete(animation);
         return;
       }
-      var next = animation.currentTime + elapsed * animation.playbackRate;
+      // Discord paused it itself, so it stays where it is.
+      if (animation.playState !== "running" || typeof animation.currentTime !== "number") return;
+      var next = animation.currentTime + elapsed * rate;
       var end = animation.effect.getComputedTiming().endTime;
       if (next <= 0 || next >= end) {
         // Finishing it properly lets Discord hear that it ended.
         heldAnimations.delete(animation);
+        animation.playbackRate = rate;
         animation.finish();
       } else {
         animation.currentTime = next;
@@ -222,25 +273,25 @@
     live.forEach(function (animation) {
       if (animation.playState !== "running" || animation.timeline !== document.timeline) return;
       if (!animation.effect || !animation.playbackRate || typeof animation.currentTime !== "number") return;
-      animation.pause();
-      heldAnimations.add(animation);
+      heldAnimations.set(animation, animation.playbackRate);
+      animation.playbackRate = 0;
     });
     // With nothing to move on, the events below bring the quick timer back.
     setStepPace(heldAnimations.size ? THROTTLED_FRAME_MS : IDLE_CHECK_MS);
   }
 
   function releaseAnimations() {
-    heldAnimations.forEach(function (animation) {
-      if (animation.playState === "paused") animation.play();
+    heldAnimations.forEach(function (rate, animation) {
+      if (animation.playbackRate === 0) animation.playbackRate = rate;
     });
     heldAnimations.clear();
   }
 
   function updateSlowdown() {
+    updateDrift();
     var shouldSlow = settings.throttle && (!isForeground || document.hidden);
     if (shouldSlow === isSlowed) return;
     isSlowed = shouldSlow;
-    if (ambientLayer) ambientLayer.classList.toggle("nb-idle", isSlowed);
     ["animationstart", "transitionrun"].forEach(function (type) {
       if (isSlowed) window.addEventListener(type, wakeStepping, true);
       else window.removeEventListener(type, wakeStepping, true);
@@ -407,14 +458,33 @@
     return findById(THEMES, id);
   }
 
+  // The least contrast a text colour has anywhere on a shiny accent button.
+  function shinyContrast(accentHex, choice) {
+    var text = relativeLuminance.apply(null, hexToHsl(choice.color));
+    return Math.min.apply(null, choice.shine.map(function (white) {
+      var mixed = hexToRgb(accentHex).map(function (channel) { return channel + (255 - channel) * white; });
+      return contrastRatio(relativeLuminance.apply(null, rgbToHsl(mixed[0], mixed[1], mixed[2])), text);
+    }));
+  }
+
+  function textOnAccent(accentHex) {
+    var isDarkBetter = shinyContrast(accentHex, DARK_ON_ACCENT) >= shinyContrast(accentHex, LIGHT_ON_ACCENT);
+    return isDarkBetter ? DARK_ON_ACCENT : LIGHT_ON_ACCENT;
+  }
+
   function themeVariables(theme) {
+    var text = textOnAccent(theme.accent);
     return {
       "--nb-bg": theme.bg,
       "--nb-panel": theme.panel,
       "--nb-accent": theme.accent,
       "--nb-text": theme.text,
       "--nb-muted": theme.muted,
-      "--nb-glow": theme.accent + "59"
+      "--nb-glow": theme.accent + "59",
+      "--nb-on-accent": text.color,
+      "--nb-shine-top": "rgba(255,255,255," + text.shine[0] + ")",
+      "--nb-shine-mid": "rgba(255,255,255," + text.shine[1] + ")",
+      "--nb-shine-low": "rgba(255,255,255," + text.shine[2] + ")"
     };
   }
 
@@ -539,7 +609,7 @@
     PAGE_QUERIES.forEach(function (query) { parts.push(query.matches); });
     parts.push(Array.from(rootElement.classList).filter(function (name) { return name.indexOf("nb-") !== 0; }).sort().join(" "));
     Array.from(rootElement.attributes).forEach(function (attribute) {
-      if (["class", "style", "data-nb-theme"].indexOf(attribute.name) < 0) parts.push(attribute.name + "=" + attribute.value);
+      if (["class", "style", "data-nb-theme", "data-nb-light"].indexOf(attribute.name) < 0) parts.push(attribute.name + "=" + attribute.value);
     });
     var style = rootElement.style;
     for (var i = 0; i < style.length; i++) {
@@ -582,6 +652,11 @@
     return color ? rgbToHsl(color[0], color[1], color[2])[2] : fallback;
   }
 
+  // Discord's light mode, going by its main surface rather than by a class it may rename.
+  function isLightMode() {
+    return originalLightness("--background-base-low", 13.3) >= 50;
+  }
+
   // Straight lines through [from, to] pairs, sorted by `from`.
   function interpolate(points, value) {
     for (var i = 1; i < points.length; i++) {
@@ -603,7 +678,7 @@
     var panel = hexToHsl(theme.panel);
     var accent = hexToHsl(theme.accent);
     // Discord's light mode keeps its own lightness, as Nebula's themes are all dark.
-    var isDark = main < 50;
+    var isDark = !isLightMode();
     if (main < lowest + 1) main = lowest + 1;
     var darkPoints = [[0, 0], [lowest, background[2]], [main, Math.max(panel[2], background[2] + 1)], [50, 50]]
       .filter(function (point, index) { return index !== 1 || lowest > 0; });
@@ -615,12 +690,13 @@
         return [source[0], source[1], interpolate(darkPoints, lightness)];
       },
       accent: function (lightness) {
-        return [accent[0], accent[1], interpolate(accentPoints, lightness)];
+        return [accent[0], accent[1], isDark ? interpolate(accentPoints, lightness) : lightness];
       }
     };
   }
 
   function surfaceAlpha(name) {
+    if (hasWall && isLightMode()) return LIGHT_WALL_ALPHA;
     if (hasWall) return /(lowest|tertiary)$/.test(name) ? WALL_BASE_ALPHA : WALL_SURFACE_ALPHA;
     return settings.glass ? GLASS_ALPHA : 1;
   }
@@ -629,12 +705,44 @@
   var plan = { colors: null, look: "", wanted: {} };
   var settledStyle = "";
 
+  // Moves a colour's lightness until it stands out enough from a surface.
+  function moveToContrast(hsl, step, surfaceLuminance, wantedContrast) {
+    while (hsl[2] > 0 && hsl[2] < 100 && contrastRatio(relativeLuminance.apply(null, hsl), surfaceLuminance) < wantedContrast) {
+      hsl[2] = Math.min(100, Math.max(0, hsl[2] + step));
+    }
+  }
+
+  // Lifts light text on a dark surface.
+  function darkModeReader(mapping) {
+    var raised = mapping.neutral(originalLightness("--background-surface-highest", 18.4));
+    var surface = Math.max(relativeLuminance.apply(null, raised), hasWall ? WALL_LUMINANCE : 0);
+    return function (mapped, original) {
+      if (original[2] > 50) moveToContrast(mapped, 0.5, surface, MIN_TEXT_CONTRAST);
+    };
+  }
+
+  // Darkens text on a light surface, as far as Discord's own colour stood out. Surfaces stay light.
+  function lightModeReader(mapping) {
+    var lightness = originalLightness("--background-base-lowest", 95);
+    var originalSurface = relativeLuminance(0, 0, lightness);
+    var surface = Math.min(relativeLuminance.apply(null, mapping.neutral(lightness)), hasWall ? LIGHT_WALL_LUMINANCE : 1);
+    return function (mapped, original) {
+      var luminance = relativeLuminance.apply(null, original);
+      var contrast = contrastRatio(luminance, originalSurface);
+      if (luminance > originalSurface || contrast < MIN_FOREGROUND_CONTRAST) return;
+      moveToContrast(mapped, -0.5, surface, Math.min(contrast, MIN_TEXT_CONTRAST));
+    };
+  }
+
   function planColors(theme) {
     var mapping = themeMapping(theme);
-    var raised = mapping.neutral(originalLightness("--background-surface-highest", 18.4));
-    var surfaceLuminance = Math.max(relativeLuminance(raised[0], raised[1], raised[2]), hasWall ? WALL_LUMINANCE : 0);
-    var accentLuminance = relativeLuminance.apply(null, hexToHsl(theme.accent));
-    var needsDarkText = contrastRatio(accentLuminance, 1) < contrastRatio(accentLuminance, 0);
+    var keepReadable = isLightMode() ? lightModeReader(mapping) : darkModeReader(mapping);
+    var brand = hexToHsl(DISCORD_BRAND);
+    brand[2] = originalLightness("--brand-500", brand[2]);
+    var fill = mapping.accent(brand[2]);
+    keepReadable(fill, brand);
+    var fillLuminance = relativeLuminance.apply(null, fill);
+    var needsDarkText = contrastRatio(fillLuminance, 1) < contrastRatio(fillLuminance, 0);
 
     function mapColor(color) {
       var hsl = rgbToHsl(color[0], color[1], color[2]);
@@ -649,11 +757,7 @@
       } else {
         return "";
       }
-      if (lightness > 50) {
-        while (mapped[2] < 100 && contrastRatio(relativeLuminance(mapped[0], mapped[1], mapped[2]), surfaceLuminance) < 4.5) {
-          mapped[2] = Math.min(100, mapped[2] + 0.5);
-        }
-      }
+      keepReadable(mapped, hsl);
       return mapped[0] + " " + mapped[1] + "% " + mapped[2] + "%";
     }
 
@@ -715,6 +819,7 @@
   // `rescan` re-reads Discord's palette, for when its stylesheets changed.
   function retheme(rescan) {
     if (rescan) refreshOriginalColors();
+    rootElement.toggleAttribute("data-nb-light", isLightMode());
     recolor(currentTheme);
     if (styleObserver) styleObserver.takeRecords();
     sendPalette();
@@ -820,6 +925,8 @@
     document.addEventListener("mousemove", function (event) {
       if (!isCustomCursor) return;
       isMovingWindow = false;
+      // The edges of the window show the system's resize arrows.
+      if (event.target.dataset && event.target.dataset.resize) return hideCursor();
       cursorElement.style.transform = "translate(" + event.clientX + "px," + event.clientY + "px)";
       cursorElement.classList.add("nb-show");
     }, { passive: true });
@@ -829,7 +936,9 @@
     // dragging the window by that bar is done here instead.
     document.addEventListener("mousedown", function (event) {
       if (!isCustomCursor || event.button !== 0 || event.target.closest("#nb-titlebar")) return;
-      if (isNativeDragArea(event.target)) startWindowDrag();
+      if (!isNativeDragArea(event.target)) return;
+      if (event.detail === 2) send("maximize");
+      else startWindowDrag();
     });
     // Embedded frames show their own pointer and report no movement.
     document.addEventListener("mouseover", function (event) {
@@ -874,9 +983,131 @@
       button.setAttribute("role", "radio");
       button.dataset.id = home.id;
       button.title = home.name;
+      button.setAttribute("aria-label", home.name);
       if (home.color) button.style.setProperty("--sw", home.color);
       homePicker.appendChild(button);
     });
+  }
+
+  // ---------------------------------------------------------------- window settings
+
+  // Switches Nebula itself acts on: the setting, its message and its control.
+  var WINDOW_SWITCHES = [
+    { setting: "onTop", message: "on-top", control: ".nb-top-toggle" },
+    { setting: "closeToTray", message: "close-to-tray", control: ".nb-tray-toggle" },
+    { setting: "startup", message: "startup", control: ".nb-startup-toggle" },
+    { setting: "badge", message: "badge", control: ".nb-badge-toggle" }
+  ];
+
+  function setSwitch(setting, isOn) {
+    var entry = WINDOW_SWITCHES.filter(function (item) { return item.setting === setting; })[0];
+    settings[setting] = isOn;
+    inMenu(entry.control).checked = isOn;
+    send(entry.message + ":" + (isOn ? "on" : "off"));
+  }
+
+  function showZoom(percent) {
+    inMenu(".nb-zoom").value = percent;
+    inMenu(".nb-zoom").setAttribute("aria-valuetext", percent + "%");
+    inMenu(".nb-zoom-value").textContent = percent + "%";
+  }
+
+  function setZoom(percent) {
+    percent = clampZoom(percent);
+    if (percent !== settings.zoom) {
+      settings.zoom = percent;
+      send("zoom:" + percent);
+    }
+    showZoom(percent);
+  }
+
+  function wireWindowSettings() {
+    WINDOW_SWITCHES.forEach(function (entry) {
+      inMenu(entry.control).addEventListener("change", function (event) { setSwitch(entry.setting, event.target.checked); });
+    });
+    var slider = inMenu(".nb-zoom");
+    // Zooming moves the slider itself, so the page only zooms once it is let go.
+    slider.addEventListener("input", function () { showZoom(Number(slider.value)); });
+    slider.addEventListener("change", function () { setZoom(Number(slider.value)); });
+  }
+
+  var isPageFullscreen = false;
+
+  function reportFullscreen() {
+    var isFullscreen = !!document.fullscreenElement;
+    if (isFullscreen === isPageFullscreen) return;
+    isPageFullscreen = isFullscreen;
+    send("fullscreen:" + (isFullscreen ? "on" : "off"));
+  }
+
+  // ---------------------------------------------------------------- window edges
+
+  var edgeStrips = null;
+  // Which sides of this view lie on the window's edge, once Nebula says so.
+  var knownEdges = null;
+  var isMaximized = false;
+
+  window.__nebulaEdges = function (edges) {
+    knownEdges = edges;
+    syncEdges();
+  };
+
+  // Until then: the split client has the first one on its left, and the dock is always rightmost.
+  function ownEdges() {
+    return knownEdges || { left: !window.__nebulaIsSplit, right: !settings.dock };
+  }
+
+  // Zooming shrinks the page's own units but not the screen's.
+  function fillsScreen() {
+    return window.innerHeight * settings.zoom / 100 >= screen.height - 1;
+  }
+
+  function syncEdges() {
+    if (!edgeStrips) return;
+    var edges = ownEdges();
+    var isFixed = isMaximized || (typeof edges.fullscreen === "boolean" ? edges.fullscreen : fillsScreen());
+    edgeStrips.forEach(function (strip) {
+      var direction = strip.dataset.resize;
+      strip.hidden = isFixed || (/w$/.test(direction) && !edges.left) || (/e$/.test(direction) && !edges.right);
+    });
+  }
+
+  // Whether the right edge is where a scrollbar is, which then only gives up a sliver.
+  function isOverScrollbar(x, y) {
+    return document.elementsFromPoint(x, y).some(function (element) {
+      if (element.dataset && element.dataset.resize) return false;
+      var width = element.offsetWidth - element.clientWidth;
+      if (!(width > 2) || element.scrollHeight <= element.clientHeight) return false;
+      return /auto|scroll/.test(getComputedStyle(element).overflowY) && x >= element.getBoundingClientRect().right - width;
+    });
+  }
+
+  function buildEdges(titlebar) {
+    var layer = createElement("div");
+    layer.id = "nb-edges";
+    layer.setAttribute("aria-hidden", "true");
+    edgeStrips = ["n", "ne", "e", "se", "s", "sw", "w", "nw"].map(function (direction) {
+      var strip = createElement("i");
+      strip.dataset.resize = direction;
+      // The top one lies in the title bar, under its buttons.
+      (direction === "n" ? titlebar : layer).appendChild(strip);
+      return strip;
+    });
+    document.body.appendChild(layer);
+    document.addEventListener("mousedown", function (event) {
+      var strip = event.target.closest && event.target.closest("[data-resize]");
+      if (!strip || event.button !== 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      send("resize:" + strip.dataset.resize);
+    }, true);
+    var right = layer.querySelector('[data-resize="e"]');
+    document.addEventListener("mousemove", function (event) {
+      if (right.hidden || event.clientX < window.innerWidth - EDGE_WIDTH) return;
+      right.classList.toggle("nb-slim", isOverScrollbar(event.clientX, event.clientY));
+    }, { passive: true });
+    window.addEventListener("resize", syncEdges);
+    syncEdges();
   }
 
   // ---------------------------------------------------------------- liquid glass
@@ -884,8 +1115,78 @@
   function setGlass(isOn) {
     settings.glass = isOn;
     rootElement.classList.toggle("nb-glass", isOn);
+    restartDrift();
     send("glass:" + (isOn ? "on" : "off"));
     retheme(true);
+  }
+
+  // Glass blurs what drifts behind it, over and over, so the colours only drift while Nebula is
+  // being used. Their speed eases in and out, as stopping dead would show.
+  var isDriftWanted = false;
+  var driftSpeed = 1;
+  var driftFrame = 0;
+  var driftRestTimer = 0;
+  var lastInputAt = 0;
+
+  function setDriftSpeed(speed) {
+    driftSpeed = speed;
+    ambientLayer.getAnimations({ subtree: true }).forEach(function (animation) { animation.playbackRate = speed; });
+  }
+
+  function easeDrift() {
+    if (driftFrame) return;
+    var last = performance.now();
+    driftFrame = nativeRequestFrame(function step(now) {
+      // A late frame must not turn into a jump.
+      var change = Math.min(50, Math.max(0, now - last)) / DRIFT_EASE_MS;
+      last = now;
+      setDriftSpeed(Math.min(1, Math.max(0, driftSpeed + (isDriftWanted ? change : -change))));
+      driftFrame = driftSpeed === (isDriftWanted ? 1 : 0) ? 0 : nativeRequestFrame(step);
+    });
+  }
+
+  function restDriftWhenIdle() {
+    driftRestTimer = 0;
+    var wait = lastInputAt + DRIFT_REST_MS - performance.now();
+    if (wait > 0) {
+      driftRestTimer = setTimeout(restDriftWhenIdle, wait);
+    } else {
+      isDriftWanted = false;
+      easeDrift();
+    }
+  }
+
+  function noteInput() {
+    if (!ambientLayer || !settings.glass || hasWall || !isForeground || document.hidden) return;
+    lastInputAt = performance.now();
+    if (!driftRestTimer) driftRestTimer = setTimeout(restDriftWhenIdle, DRIFT_REST_MS);
+    if (isDriftWanted) return;
+    isDriftWanted = true;
+    easeDrift();
+  }
+
+  // In the background the drift stops at once, as nobody sees it slow down.
+  function updateDrift() {
+    if (!ambientLayer) return;
+    if (isForeground && !document.hidden) return noteInput();
+    clearTimeout(driftRestTimer);
+    nativeCancelFrame(driftFrame);
+    driftRestTimer = driftFrame = 0;
+    isDriftWanted = false;
+    setDriftSpeed(0);
+  }
+
+  // The colours' animations start anew at full speed whenever they come on screen.
+  function restartDrift() {
+    setDriftSpeed(driftSpeed);
+    noteInput();
+  }
+
+  function watchInput() {
+    ["pointermove", "pointerdown", "wheel", "keydown"].forEach(function (type) {
+      window.addEventListener(type, noteInput, { capture: true, passive: true });
+    });
+    noteInput();
   }
 
   function buildAmbientLayer() {
@@ -901,6 +1202,7 @@
   var hasWall = false;
   var wallImage = null;
   var wallUrl = "";
+  var wallBlob = null;
 
   function buildWall() {
     var wall = createElement("div");
@@ -919,19 +1221,19 @@
   }
 
   // A blob keeps the picture as bytes, where a data URL would stay in memory as text.
-  function pictureUrl(dataUrl) {
+  function pictureBlob(dataUrl) {
     var parts = dataUrl.split(",");
     var binary = atob(parts[1]);
     var bytes = new Uint8Array(binary.length);
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: parts[0].slice(5).split(";")[0] }));
+    return new Blob([bytes], { type: parts[0].slice(5).split(";")[0] });
   }
 
+  var isLoadingWall = false;
+
   function showWallStatus(text, isError) {
-    var status = inMenu(".nb-wall-status");
-    status.textContent = text;
-    status.hidden = !text;
-    status.classList.toggle("nb-error", !!isError);
+    isLoadingWall = false;
+    showStatus(".nb-wall-status", text, isError);
   }
 
   function syncWallControls() {
@@ -943,10 +1245,12 @@
   window.__nebulaBackground = function (dataUrl) {
     if (!menuPanel) return;
     if (wallUrl) URL.revokeObjectURL(wallUrl);
-    wallUrl = dataUrl ? pictureUrl(dataUrl) : "";
+    wallBlob = dataUrl ? pictureBlob(dataUrl) : null;
+    wallUrl = wallBlob ? URL.createObjectURL(wallBlob) : "";
     hasWall = !!wallUrl;
     wallImage.style.backgroundImage = hasWall ? 'url("' + wallUrl + '")' : "";
     rootElement.classList.toggle("nb-has-wall", hasWall);
+    restartDrift();
     showWallStatus("");
     syncWallControls();
     retheme(false);
@@ -984,10 +1288,73 @@
 
   function useBackgroundFile(file) {
     showWallStatus("Loading…");
+    isLoadingWall = true;
     createImageBitmap(file).then(encodePicture).then(function (dataUrl) {
       send("background-set:" + dataUrl);
     }).catch(function () {
       showWallStatus("Nebula cannot read that file as a picture.", true);
+    });
+  }
+
+  // The hue most of the weight falls on, with the saturation and lightness found there.
+  function strongestHue(colors, weigh) {
+    var bins = Array.from({ length: 36 }, function () { return { weight: 0, x: 0, y: 0, saturation: 0, lightness: 0 }; });
+    colors.forEach(function (hsl) {
+      var weight = weigh(hsl);
+      var bin = bins[Math.floor(hsl[0] / 10) % 36];
+      var angle = hsl[0] * Math.PI / 180;
+      bin.weight += weight;
+      bin.x += Math.cos(angle) * weight;
+      bin.y += Math.sin(angle) * weight;
+      bin.saturation += hsl[1] * weight;
+      bin.lightness += hsl[2] * weight;
+    });
+    var best = bins.reduce(function (first, second) { return second.weight > first.weight ? second : first; });
+    if (!best.weight) return [0, 0, 0];
+    return [(Math.atan2(best.y, best.x) * 180 / Math.PI + 360) % 360, best.saturation / best.weight, best.lightness / best.weight];
+  }
+
+  function colorfulness(hsl) {
+    return hsl[1] / 100 * (1 - Math.abs(hsl[2] / 50 - 1));
+  }
+
+  // A dark background and a vivid accent out of a picture's pixels. Grey pictures keep the accent.
+  function colorsFromPixels(pixels, currentAccent) {
+    var colors = [];
+    for (var i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] >= 128) colors.push(rgbToHsl(pixels[i], pixels[i + 1], pixels[i + 2]));
+    }
+    var vivid = colors.filter(function (hsl) { return colorfulness(hsl) >= 0.25; });
+    if (!colors.length || vivid.length < colors.length * MIN_VIVID_SHARE) return { bg: "#0e0e10", accent: currentAccent, isGrey: true };
+    // Every pixel counts for the background, dark ones most, and only strong colour for the accent.
+    var base = strongestHue(colors, function (hsl) { return Math.min(colorfulness(hsl), 0.3) * (1.2 - hsl[2] / 100); });
+    var bg = hslToHex(base[0], Math.min(55, Math.max(25, base[1])), 7);
+    var accent = strongestHue(vivid, function (hsl) { return Math.pow(colorfulness(hsl), 2); });
+    accent = [accent[0], Math.min(95, Math.max(60, accent[1])), Math.min(75, Math.max(60, accent[2]))];
+    var panel = makeCustomTheme(bg, currentAccent).panel;
+    moveToContrast(accent, 0.5, relativeLuminance.apply(null, hexToHsl(panel)), MIN_TEXT_CONTRAST);
+    return { bg: bg, accent: hslToHex(accent[0], accent[1], accent[2]), isGrey: false };
+  }
+
+  function matchPicture() {
+    if (!wallBlob) return showStatus(".nb-match-status", "Choose a background picture first, under Appearance.", true);
+    showStatus(".nb-match-status", "");
+    var blob = wallBlob;
+    var size = { resizeWidth: SAMPLE_SIDE, resizeHeight: SAMPLE_SIDE, resizeQuality: "medium" };
+    createImageBitmap(blob, size).then(function (bitmap) {
+      var canvas = document.createElement("canvas");
+      canvas.width = canvas.height = SAMPLE_SIDE;
+      var context = canvas.getContext("2d", { willReadFrequently: true });
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      var colors = colorsFromPixels(context.getImageData(0, 0, SAMPLE_SIDE, SAMPLE_SIDE).data, themeById(settings.themeId).accent);
+      if (blob !== wallBlob || !menuPopover.isOpen()) return;
+      previewColors(colors);
+      showStatus(".nb-match-status", colors.isGrey
+        ? "This picture has no strong colour, so your accent stays. Save theme keeps it."
+        : "Previewing your picture's colours. Save theme keeps them.");
+    }).catch(function () {
+      showStatus(".nb-match-status", "Nebula could not read the picture's colours.", true);
     });
   }
 
@@ -1156,6 +1523,121 @@
     }
   }
 
+  // ---------------------------------------------------------------- keyboard
+
+  // Keys Discord was told are down, so it also hears them come up. Push to talk would stick otherwise.
+  var keysHeldInDiscord = new Set();
+
+  // Nebula's window in front of Discord, if one is open. It gets the keys before anyone else.
+  function frontWindow() {
+    if (updatePrompt && updatePrompt.isOpen()) return updatePrompt;
+    if (menuPopover && menuPopover.isOpen()) return { onKey: onMenuKey };
+    return null;
+  }
+
+  function closePopoversWithEscape(event) {
+    if (event.key !== "Escape" || !popovers.some(function (popover) { return popover.isOpen(); })) return false;
+    event.preventDefault();
+    popovers.forEach(function (popover) { popover.close(); });
+    return true;
+  }
+
+  // Which of Nebula's shortcuts a key press is, if any. Letters go by what the key types, or by
+  // its place on keyboards that type no Latin letters.
+  function shortcutFor(event) {
+    // AltGr types characters, and Windows reports it as Ctrl and Alt together.
+    if (event.isComposing || event.metaKey || event.getModifierState("AltGraph")) return "";
+    var key = event.key.toLowerCase();
+    if (!event.ctrlKey && !event.altKey && !event.shiftKey) {
+      return { f12: "split", f11: "fullscreen" }[key] || "";
+    }
+    if (event.ctrlKey && !event.altKey) {
+      if (key === "=" || key === "+") return "zoom-in";
+      if (key === "-") return "zoom-out";
+      return key === "0" || (event.code === "Digit0" && !event.shiftKey) ? "zoom-reset" : "";
+    }
+    if (event.altKey && event.shiftKey && !event.ctrlKey) {
+      var letter = /^[a-z]$/.test(key) ? key : event.code.replace("Key", "").toLowerCase();
+      return { s: "settings", d: "dock", t: "on-top" }[letter] || "";
+    }
+    return "";
+  }
+
+  var SHORTCUT_ACTIONS = {
+    "split": function () { send("split"); },
+    "fullscreen": function () { send("fullscreen:toggle"); },
+    "zoom-in": function () { setZoom(settings.zoom + ZOOM_STEP); },
+    "zoom-out": function () { setZoom(settings.zoom - ZOOM_STEP); },
+    "zoom-reset": function () { setZoom(100); },
+    "settings": function () { menuPopover.toggle(); },
+    "dock": function () { setDock(!settings.dock); },
+    "on-top": function () { setSwitch("onTop", !settings.onTop); }
+  };
+
+  function runShortcut(event) {
+    var name = menuPopover ? shortcutFor(event) : "";
+    if (!name) return false;
+    event.preventDefault();
+    var canRepeat = name.indexOf("zoom") === 0;
+    // The update prompt waits for an answer, so settings do not open behind it.
+    var isBlocked = name === "settings" && updatePrompt && updatePrompt.isOpen();
+    if (!isBlocked && (canRepeat || !event.repeat)) SHORTCUT_ACTIONS[name]();
+    return true;
+  }
+
+  // Stopping a key here hides it from Discord. Typing, Tab and copying still work, as the
+  // browser does those itself.
+  function onKeyDown(event) {
+    var front = frontWindow();
+    if (runShortcut(event)) { /* done */ }
+    else if (front) front.onKey(event);
+    // Escape would otherwise also reach Discord, which marks the open channel as read.
+    else if (!closePopoversWithEscape(event)) {
+      keysHeldInDiscord.add(event.code);
+      return;
+    }
+    event.stopImmediatePropagation();
+  }
+
+  function onKeyUp(event) {
+    var isDiscords = keysHeldInDiscord.delete(event.code);
+    if (!isDiscords && frontWindow()) event.stopImmediatePropagation();
+  }
+
+  // Added before Discord's scripts run, so these come before its own listeners.
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("keypress", function (event) {
+    if (frontWindow()) event.stopImmediatePropagation();
+  }, true);
+  window.addEventListener("blur", function (event) {
+    if (event.target === window) keysHeldInDiscord.clear();
+  });
+
+  // ---------------------------------------------------------------- focus
+
+  // Remembers what had focus before a window opened, and gives it back afterwards.
+  function createFocusKeeper(panel) {
+    var previous = null;
+    return {
+      remember: function () { previous = document.activeElement; },
+      restore: function () {
+        var current = document.activeElement;
+        var isFree = !current || current === document.body || panel.contains(current);
+        if (isFree && previous && previous.isConnected) previous.focus({ preventScroll: true });
+        previous = null;
+      }
+    };
+  }
+
+  // Keeps typing and the Tab key inside the window in front.
+  function syncInert() {
+    var isPrompting = !!updatePrompt && updatePrompt.isOpen();
+    var app = document.getElementById("app-mount");
+    if (app) app.inert = isPrompting || menuPopover.isOpen();
+    menuPanel.inert = isPrompting;
+  }
+
   // ---------------------------------------------------------------- popover menus
 
   var popovers = [];
@@ -1165,6 +1647,7 @@
     var popover = {
       isOpen: function () { return panel.classList.contains("open"); },
       open: function () {
+        if (popover.isOpen()) return;
         popovers.forEach(function (other) { if (other !== popover) other.close(); });
         panel.classList.add("open");
         trigger.setAttribute("aria-expanded", "true");
@@ -1189,17 +1672,11 @@
 
   function wirePopoverDismissal() {
     document.addEventListener("mousedown", function (event) {
+      if (event.target.closest("#nb-update")) return;
       popovers.forEach(function (popover) {
         if (!popover.contains(event.target)) popover.close();
       });
     });
-    // Escape would otherwise also reach Discord, which marks the open channel as read.
-    window.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape" || !popovers.some(function (popover) { return popover.isOpen(); })) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      popovers.forEach(function (popover) { popover.close(); });
-    }, true);
   }
 
   // ---------------------------------------------------------------- settings menu
@@ -1211,71 +1688,135 @@
   var backgroundPicker = null;
   var accentPicker = null;
 
+  // One settings section. Search hides its `nb-item` parts one by one, going by their text and `keys`.
+  function group(title, items, keys) {
+    return '<div class="nb-group" data-keys="' + (keys || "") + '"><div class="nb-m-head">' + title + "</div>" + items.join("") + "</div>";
+  }
+
+  function item(html, keys) {
+    return '<div class="nb-item" data-keys="' + (keys || "") + '">' + html + "</div>";
+  }
+
+  function hint(text) {
+    return '<p class="nb-m-hint">' + text + "</p>";
+  }
+
+  function switchItem(className, label, hintText, keys) {
+    return item('<label class="nb-m-row"><span>' + label + '</span><input class="nb-toggle ' + className +
+      '" type="checkbox" role="switch"></label>' + (hintText ? hint(hintText) : ""), keys);
+  }
+
+  // A few choices side by side, stored under `setting`.
+  function segmentItem(setting, label, choices, keys) {
+    return item('<div class="nb-seg-row"><span>' + label + '</span><div class="nb-seg" role="radiogroup" aria-label="' + label +
+      '" data-setting="' + setting + '">' + choices.map(function (choice) {
+        return '<button class="nb-seg-opt" type="button" role="radio" data-id="' + choice.id + '">' + choice.name + "</button>";
+      }).join("") + "</div></div>", keys);
+  }
+
+  function status(className) {
+    return '<p class="' + className + ' nb-data-status" role="status" hidden></p>';
+  }
+
+  var SHORTCUTS = [
+    { keys: ["F12"], name: "Split the window into two clients" },
+    { keys: ["F11"], name: "Full screen" },
+    { keys: ["Ctrl", "="], name: "Zoom in" },
+    { keys: ["Ctrl", "-"], name: "Zoom out" },
+    { keys: ["Ctrl", "0"], name: "Reset zoom" },
+    { keys: ["Alt", "Shift", "S"], name: "Open or close settings" },
+    { keys: ["Alt", "Shift", "D"], name: "Show or hide the right dock" },
+    { keys: ["Alt", "Shift", "T"], name: "Always on top" }
+  ];
+
   var TABS = [
     { id: "themes", name: "Themes", icon: ICONS.theme, html:
-      '<div class="nb-m-head">Theme</div><div class="nb-m-list" role="radiogroup" aria-label="Theme"></div>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Make your own</div>' +
-      '<div class="nb-m-custom">' +
-      '<label class="nb-pick"><input class="nb-color nb-c-bg" type="color" title="Background">Background</label>' +
-      '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
-      '<button class="nb-save nb-gbtn nb-primary" type="button">Save theme</button></div>' +
-      '<p class="nb-m-hint">Pick two colours to preview them. Save keeps them.</p>' },
+      group("Theme", [item('<div class="nb-m-list" role="radiogroup" aria-label="Theme"></div>', "colour color")]) +
+      group("Make your own", [
+        item('<div class="nb-m-custom">' +
+          '<label class="nb-pick"><input class="nb-color nb-c-bg" type="color" title="Background">Background</label>' +
+          '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
+          '<button class="nb-save nb-gbtn nb-primary" type="button">Save theme</button></div>' +
+          hint("Pick two colours to preview them. Save keeps them."), "custom color"),
+        item('<div class="nb-data-btns"><button class="nb-match nb-gbtn" type="button">Match my picture</button></div>' + status("nb-match-status") +
+          hint("Takes both colours from your background picture."), "background wallpaper color"),
+        item('<form class="nb-code-form"><input class="nb-field nb-code" type="text" maxlength="40" placeholder="NB1-0d0a1f-a78bfa" spellcheck="false" autocomplete="off" aria-label="Theme code">' +
+          '<button class="nb-code-use nb-gbtn" type="submit">Preview code</button>' +
+          '<button class="nb-code-copy nb-gbtn" type="button">Copy theme code</button></form>' + status("nb-code-status") +
+          hint("A code carries a theme's two colours, to share it or bring one in."), "share paste import color")
+      ]) },
     { id: "look", name: "Appearance", icon: ICONS.look, html:
-      '<div class="nb-m-head">Background picture</div>' +
-      '<div class="nb-data-btns"><button class="nb-wall-choose nb-gbtn" type="button">Choose picture</button>' +
-      '<button class="nb-wall-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
-      '<input class="nb-wall-file" type="file" accept="image/*" hidden>' +
-      '<label class="nb-blur-row" hidden><span>Blur</span><input class="nb-blur" type="range" min="0" max="40" step="1"><span class="nb-blur-value"></span></label>' +
-      '<p class="nb-wall-status nb-data-status" role="status" hidden></p>' +
-      '<p class="nb-m-hint">Shown behind Discord instead of a solid colour. Animated pictures stay still.</p>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Look</div>' +
-      '<label class="nb-m-row"><span>Liquid glass</span><input class="nb-toggle nb-glass-toggle" type="checkbox" role="switch"></label>' +
-      '<p class="nb-m-hint">Frosted, see-through panels in your theme colours.</p>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Cursor</div><div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Discord home button</div><div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>' },
+      group("Background picture", [item(
+        '<div class="nb-data-btns"><button class="nb-wall-choose nb-gbtn" type="button">Choose picture</button>' +
+        '<button class="nb-wall-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
+        '<input class="nb-wall-file" type="file" accept="image/*" aria-label="Background picture" hidden>' +
+        '<label class="nb-blur-row" hidden><span>Blur</span><input class="nb-blur" type="range" min="0" max="40" step="1"><span class="nb-blur-value"></span></label>' +
+        status("nb-wall-status") + hint("Shown behind Discord instead of a solid colour. Animated pictures stay still."), "wallpaper image")]) +
+      group("Look", [switchItem("nb-glass-toggle", "Liquid glass", "Frosted, see-through panels in your theme colours.", "transparent blur")]) +
+      group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer")]) +
+      group("Discord home button", [item('<div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>', "colour color logo")]) },
     { id: "widgets", name: "Widgets", icon: ICONS.widgets, html:
-      '<div class="nb-m-head">Right dock</div>' +
-      '<label class="nb-m-row"><span>Show the right dock</span><input class="nb-toggle nb-dock-toggle" type="checkbox" role="switch"></label>' +
-      '<p class="nb-m-hint">A panel on the right side of the window. Drag its widgets to reorder them.</p>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Widgets</div><div class="nb-m-widgets"></div>' +
-      '<p class="nb-m-hint">With every widget off, the dock is an empty panel.</p>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Locations</div><div class="nb-m-places"></div>' },
+      group("Right dock", [switchItem("nb-dock-toggle", "Show the right dock", "A panel on the right side of the window. Drag its widgets to reorder them.", "sidebar")]) +
+      group("Widgets", ['<div class="nb-m-widgets"></div>' + hint("With every widget off, the dock is an empty panel.")]) +
+      group("Locations", [
+        item('<div class="nb-m-places"></div>', "city place weather time zone"),
+        segmentItem("clockHours", "Clock", [{ id: "auto", name: "Auto" }, { id: "12", name: "12-hour" }, { id: "24", name: "24-hour" }], "time format"),
+        segmentItem("tempUnit", "Temperature", [{ id: "c", name: "°C" }, { id: "f", name: "°F" }], "weather celsius fahrenheit unit")
+      ]) },
+    { id: "window", name: "Window", icon: ICONS.window, html:
+      group("Zoom", [item(
+        '<div class="nb-blur-row"><input class="nb-blur nb-zoom" type="range" min="' + MIN_ZOOM + '" max="' + MAX_ZOOM + '" step="' + ZOOM_STEP + '" aria-label="Zoom">' +
+        '<span class="nb-blur-value nb-zoom-value"></span><button class="nb-zoom-reset nb-gbtn" type="button" aria-label="Reset zoom">Reset</button></div>', "size scale text bigger smaller")]) +
+      group("Behaviour", [
+        switchItem("nb-top-toggle", "Always on top", "Keeps Nebula above other windows.", "pin behavior"),
+        switchItem("nb-tray-toggle", "Close to tray", "The close button hides Nebula beside the clock instead of quitting.", "minimize background quit exit behavior"),
+        switchItem("nb-startup-toggle", "Start with Windows", "", "startup boot autostart login behavior"),
+        switchItem("nb-badge-toggle", "Unread badge", "Shows unread messages on the taskbar button.", "notifications mentions count behavior")
+      ]) },
     { id: "power", name: "Performance", icon: ICONS.power, html:
-      '<div class="nb-m-head">Power</div>' +
-      '<label class="nb-m-row"><span>Slow to 10 FPS when tabbed out</span><input class="nb-toggle nb-throttle-toggle" type="checkbox" role="switch"></label>' +
-      '<p class="nb-m-hint">Saves CPU and GPU while Nebula is in the background.</p>' },
+      group("Power", [switchItem("nb-throttle-toggle", "Slow to 10 FPS when tabbed out", "Saves CPU and GPU while Nebula is in the background.", "battery fps throttle")]) },
+    { id: "keys", name: "Shortcuts", icon: ICONS.keyboard, html:
+      group("Keyboard shortcuts", SHORTCUTS.map(function (shortcut) {
+        return item('<div class="nb-key-row"><span>' + shortcut.name + '</span><span class="nb-keys">' +
+          shortcut.keys.map(function (key) { return "<kbd>" + key + "</kbd>"; }).join("<i>+</i>") + "</span></div>", "hotkey keys " + shortcut.keys.join("+"));
+      }), "hotkeys") },
     { id: "data", name: "Data & setup", icon: ICONS.data, html:
-      '<div class="nb-m-head">Setup</div>' +
-      '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
-      '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
-      '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Data</div>' +
-      '<div class="nb-data-btns nb-backup-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
-      '<button class="nb-import nb-gbtn" type="button">Import data</button></div>' +
-      '<form class="nb-data-form" hidden><span class="nb-data-text"></span>' +
-      '<input class="nb-data-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off" aria-label="Password">' +
-      '<div class="nb-confirm-btns"><button class="nb-data-go nb-gbtn nb-primary" type="submit"></button><button class="nb-data-cancel nb-gbtn" type="button">Cancel</button></div></form>' +
-      '<p class="nb-backup-status nb-data-status" role="status" hidden></p>' +
-      '<p class="nb-m-hint">Exports leave out your background picture.</p>' +
-      '<div class="nb-m-sep"></div><div class="nb-m-head">Remove Nebula</div>' +
-      '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
-      '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
-      '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
-      '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
-      '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
-      '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>' }
+      group("Updates", [item(
+        '<div class="nb-version-row"><span class="nb-version"></span><button class="nb-check nb-gbtn" type="button">Check for updates</button></div>' +
+        status("nb-update-status") + '<div class="nb-notes nb-update-notes" role="region" aria-label="Release notes" tabindex="0" hidden></div>', "version release notes about")]) +
+      group("Setup", [item(
+        '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
+        '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
+        '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>')]) +
+      group("Data", [item(
+        '<div class="nb-data-btns nb-backup-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
+        '<button class="nb-import nb-gbtn" type="button">Import data</button></div>' +
+        '<form class="nb-data-form" hidden><span class="nb-data-text"></span>' +
+        '<input class="nb-field nb-data-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off" aria-label="Password">' +
+        '<div class="nb-confirm-btns"><button class="nb-data-go nb-gbtn nb-primary" type="submit"></button><button class="nb-data-cancel nb-gbtn" type="button">Cancel</button></div></form>' +
+        status("nb-backup-status") + hint("Exports leave out your background picture."), "backup save restore")]) +
+      group("Remove Nebula", [item(
+        '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
+        '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
+        '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
+        '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
+        '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
+        '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>', "uninstall delete")]) }
   ];
 
   var WIDGETS = [
     { id: "time", name: "Time and date" },
     { id: "weather", name: "Weather" },
     { id: "discord", name: "Discord account" },
-    { id: "lookup", name: "User lookup" }
+    { id: "lookup", name: "User lookup" },
+    { id: "notes", name: "Notes" },
+    { id: "timer", name: "Timer" }
   ];
 
   var MENU_HTML =
     '<div class="nb-win" role="dialog" aria-modal="true" aria-label="Nebula settings" tabindex="-1">' +
     '<aside class="nb-side"><div class="nb-side-title">Settings</div>' +
+    '<label class="nb-place-search nb-search">' + ICONS.search + '<input class="nb-search-input" type="text" maxlength="60" placeholder="Search settings" spellcheck="false" autocomplete="off" aria-label="Search settings"></label>' +
     '<div class="nb-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings">' +
     TABS.map(function (tab) {
       return '<button class="nb-tab" type="button" role="tab" id="nb-tab-' + tab.id + '" aria-controls="nb-page-' + tab.id +
@@ -1285,10 +1826,16 @@
     '<div class="nb-body"><header class="nb-body-head"><h2 class="nb-body-title"></h2>' +
     '<button class="nb-win-close" type="button" title="Close" aria-label="Close settings">' + ICONS.close + "</button></header>" +
     TABS.map(function (tab) {
-      return '<section class="nb-page" role="tabpanel" id="nb-page-' + tab.id + '" aria-labelledby="nb-tab-' + tab.id + '" hidden>' + tab.html + "</section>";
-    }).join("") + "</div></div>";
+      return '<section class="nb-page" role="tabpanel" id="nb-page-' + tab.id + '" aria-labelledby="nb-tab-' + tab.id + '" hidden><h3 class="nb-page-title">' + tab.name + "</h3>" + tab.html + "</section>";
+    }).join("") + '<p class="nb-no-match" role="status"></p></div></div>';
 
+  var currentTab = TABS[0].id;
+
+  // Opens a tab, ending any search.
   function showTab(id) {
+    currentTab = id;
+    inMenu(".nb-search-input").value = "";
+    if (menuPanel.classList.contains("nb-searching")) filterSettings();
     TABS.forEach(function (tab) {
       var isCurrent = tab.id === id;
       var button = inMenu("#nb-tab-" + tab.id);
@@ -1300,10 +1847,69 @@
     });
   }
 
-  function moveBetweenTabs(event) {
-    var step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  // Shows every setting that has all the typed words in its own text, its section's or its tab's.
+  function filterSettings() {
+    var words = inMenu(".nb-search-input").value.toLowerCase().split(/\s+/).filter(Boolean);
+    var isSearching = words.length > 0;
+    var total = 0;
+    menuPanel.classList.toggle("nb-searching", isSearching);
+    TABS.forEach(function (tab) {
+      var page = inMenu("#nb-page-" + tab.id);
+      var found = 0;
+      page.querySelectorAll(".nb-group").forEach(function (section) {
+        var sectionText = [tab.name, section.querySelector(".nb-m-head").textContent, section.dataset.keys].join(" ");
+        var foundHere = 0;
+        section.querySelectorAll(".nb-item").forEach(function (item) {
+          var text = [sectionText, item.textContent, item.dataset.keys].join(" ").toLowerCase();
+          var isMatch = words.every(function (word) { return text.indexOf(word) >= 0; });
+          item.classList.toggle("nb-unmatched", !isMatch);
+          if (isMatch) foundHere++;
+        });
+        section.classList.toggle("nb-unmatched", !foundHere);
+        found += foundHere;
+      });
+      page.hidden = isSearching ? !found : tab.id !== currentTab;
+      inMenu("#nb-tab-" + tab.id).classList.toggle("active", !isSearching && tab.id === currentTab);
+      total += found;
+    });
+    inMenu(".nb-body-title").textContent = isSearching ? "Search" : TABS.filter(function (tab) { return tab.id === currentTab; })[0].name;
+    inMenu(".nb-no-match").textContent = isSearching && !total ? "Nothing found for “" + words.join(" ") + "”." : "";
+    inMenu(".nb-body").scrollTop = 0;
+  }
+
+  var ARROW_STEPS = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+
+  // Arrow keys move through a group of choices and pick as they go, like the browser's own.
+  function moveBetweenChoices(event, step) {
+    var choice = event.target.closest('[role="radiogroup"] [role="radio"]');
+    if (!choice) return;
+    event.preventDefault();
+    var choices = Array.from(choice.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]'));
+    var next = choices[(choices.indexOf(choice) + step + choices.length) % choices.length];
+    next.focus();
+    next.click();
+  }
+
+  function onMenuKey(event) {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      // The first Escape in a search only ends the search.
+      if (event.target.closest(".nb-search") && event.target.value) {
+        event.preventDefault();
+        return showTab(currentTab);
+      }
+      return closePopoversWithEscape(event);
+    }
+    placeRows.forEach(function (row) { row.onKey(event); });
+    var step = ARROW_STEPS[event.key];
+    if (!step || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    moveBetweenTabs(event, step);
+    moveBetweenChoices(event, step);
+  }
+
+  function moveBetweenTabs(event, step) {
     var button = event.target.closest(".nb-tab");
-    if (!step || !button) return;
+    if (!button) return;
     event.preventDefault();
     var index = TABS.findIndex(function (tab) { return tab.id === button.dataset.id; });
     var next = TABS[(index + step + TABS.length) % TABS.length];
@@ -1325,7 +1931,8 @@
 
   function buildWidgetToggles() {
     WIDGETS.forEach(function (widget) {
-      var row = createElement("label", "nb-m-row");
+      var row = createElement("label", "nb-m-row nb-item");
+      row.dataset.keys = "dock card";
       row.appendChild(createElement("span", "", widget.name));
       var toggle = createElement("input", "nb-toggle nb-widget-toggle");
       toggle.type = "checkbox";
@@ -1346,6 +1953,13 @@
     return menuPanel.querySelector(selector);
   }
 
+  function showStatus(selector, text, isError) {
+    var status = inMenu(selector);
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle("nb-error", !!isError);
+  }
+
   // Swaps a button for its confirmation block, or back again.
   function showConfirmation(buttonSelector, confirmSelector, isConfirming) {
     inMenu(buttonSelector).hidden = isConfirming;
@@ -1356,12 +1970,13 @@
     var button = inMenu(".nb-wipe-yes");
     button.disabled = isBusy;
     button.textContent = isBusy ? "Preparing…" : "Continue";
+    inMenu(".nb-wipe-no").disabled = isBusy;
   }
 
   function resetConfirmations() {
     showConfirmation(".nb-restart", ".nb-restart-confirm", false);
-    // Once the wipe command is on screen it stays there.
-    if (inMenu(".nb-wipe-cmd").hidden) showConfirmation(".nb-wipe", ".nb-wipe-confirm", false);
+    // Once asked for, the wipe command cannot be called off, so its place on screen is kept.
+    if (inMenu(".nb-wipe-cmd").hidden && !inMenu(".nb-wipe-yes").disabled) showConfirmation(".nb-wipe", ".nb-wipe-confirm", false);
     closeDataForm();
     placeRows.forEach(function (row) { row.setOpen(false); });
   }
@@ -1389,7 +2004,7 @@
   }
 
   function syncColorPickers() {
-    var colors = settings.customColors || themeById(settings.themeId);
+    var colors = themeById(settings.themeId);
     backgroundPicker.value = colors.bg;
     accentPicker.value = colors.accent;
   }
@@ -1401,6 +2016,33 @@
   function previewPickedColors() {
     isPreviewingTheme = true;
     pickerPreview.show(themeVariables(pickedTheme()));
+  }
+
+  function previewColors(colors) {
+    backgroundPicker.value = colors.bg;
+    accentPicker.value = colors.accent;
+    previewPickedColors();
+  }
+
+  // What the theme on screen looks like as a code, saved or not.
+  function themeCode() {
+    var theme = isPreviewingTheme ? pickedTheme() : currentTheme;
+    return "NB1-" + theme.bg.slice(1) + "-" + theme.accent.slice(1);
+  }
+
+  function useThemeCode(event) {
+    event.preventDefault();
+    var match = THEME_CODE.exec(inMenu(".nb-code").value.trim());
+    if (!match) return showStatus(".nb-code-status", "That is not a theme code. One looks like NB1-0d0a1f-a78bfa.", true);
+    previewColors({ bg: "#" + match[1].toLowerCase(), accent: "#" + match[2].toLowerCase() });
+    showStatus(".nb-code-status", "Previewing this theme. Save theme keeps it.");
+  }
+
+  // Notes about a preview no longer hold once another theme is chosen or saved.
+  function clearThemeNotes() {
+    showStatus(".nb-code-status", "");
+    showStatus(".nb-match-status", "");
+    inMenu(".nb-code").value = "";
   }
 
   function revertPreview() {
@@ -1418,16 +2060,44 @@
     renderThemeList();
     applyTheme(theme, true);
     syncColorPickers();
+    clearThemeNotes();
   }
 
   function syncToggles() {
     inMenu(".nb-glass-toggle").checked = settings.glass;
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
+    WINDOW_SWITCHES.forEach(function (entry) { inMenu(entry.control).checked = settings[entry.setting]; });
+    showZoom(settings.zoom);
+    menuPanel.querySelectorAll(".nb-seg").forEach(function (segment) {
+      markSelected(segment, ".nb-seg-opt", settings[segment.dataset.setting]);
+    });
+    inMenu(".nb-version").textContent = settings.version ? "Nebula " + settings.version : "Nebula";
+    inMenu(".nb-check").hidden = !settings.canUpdate;
     inMenu(".nb-dock-toggle").checked = settings.dock;
     menuPanel.querySelectorAll(".nb-widget-toggle").forEach(function (toggle) {
       toggle.checked = settings.hiddenWidgets.indexOf(toggle.dataset.id) < 0;
       toggle.disabled = !settings.dock;
     });
+  }
+
+  function setDock(isOn) {
+    settings.dock = isOn;
+    syncToggles();
+    syncEdges();
+    send("dock:" + (isOn ? "on" : "off"));
+    lastProfileJson = "";
+    syncProfileTimer();
+    reportProfile();
+  }
+
+  var SEGMENT_MESSAGES = { clockHours: "clock-hours", tempUnit: "temp-unit" };
+
+  function chooseSegment(button) {
+    var setting = button.parentElement.dataset.setting;
+    settings[setting] = button.dataset.id;
+    syncToggles();
+    placeRows.forEach(function (row) { row.sync(); });
+    send(SEGMENT_MESSAGES[setting] + ":" + button.dataset.id);
   }
 
   // Click handlers, keyed by the class of the clicked control.
@@ -1439,8 +2109,18 @@
     "nb-opt": function (button) {
       isPreviewingTheme = false;
       applyTheme(themeById(button.dataset.id), true);
+      syncColorPickers();
+      clearThemeNotes();
     },
     "nb-save": saveCustomTheme,
+    "nb-match": matchPicture,
+    "nb-code-copy": function (button) { copyText(themeCode(), button, "Copy theme code"); },
+    "nb-seg-opt": chooseSegment,
+    "nb-zoom-reset": function () { setZoom(100); },
+    "nb-check": function () {
+      showUpdateStatus({ state: "checking" });
+      send("update:check");
+    },
     "nb-cur": function (button) {
       applyCursor(findById(CURSORS, button.dataset.id));
       send("cursor:" + settings.cursorId);
@@ -1490,7 +2170,10 @@
 
   function timeIn(timezone) {
     try {
-      return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timezone });
+      // Written as the dock's clock writes it.
+      var format = { hour: settings.clockHours === "24" ? "2-digit" : "numeric", minute: "2-digit", timeZone: timezone };
+      if (settings.clockHours !== "auto") format.hourCycle = settings.clockHours === "12" ? "h12" : "h23";
+      return new Date().toLocaleTimeString([], format);
     } catch (error) {
       return "";
     }
@@ -1598,6 +2281,9 @@
         input.value = "";
         showDefaults();
         input.focus({ preventScroll: true });
+      },
+      onKey: function (event) {
+        if (event.target === input && event.key === "Enter" && isListCurrent) list.querySelector(".nb-place-opt").click();
       }
     };
 
@@ -1613,9 +2299,6 @@
       if (!input.value.trim()) return showDefaults();
       if (!hasResults) showMessage("Searching…");
       timer = setTimeout(search, PLACE_SEARCH_DELAY_MS);
-    });
-    input.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && isListCurrent) list.querySelector(".nb-place-opt").click();
     });
     api.sync();
     return api;
@@ -1649,10 +2332,7 @@
   var dataFormMode = "";
 
   function showDataStatus(text, isError) {
-    var status = inMenu(".nb-backup-status");
-    status.textContent = text;
-    status.hidden = !text;
-    status.classList.toggle("nb-error", !!isError);
+    showStatus(".nb-backup-status", text, isError);
   }
 
   function syncDataForm() {
@@ -1741,7 +2421,10 @@
       applyTheme(pickedTheme(), false);
     });
     [backgroundPicker, accentPicker].forEach(function (picker) {
-      picker.addEventListener("input", previewPickedColors);
+      picker.addEventListener("input", function () {
+        clearThemeNotes();
+        previewPickedColors();
+      });
       picker.addEventListener("change", pickerPreview.finish);
     });
     inMenu(".nb-glass-toggle").addEventListener("change", function (event) {
@@ -1752,14 +2435,10 @@
       send("throttle:" + (settings.throttle ? "on" : "off"));
       updateSlowdown();
     });
-    inMenu(".nb-dock-toggle").addEventListener("change", function (event) {
-      settings.dock = event.target.checked;
-      syncToggles();
-      send("dock:" + (settings.dock ? "on" : "off"));
-      lastProfileJson = "";
-      syncProfileTimer();
-      reportProfile();
-    });
+    inMenu(".nb-dock-toggle").addEventListener("change", function (event) { setDock(event.target.checked); });
+    wireWindowSettings();
+    inMenu(".nb-search-input").addEventListener("input", filterSettings);
+    inMenu(".nb-code-form").addEventListener("submit", useThemeCode);
 
     inMenu(".nb-wall-file").addEventListener("change", function (event) {
       var file = event.target.files[0];
@@ -1772,31 +2451,34 @@
       applyBlur();
     });
     inMenu(".nb-blur").addEventListener("change", function () { send("background-blur:" + settings.blur); });
-    inMenu(".nb-tabs").addEventListener("keydown", moveBetweenTabs);
     // The area around the window counts as outside it.
     menuPanel.addEventListener("mousedown", function (event) {
       if (event.target === menuPanel) menuPopover.close();
     });
+    // A click on the button leaves the focus where it was, to be given back on closing.
+    trigger.addEventListener("mousedown", function (event) { event.preventDefault(); });
+    var focusKeeper = createFocusKeeper(menuPanel);
     menuPopover = createPopover(menuPanel, trigger, {
       onOpen: function () {
+        focusKeeper.remember();
         syncMe();
+        resetConfirmations();
+        showDataStatus("");
+        if (!isLoadingWall) showWallStatus("");
+        clearThemeNotes();
         // The other client may have changed the accounts, which decides what Export asks.
         send(JSON.stringify({ op: "list" }));
-        setDiscordInert(true);
+        syncInert();
         inMenu(".nb-win").focus({ preventScroll: true });
       },
       onClose: function () {
-        setDiscordInert(false);
+        syncInert();
         revertPreview();
         resetConfirmations();
+        showTab(currentTab);
+        focusKeeper.restore();
       }
     });
-  }
-
-  // Keeps typing and the Tab key inside the settings window while it is open.
-  function setDiscordInert(isInert) {
-    var app = document.getElementById("app-mount");
-    if (app) app.inert = isInert;
   }
 
   function copyText(text, button, label) {
@@ -1814,6 +2496,7 @@
       var didCopy = false;
       try { didCopy = document.execCommand("copy"); } catch (error) { didCopy = false; }
       area.remove();
+      button.focus({ preventScroll: true });
       showResult(didCopy);
     }
     if (!navigator.clipboard || !navigator.clipboard.writeText) return copyWithSelection();
@@ -1823,6 +2506,8 @@
   window.__nebulaWipeReady = function (command) {
     if (!menuPanel) return;
     inMenu(".nb-cmd-text").textContent = command;
+    setWipeBusy(false);
+    inMenu(".nb-wipe").hidden = true;
     inMenu(".nb-wipe-confirm").hidden = true;
     inMenu(".nb-wipe-cmd").hidden = false;
   };
@@ -1837,10 +2522,10 @@
     '<div class="nb-acc-head">Accounts</div>' +
     '<div class="nb-acc-list"></div>' +
     '<div class="nb-acc-add">' +
-    '<div class="nb-acc-form"><input class="nb-in-name" type="text" maxlength="32" placeholder="Account name" spellcheck="false"></div>' +
-    '<div class="nb-acc-form"><input class="nb-in-email" type="email" maxlength="254" placeholder="Email" spellcheck="false" autocomplete="off"></div>' +
-    '<div class="nb-acc-form"><input class="nb-in-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off">' +
-    '<button class="nb-acc-save nb-gbtn nb-primary" type="button">Save</button></div><div class="nb-acc-error"></div></div>';
+    '<div class="nb-acc-form"><input class="nb-in-name" type="text" maxlength="32" placeholder="Account name" aria-label="Account name" spellcheck="false"></div>' +
+    '<div class="nb-acc-form"><input class="nb-in-email" type="email" maxlength="254" placeholder="Email" aria-label="Email" spellcheck="false" autocomplete="off"></div>' +
+    '<div class="nb-acc-form"><input class="nb-in-pass" type="password" maxlength="1024" placeholder="Password" aria-label="Password" autocomplete="off">' +
+    '<button class="nb-acc-save nb-gbtn nb-primary" type="button">Save</button></div><div class="nb-acc-error" role="alert"></div></div>';
 
   function buildAccounts(trigger) {
     var panel = createElement("div");
@@ -1866,15 +2551,49 @@
       switchButton.dataset.id = account.id;
       switchButton.title = "Switch to " + account.name;
       switchButton.appendChild(createElement("span", "nb-acc-letter", (account.name.charAt(0) || "?").toUpperCase()));
-      switchButton.appendChild(createElement("span", "nb-acc-name", account.name));
+      var text = createElement("span", "nb-acc-text");
+      text.appendChild(createElement("span", "nb-acc-name", account.name));
+      if (isSignedIn(account)) {
+        row.classList.add("nb-current");
+        text.appendChild(createElement("span", "nb-acc-current", "Signed in"));
+      }
+      switchButton.appendChild(text);
       var removeButton = createElement("button", "nb-acc-remove", "✕");
       removeButton.type = "button";
-      removeButton.dataset.op = "remove";
-      removeButton.dataset.id = account.id;
       removeButton.title = "Remove " + account.name;
+      removeButton.setAttribute("aria-label", removeButton.title);
+      removeButton.addEventListener("click", function () { askToRemove(account, row); });
       row.appendChild(switchButton);
       row.appendChild(removeButton);
       return row;
+    }
+
+    // Compared here only. Discord's copy of the email never leaves the page.
+    function isSignedIn(account) {
+      var user = currentUser(findUserStore());
+      var email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+      return !!email && email === String(account.email || "").trim().toLowerCase();
+    }
+
+    function askToRemove(account, row) {
+      var question = createElement("div", "nb-acc-row nb-acc-ask");
+      question.setAttribute("role", "group");
+      question.setAttribute("aria-label", "Remove " + account.name + "?");
+      question.appendChild(createElement("span", "nb-acc-name", "Remove " + account.name + "?"));
+      var yes = createElement("button", "nb-acc-yes nb-gbtn nb-danger", "Remove");
+      yes.dataset.op = "remove";
+      yes.dataset.id = account.id;
+      var no = createElement("button", "nb-acc-no nb-gbtn", "Keep");
+      no.addEventListener("click", function () {
+        question.replaceWith(row);
+        row.querySelector(".nb-acc-remove").focus();
+      });
+      [no, yes].forEach(function (button) {
+        button.type = "button";
+        question.appendChild(button);
+      });
+      row.replaceWith(question);
+      no.focus();
     }
 
     window.__nebulaSetAccounts = function (status) {
@@ -1915,6 +2634,8 @@
       if (button.classList.contains("nb-acc-save")) return saveAccount();
       if (!button.dataset.id) return;
       var request = { op: button.dataset.op, id: button.dataset.id };
+      // The row goes away with the focus in it.
+      if (request.op === "remove") nameInput.focus({ preventScroll: true });
       if (request.op === "switch") {
         popover.close();
         // Signing out clears Vencord's settings, so Nebula puts them back.
@@ -1963,6 +2684,33 @@
   // Read-only, so no other script can take its place and receive the password.
   Object.defineProperty(window, "__nebulaFill", { value: fillLogin });
 
+  // ---------------------------------------------------------------- updates
+
+  // The newest version found, whose notes the prompt may lack.
+  var foundUpdate = null;
+
+  function plainVersion(version) {
+    return String(version || "").replace(/^v/, "");
+  }
+
+  function showUpdateStatus(status) {
+    if (!menuPanel) return;
+    var isFound = status.state === "found";
+    if (isFound) foundUpdate = status;
+    inMenu(".nb-check").disabled = status.state === "checking";
+    showStatus(".nb-update-status", {
+      checking: "Checking for updates…",
+      none: "You have the newest version.",
+      found: "Nebula " + plainVersion(status.version) + " is available.",
+      error: status.error || "The check did not work. Try again later."
+    }[status.state] || "", status.state === "error");
+    var notes = inMenu(".nb-update-notes");
+    notes.textContent = (isFound && status.notes) || "";
+    notes.hidden = !notes.textContent;
+  }
+
+  window.__nebulaUpdateStatus = showUpdateStatus;
+
   // ---------------------------------------------------------------- update prompt
 
   var updatePrompt = null;
@@ -1972,12 +2720,16 @@
     panel.id = "nb-update";
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-labelledby", "nb-u-title");
+    panel.setAttribute("aria-describedby", "nb-u-sub");
     panel.innerHTML =
-      '<div class="nb-u-card"><div class="nb-u-badge">' + ICONS.download + "</div>" +
-      '<div class="nb-u-title">Update available</div>' +
-      '<div class="nb-u-sub"></div>' +
-      '<div class="nb-u-error" hidden></div>' +
-      '<div class="nb-u-bar"></div>' +
+      '<div class="nb-u-card" tabindex="-1"><div class="nb-u-badge">' + ICONS.download + "</div>" +
+      '<div class="nb-u-title" id="nb-u-title">Update available</div>' +
+      '<div class="nb-u-sub" id="nb-u-sub" role="status"></div>' +
+      '<div class="nb-u-error" role="alert" hidden></div>' +
+      '<div class="nb-notes nb-u-notes" role="region" aria-label="Release notes" tabindex="0" hidden></div>' +
+      '<div class="nb-u-bar" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100"><i></i></div>' +
+      '<div class="nb-u-percent" aria-hidden="true"></div>' +
       '<div class="nb-u-row">' +
       '<button class="nb-u-later nb-gbtn" type="button">Later</button>' +
       '<button class="nb-u-now nb-gbtn nb-primary" type="button">Update now</button></div></div>';
@@ -1987,34 +2739,82 @@
     var errorBox = panel.querySelector(".nb-u-error");
     var updateButton = panel.querySelector(".nb-u-now");
     var laterButton = panel.querySelector(".nb-u-later");
+    var card = panel.querySelector(".nb-u-card");
+    var notesBox = panel.querySelector(".nb-u-notes");
+    var bar = panel.querySelector(".nb-u-bar");
+    var percentText = panel.querySelector(".nb-u-percent");
+    var focusKeeper = createFocusKeeper(panel);
     var isTest = false;
+
+    function isOpen() {
+      return panel.classList.contains("open");
+    }
+
+    function open() {
+      if (!isOpen()) {
+        focusKeeper.remember();
+        panel.classList.add("open");
+        syncInert();
+      }
+      // The card rather than a button, so a key meant for the chat cannot answer the prompt.
+      card.focus({ preventScroll: true });
+    }
+
+    function close() {
+      panel.classList.remove("open");
+      syncInert();
+      focusKeeper.restore();
+    }
 
     function setBusy(isBusy) {
       panel.classList.toggle("busy", isBusy);
       updateButton.disabled = isBusy;
-      laterButton.disabled = isBusy;
+      // A download can take long, so the prompt can always be put away.
+      laterButton.textContent = isBusy ? "Hide" : "Later";
+    }
+
+    // Until the first figure arrives, the bar only shows that something is happening.
+    function setProgress(percent) {
+      var isKnown = percent !== null;
+      percent = Math.min(100, Math.max(0, Math.round(percent || 0)));
+      bar.classList.toggle("nb-known", isKnown);
+      bar.style.setProperty("--done", percent + "%");
+      if (isKnown) bar.setAttribute("aria-valuenow", percent);
+      else bar.removeAttribute("aria-valuenow");
+      percentText.textContent = isKnown ? percent + "%" : "";
     }
 
     function show(text, errorText, buttonLabel) {
       setBusy(false);
+      setProgress(null);
       message.textContent = text;
       errorBox.textContent = errorText;
       errorBox.hidden = !errorText;
       updateButton.textContent = buttonLabel;
-      panel.classList.add("open");
+      open();
     }
 
-    laterButton.addEventListener("click", function () {
-      panel.classList.remove("open");
+    function postpone() {
+      close();
       // A test prompt has no real update behind it, so nothing is sent.
       if (!isTest) send("update:no");
-    });
+    }
+
+    // Hiding leaves the download running.
+    function dismiss() {
+      if (panel.classList.contains("busy")) close();
+      else postpone();
+    }
+
+    laterButton.addEventListener("click", dismiss);
     updateButton.addEventListener("click", function () {
       setBusy(true);
+      // A disabled button loses the focus.
+      card.focus({ preventScroll: true });
       errorBox.hidden = true;
       if (isTest) {
         message.textContent = "Test only. Nothing was downloaded.";
-        setTimeout(function () { panel.classList.remove("open"); }, 1200);
+        setTimeout(close, 1200);
         return;
       }
       message.textContent = "Downloading the new version. Nebula restarts when it is ready.";
@@ -2022,9 +2822,22 @@
     });
 
     return {
+      isOpen: isOpen,
+      onKey: function (event) {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        if (!event.repeat) dismiss();
+      },
       offer: function (info) {
         isTest = !!info.test;
-        show("Nebula " + info.version + " is ready. You have " + info.current + ". Update now, or later.", "", "Update now");
+        var isKnown = foundUpdate && plainVersion(foundUpdate.version) === plainVersion(info.version);
+        notesBox.textContent = info.notes || (isKnown && foundUpdate.notes) || "";
+        notesBox.hidden = !notesBox.textContent;
+        if (!isTest) showUpdateStatus({ state: "found", version: info.version, notes: notesBox.textContent });
+        show("Nebula " + plainVersion(info.version) + " is ready. You have " + info.current + ". Update now, or later.", "", "Update now");
+      },
+      progress: function (percent) {
+        if (panel.classList.contains("busy")) setProgress(percent);
       },
       fail: function (errorText) {
         show("The update did not install. You can try again later.", errorText, "Try again");
@@ -2038,6 +2851,7 @@
   }
 
   window.__nebulaUpdate = function (info) { getUpdatePrompt().offer(info); };
+  window.__nebulaUpdateProgress = function (percent) { getUpdatePrompt().progress(percent); };
   window.__nebulaUpdateError = function (errorText) { getUpdatePrompt().fail(errorText); };
 
   // ---------------------------------------------------------------- title bar
@@ -2063,7 +2877,9 @@
     document.body.appendChild(bar);
 
     var maximizeButton = bar.querySelector('[data-act="maximize"]');
-    window.__nebulaMaximized = function (isMaximized) {
+    window.__nebulaMaximized = function (isNowMaximized) {
+      isMaximized = isNowMaximized;
+      syncEdges();
       maximizeButton.innerHTML = isMaximized ? ICONS.restore : ICONS.maximize;
       maximizeButton.title = isMaximized ? "Restore" : "Maximize";
       maximizeButton.setAttribute("aria-label", maximizeButton.title);
@@ -2088,6 +2904,7 @@
     settings = readSettings(prefs);
     isPreviewingTheme = false;
     rootElement.classList.toggle("nb-glass", settings.glass);
+    restartDrift();
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
     applyBlur();
@@ -2098,6 +2915,7 @@
     syncToggles();
     placeRows.forEach(function (row) { row.sync(); });
     syncProfileTimer();
+    syncEdges();
     updateSlowdown();
   };
 
@@ -2160,6 +2978,7 @@
     buildAmbientLayer();
     buildWall();
     var titlebar = buildTitlebar();
+    buildEdges(titlebar);
     buildMenu(titlebar.querySelector(".nb-settings"));
     buildAccounts(titlebar.querySelector(".nb-account"));
     buildCursor();
@@ -2167,6 +2986,7 @@
     applyHomeColor(settings.homeId);
     wirePopoverDismissal();
     followPointerOnGlassButtons();
+    watchInput();
 
     retheme(true);
     watchDiscordStyles();
@@ -2183,12 +3003,11 @@
     else window.addEventListener("load", reportReady, { once: true });
 
     document.addEventListener("visibilitychange", updateSlowdown);
-    // F12 splits the window into two clients.
-    document.addEventListener("keydown", function (event) {
-      if (event.key !== "F12") return;
-      event.preventDefault();
-      if (!event.repeat) send("split");
-    }, true);
+    document.addEventListener("fullscreenchange", reportFullscreen);
+    window.addEventListener("focus", function (event) {
+      if (event.target === window) send("focus");
+    });
+    if (document.hasFocus()) send("focus");
 
     // Extension point for optional scripts, such as the dev menu.
     document.dispatchEvent(new CustomEvent("nebula:ready", {

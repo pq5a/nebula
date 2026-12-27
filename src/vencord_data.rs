@@ -3,7 +3,14 @@
 //! Vencord keeps those in the browser profile, which can lose them: signing out clears it, and
 //! the newest changes may not be written yet when an update restarts Nebula.
 
-use std::{fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    thread,
+    time::Duration,
+};
 
 use serde_json::Value;
 
@@ -12,6 +19,93 @@ use crate::userdata;
 const FILE_NAME: &str = "vencord-data.json";
 const SCRIPT: &str = include_str!("vencord_data.js");
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// A disk that hangs must not keep Nebula from closing.
+const FLUSH_LIMIT: Duration = Duration::from_secs(5);
+
+/// The newest copy of each profile that is still to be written.
+#[derive(Default)]
+struct Queue {
+    waiting: BTreeMap<PathBuf, String>,
+    is_writing: bool,
+    is_closed: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_forever(&self) {
+        loop {
+            let (profile_dir, text) = {
+                let mut queue = self
+                    .changed
+                    .wait_while(self.lock(), |queue| queue.waiting.is_empty())
+                    .unwrap_or_else(|e| e.into_inner());
+                let Some(next) = queue.waiting.pop_first() else {
+                    continue;
+                };
+                queue.is_writing = true;
+                next
+            };
+            if let Err(e) = save(&profile_dir, &text) {
+                eprintln!("could not save Vencord's data: {e}");
+            }
+            self.lock().is_writing = false;
+            self.changed.notify_all();
+        }
+    }
+}
+
+/// Saves copies on one thread of its own, as checking and writing megabytes takes a while.
+pub struct Writer(Arc<Shared>);
+
+impl Writer {
+    pub fn start() -> Self {
+        let shared = Arc::new(Shared::default());
+        let worker = shared.clone();
+        thread::spawn(move || worker.write_forever());
+        Self(shared)
+    }
+
+    /// Replaces a copy of the same profile that is still waiting.
+    pub fn save(&self, profile_dir: PathBuf, text: String) {
+        let mut queue = self.0.lock();
+        if !queue.is_closed {
+            queue.waiting.insert(profile_dir, text);
+            self.0.changed.notify_all();
+        }
+    }
+
+    /// Returns once everything handed over so far is on the disk.
+    pub fn flush(&self) {
+        let _ = self
+            .0
+            .changed
+            .wait_timeout_while(self.0.lock(), FLUSH_LIMIT, |queue| {
+                queue.is_writing || !queue.waiting.is_empty()
+            });
+    }
+
+    /// Drops what is waiting and refuses anything new. Nothing is written after this returns.
+    pub fn close(&self) {
+        let mut queue = self.0.lock();
+        queue.is_closed = true;
+        queue.waiting.clear();
+        drop(
+            self.0
+                .changed
+                .wait_while(queue, |queue| queue.is_writing)
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+    }
+}
 
 /// Whether `text` is a copy the page script made, with settings Vencord can read.
 fn is_valid(text: &str) -> bool {
@@ -30,7 +124,7 @@ fn is_valid(text: &str) -> bool {
 }
 
 /// Saves the copy for the client whose browser profile is in `profile_dir`.
-pub fn save(profile_dir: &Path, text: &str) -> io::Result<()> {
+fn save(profile_dir: &Path, text: &str) -> io::Result<()> {
     if !is_valid(text) {
         return Err(io::Error::other("the page sent something else"));
     }
@@ -81,6 +175,39 @@ mod tests {
         remove(&dir).unwrap();
         remove(&dir).unwrap();
         assert!(script(&dir).starts_with("window.__nebulaVencordSaved = null;"));
+    }
+
+    fn copy(stamp: usize) -> String {
+        COPY.replacen('5', &stamp.to_string(), 1)
+    }
+
+    #[test]
+    fn the_writer_keeps_the_newest_copy_of_each_profile() {
+        let (left, right) = (scratch("writer-left"), scratch("writer-right"));
+        let writer = Writer::start();
+        for stamp in 1..=50 {
+            writer.save(left.clone(), copy(stamp));
+        }
+        writer.save(right.clone(), copy(7));
+        writer.flush();
+        let read = |dir: &Path| fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert_eq!(read(&left), copy(50));
+        assert_eq!(read(&right), copy(7));
+    }
+
+    #[test]
+    fn nothing_is_written_after_closing() {
+        let dir = scratch("writer-closed");
+        let writer = Writer::start();
+        for stamp in 1..=20 {
+            writer.save(dir.clone(), copy(stamp));
+        }
+        writer.close();
+        remove(&dir).unwrap();
+        writer.save(dir.clone(), copy(21));
+        writer.flush();
+        thread::sleep(Duration::from_millis(50));
+        assert!(!dir.join(FILE_NAME).exists());
     }
 
     #[test]

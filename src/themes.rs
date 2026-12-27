@@ -5,7 +5,7 @@ use wry::RGBA;
 
 use crate::userdata;
 
-const THEMES: [(&str, RGBA); 8] = [
+const THEMES: [(&str, RGBA); 12] = [
     ("nebula", (0x0d, 0x0a, 0x1f, 255)),
     ("midnight", (0x05, 0x08, 0x0f, 255)),
     ("ember", (0x14, 0x0a, 0x08, 255)),
@@ -14,6 +14,10 @@ const THEMES: [(&str, RGBA); 8] = [
     ("forest", (0x09, 0x12, 0x0a, 255)),
     ("solar", (0x15, 0x11, 0x0a, 255)),
     ("graphite", (0x0b, 0x0c, 0x0f, 255)),
+    ("eclipse", (0x00, 0x00, 0x00, 255)),
+    ("crimson", (0x12, 0x06, 0x0a, 255)),
+    ("orchid", (0x13, 0x07, 0x17, 255)),
+    ("mocha", (0x14, 0x10, 0x0d, 255)),
 ];
 
 const CUSTOM: &str = "custom";
@@ -113,6 +117,22 @@ mod tests {
         assert_eq!(known_theme("custom"), None);
         assert_eq!(known_theme("../evil"), None);
         assert_eq!(known_theme("nebula\";alert(1)//"), None);
+    }
+
+    /// The page draws the themes from its own list, which has to name the same ones.
+    #[test]
+    fn the_page_has_every_theme_with_the_same_background() {
+        let page = include_str!("chrome.js");
+        for (id, (r, g, b, _)) in THEMES {
+            let line = page
+                .lines()
+                .find(|line| line.contains(&format!("{{ id: \"{id}\", name:")))
+                .unwrap_or_else(|| panic!("chrome.js has no theme {id}"));
+            assert!(
+                line.contains(&format!("bg: \"#{r:02x}{g:02x}{b:02x}\"")),
+                "{line}"
+            );
+        }
     }
 
     #[test]

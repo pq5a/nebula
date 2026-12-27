@@ -2,24 +2,32 @@
 
 use std::{fs, io, path::Path};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{WebContext, WebView, WebViewBuilder, RGBA};
 
 use crate::{
     app::AppEvent,
-    flavor,
+    flavor, links,
     lookup::{self, Avatar},
-    pane, places, prefs, userdata,
+    message, pane, places, prefs, userdata,
 };
 
 const HTML: &str = include_str!("dock.html");
 /// Older versions gave the dock a browser of its own, with its profile here.
 const OLD_PROFILE_DIR: &str = "dock";
-const CARDS: [&str; 4] = ["time", "weather", "discord", "lookup"];
+const CARDS: [&str; 6] = ["time", "weather", "discord", "lookup", "notes", "timer"];
+/// Cards that stay off until the user switches them on.
+const OPT_IN: [&str; 2] = ["notes", "timer"];
 pub const HIDDEN_KEY: &str = "dock-hidden";
 pub const WEATHER_CARD: &str = "weather";
 const MAX_NAME_CHARS: usize = 200;
+pub const NOTES_KEY: &str = "dock-notes";
+pub const TIMER_KEY: &str = "dock-timer";
+const MAX_NOTES_CHARS: usize = 4000;
+const MAX_TIMER_MS: u64 = 24 * 60 * 60 * 1000;
+/// Far beyond any real clock, and still exact as a JavaScript number.
+const MAX_END_MS: u64 = 100_000_000_000_000;
 
 /// Logical pixels.
 pub const WIDTH: f64 = 320.0;
@@ -56,18 +64,107 @@ pub fn parse_order(text: &str) -> Option<Vec<&'static str>> {
     Some(order)
 }
 
-/// Reads the switched-off cards. An empty list shows every card.
+/// Splits a list like `time,+notes` into the switched-off cards and the opt-in cards switched on.
+fn split_hidden(text: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
+    let (on, off): (Vec<&str>, Vec<&str>) = text
+        .trim()
+        .split(',')
+        .filter(|_| !text.trim().is_empty())
+        .partition(|part| part.starts_with('+'));
+    let cards = |parts: Vec<&str>| {
+        if parts.is_empty() {
+            Some(Vec::new())
+        } else {
+            parse_cards(&parts.join(","))
+        }
+    };
+    let on = cards(on.iter().map(|part| &part[1..]).collect())?;
+    on.iter().all(|card| OPT_IN.contains(card)).then_some(())?;
+    Some((cards(off)?, on))
+}
+
+/// Reads the switched-off cards, as the settings menu sends them or as they are saved.
 pub fn parse_hidden(text: &str) -> Option<Vec<&'static str>> {
-    if text.trim().is_empty() {
-        return Some(Vec::new());
+    split_hidden(text).map(|(hidden, _)| hidden)
+}
+
+/// The cards off for a saved value. A list saved before a card existed, or no list at all,
+/// does not switch an opt-in card on.
+fn hidden_from(saved: Option<&str>) -> Vec<&'static str> {
+    let (mut hidden, on) = saved.and_then(split_hidden).unwrap_or_default();
+    for card in OPT_IN {
+        if !on.contains(&card) && !hidden.contains(&card) {
+            hidden.push(card);
+        }
     }
-    parse_cards(text)
+    hidden
+}
+
+/// The saved form names opt-in cards only when they are on, as `+notes`, so that a list
+/// which leaves them off reads the same as one from an older version.
+fn stored_hidden(hidden: &[&str]) -> String {
+    let off = hidden
+        .iter()
+        .filter(|card| !OPT_IN.contains(card))
+        .map(|card| (*card).to_owned());
+    let on = OPT_IN
+        .iter()
+        .filter(|card| !hidden.contains(card))
+        .map(|card| format!("+{card}"));
+    off.chain(on).collect::<Vec<_>>().join(",")
 }
 
 pub fn hidden(data_dir: &Path) -> Vec<&'static str> {
-    userdata::get(data_dir, HIDDEN_KEY)
-        .and_then(|text| parse_hidden(&text))
-        .unwrap_or_default()
+    hidden_from(userdata::get(data_dir, HIDDEN_KEY).as_deref())
+}
+
+/// Saves the switched-off cards chosen in the settings menu.
+pub fn save_hidden(data_dir: &Path, hidden: &[&str]) -> io::Result<()> {
+    userdata::set(data_dir, HIDDEN_KEY, &stored_hidden(hidden))
+}
+
+/// Checks the notes as a JSON string and returns them in the one-line form that is saved.
+pub fn parse_notes(text: &str) -> Option<String> {
+    // No character takes more than six bytes of JSON, so longer input is not worth reading.
+    if text.len() > MAX_NOTES_CHARS * 6 + 2 {
+        return None;
+    }
+    let notes: String = serde_json::from_str(text).ok()?;
+    (notes.chars().count() <= MAX_NOTES_CHARS).then(|| Value::from(notes).to_string())
+}
+
+/// Checks the timer's state and keeps only the fields its mode uses.
+pub fn parse_timer(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let number = |key: &str, max: u64| value.get(key)?.as_u64().filter(|n| *n <= max);
+    let total = number("total", MAX_TIMER_MS).filter(|total| *total >= 1000)?;
+    let state = match value.get("mode")?.as_str()? {
+        mode @ ("set" | "done") => json!({ "mode": mode, "total": total }),
+        "run" => json!({ "mode": "run", "total": total, "end": number("end", MAX_END_MS)? }),
+        "pause" => json!({ "mode": "pause", "total": total, "left": number("left", total)? }),
+        _ => return None,
+    };
+    Some(state.to_string())
+}
+
+/// The saved notes and timer, for the page to start from.
+fn cards_startup(data_dir: &Path) -> String {
+    let saved = |key, parse: fn(&str) -> Option<String>| {
+        userdata::get(data_dir, key)
+            .and_then(|text| parse(&text))
+            .unwrap_or_else(|| "null".to_owned())
+    };
+    format!(
+        "\nwindow.__nebulaNotes = {};\nwindow.__nebulaTimer = {};",
+        saved(NOTES_KEY, parse_notes),
+        saved(TIMER_KEY, parse_timer),
+    )
+}
+
+fn save_card(data_dir: &Path, key: &str, value: &str) {
+    if let Err(e) = userdata::set(data_dir, key, value) {
+        eprintln!("could not save {key}: {e}");
+    }
 }
 
 /// Removes the browser profile older versions kept for the dock. It only held a cache.
@@ -122,7 +219,7 @@ impl Dock {
             Value::from(saved_order(data_dir)),
             Value::from(hidden(data_dir)),
             clock_json(data_dir),
-        );
+        ) + &cards_startup(data_dir);
         let save_dir = data_dir.to_path_buf();
         let builder = WebViewBuilder::with_web_context(&mut context)
             .with_html(pane::html_with_startup(HTML, &startup))
@@ -131,10 +228,24 @@ impl Dock {
             .with_devtools(flavor::HAS_DEVTOOLS)
             // Typing belongs to Discord, so opening the dock must not take the keyboard.
             .with_focused(false)
+            // A link or file dropped on the dock must not replace it.
+            .with_navigation_handler(|url| links::is_built_in(&url))
+            .with_new_window_req_handler(|url| {
+                links::open_in_browser(&url);
+                false
+            })
             .with_ipc_handler(move |request| {
                 let body = request.body().as_str();
                 if body == "dock:ready" {
                     let _ = proxy.send_event(AppEvent::DockReady);
+                } else if body == "dock:focus" {
+                    let _ = proxy.send_event(AppEvent::DockFocused);
+                } else if body == "fullscreen:toggle" {
+                    let _ = proxy.send_event(AppEvent::DockFullscreen);
+                } else if let Some(edge) =
+                    body.strip_prefix("resize:").and_then(message::parse_edge)
+                {
+                    let _ = proxy.send_event(AppEvent::DockResize(edge));
                 } else if let Some(id) = body.strip_prefix("lookup:") {
                     if lookup::parse_id(id).is_some() {
                         let _ = proxy.send_event(AppEvent::Lookup(id.to_owned()));
@@ -147,6 +258,10 @@ impl Dock {
                     if let Err(e) = userdata::set(&save_dir, "dock-order", &order.join(",")) {
                         eprintln!("could not save the dock order: {e}");
                     }
+                } else if let Some(notes) = body.strip_prefix("notes-set:").and_then(parse_notes) {
+                    save_card(&save_dir, NOTES_KEY, &notes);
+                } else if let Some(timer) = body.strip_prefix("timer-set:").and_then(parse_timer) {
+                    save_card(&save_dir, TIMER_KEY, &timer);
                 }
             });
         let view = pane::with_browser_args(builder).build_as_child(window)?;
@@ -171,13 +286,21 @@ mod tests {
     #[test]
     fn card_order_keeps_new_cards_and_refuses_bad_ones() {
         assert_eq!(
-            parse_order("weather,lookup,time,discord\n"),
-            Some(vec!["weather", "lookup", "time", "discord"])
+            parse_order("weather,lookup,timer,time,notes,discord\n"),
+            Some(vec![
+                "weather", "lookup", "timer", "time", "notes", "discord"
+            ])
         );
         // Saved before the lookup card existed.
         assert_eq!(
             parse_order("weather,time,discord"),
-            Some(vec!["weather", "time", "discord", "lookup"])
+            Some(vec![
+                "weather", "time", "discord", "lookup", "notes", "timer"
+            ])
+        );
+        assert_eq!(
+            parse_order("time").map(|cards| cards.len()),
+            Some(CARDS.len())
         );
         assert_eq!(parse_order("time,time,discord"), None);
         assert_eq!(parse_order("time,weather,discord,x"), None);
@@ -190,10 +313,98 @@ mod tests {
         assert_eq!(parse_hidden(""), Some(vec![]));
         assert_eq!(parse_hidden("time,lookup"), Some(vec!["time", "lookup"]));
         assert_eq!(
-            parse_hidden("time,weather,discord,lookup").map(|cards| cards.len()),
+            parse_hidden("time,weather,discord,lookup,notes,timer").map(|cards| cards.len()),
             Some(CARDS.len())
         );
         assert_eq!(parse_hidden("time,evil"), None);
+        assert_eq!(parse_hidden("time,+notes"), Some(vec!["time"]));
+        assert_eq!(parse_hidden("+time"), None);
+        assert_eq!(parse_hidden("+notes,+notes"), None);
+        assert_eq!(parse_hidden("+"), None);
+    }
+
+    #[test]
+    fn new_cards_stay_off_until_switched_on() {
+        // Nothing saved, a list from an older version, and a damaged one.
+        assert_eq!(hidden_from(None), ["notes", "timer"]);
+        assert_eq!(hidden_from(Some("")), ["notes", "timer"]);
+        assert_eq!(
+            hidden_from(Some("time,lookup")),
+            ["time", "lookup", "notes", "timer"]
+        );
+        assert_eq!(hidden_from(Some("evil")), ["notes", "timer"]);
+
+        for hidden in [
+            &[][..],
+            &["notes", "timer"],
+            &["time", "timer"],
+            &["weather", "notes"],
+        ] {
+            let mut read = hidden_from(Some(&stored_hidden(hidden)));
+            read.sort_unstable();
+            let mut wanted = hidden.to_vec();
+            wanted.sort_unstable();
+            assert_eq!(read, wanted);
+        }
+        // Older versions can still read a list that leaves the new cards off.
+        assert_eq!(stored_hidden(&["time", "notes", "timer"]), "time");
+    }
+
+    #[test]
+    fn saved_cards_survive_the_settings_file() {
+        let dir = std::env::temp_dir().join(format!("nebula-dock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(hidden(&dir), ["notes", "timer"]);
+        save_hidden(&dir, &["weather"]).unwrap();
+        assert_eq!(hidden(&dir), ["weather"]);
+
+        let typed = "a=b\r\n  second line \u{2028} \"</script>\" 🌙 ";
+        let sent = Value::from(typed).to_string();
+        save_card(&dir, NOTES_KEY, &parse_notes(&sent).unwrap());
+        let read: String = serde_json::from_str(&userdata::get(&dir, NOTES_KEY).unwrap()).unwrap();
+        assert_eq!(read, typed);
+        assert!(cards_startup(&dir).contains("window.__nebulaTimer = null;"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn notes_are_a_short_string() {
+        let json = |text: String| Value::from(text).to_string();
+        assert_eq!(parse_notes("\"\""), Some("\"\"".to_owned()));
+        assert!(parse_notes(&json("é".repeat(MAX_NOTES_CHARS))).is_some());
+        assert!(parse_notes(&json("\u{1}".repeat(MAX_NOTES_CHARS))).is_some());
+        assert_eq!(parse_notes(&json("a".repeat(MAX_NOTES_CHARS + 1))), None);
+        assert_eq!(parse_notes("5"), None);
+        assert_eq!(parse_notes("{\"a\":1}"), None);
+        assert_eq!(parse_notes("plain"), None);
+    }
+
+    #[test]
+    fn timer_state_is_checked() {
+        for ok in [
+            r#"{"mode":"set","total":60000}"#,
+            r#"{"mode":"done","total":60000}"#,
+            r#"{"end":1800000000000,"mode":"run","total":60000}"#,
+            r#"{"left":1500,"mode":"pause","total":60000}"#,
+        ] {
+            assert_eq!(parse_timer(ok).as_deref(), Some(ok));
+        }
+        assert_eq!(
+            parse_timer(r#"{"mode":"set","total":60000,"x":"y"}"#).as_deref(),
+            Some(r#"{"mode":"set","total":60000}"#)
+        );
+        for bad in [
+            r#"{"mode":"set","total":0}"#,
+            r#"{"mode":"set","total":86400001}"#,
+            r#"{"mode":"set","total":1.5e4}"#,
+            r#"{"mode":"run","total":60000}"#,
+            r#"{"mode":"run","total":60000,"end":-1}"#,
+            r#"{"mode":"pause","total":60000,"left":60001}"#,
+            r#"{"mode":"go","total":60000}"#,
+            "null",
+        ] {
+            assert_eq!(parse_timer(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -204,5 +415,94 @@ mod tests {
         assert_eq!(clean_profile(r#"{"avatar":"x"}"#), None);
         assert_eq!(clean_profile(r#"["kil"]"#), None);
         assert_eq!(clean_profile("not json"), None);
+    }
+
+    #[test]
+    fn card_lists_with_stray_separators_are_refused() {
+        for text in ["time,", ",time", "time,,weather", "time, weather", "Time"] {
+            assert_eq!(parse_order(text), None, "{text}");
+            assert_eq!(parse_hidden(text), None, "{text}");
+        }
+        assert_eq!(parse_hidden(" \n"), Some(vec![]));
+        assert_eq!(parse_hidden("+notes,+timer"), Some(vec![]));
+        assert_eq!(hidden_from(Some("+notes")), ["timer"]);
+        assert_eq!(hidden_from(Some("+timer,weather")), ["weather", "notes"]);
+    }
+
+    #[test]
+    fn an_older_or_damaged_order_still_names_every_card() {
+        let dir = std::env::temp_dir().join(format!("nebula-dock-order-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(saved_order(&dir), CARDS);
+        userdata::set(&dir, "dock-order", "discord,weather,time,lookup").unwrap();
+        assert_eq!(
+            saved_order(&dir),
+            ["discord", "weather", "time", "lookup", "notes", "timer"]
+        );
+        userdata::set(&dir, "dock-order", "discord,discord").unwrap();
+        assert_eq!(saved_order(&dir), CARDS);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn timer_limits_are_inclusive_and_types_are_strict() {
+        for ok in [
+            r#"{"mode":"set","total":1000}"#,
+            r#"{"mode":"set","total":86400000}"#,
+            r#"{"left":0,"mode":"pause","total":60000}"#,
+            r#"{"left":60000,"mode":"pause","total":60000}"#,
+            r#"{"end":100000000000000,"mode":"run","total":60000}"#,
+        ] {
+            assert_eq!(parse_timer(ok).as_deref(), Some(ok));
+        }
+        for bad in [
+            r#"{"mode":"set","total":999}"#,
+            r#"{"mode":"set","total":"60000"}"#,
+            r#"{"mode":"set","total":-60000}"#,
+            r#"{"mode":"set","total":18446744073709551616}"#,
+            r#"{"mode":"run","total":60000,"end":100000000000001}"#,
+            r#"{"mode":"pause","total":60000}"#,
+            r#"{"total":60000}"#,
+            r#"{"mode":1,"total":60000}"#,
+            r#"[{"mode":"set","total":60000}]"#,
+            r#"{"mode":"set","total":60000"#,
+            "",
+        ] {
+            assert_eq!(parse_timer(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn broken_notes_are_refused() {
+        for bad in [
+            "",
+            "null",
+            "\"open",
+            "\"a\" \"b\"",
+            r#"["a"]"#,
+            r#""\ud800""#,
+        ] {
+            assert_eq!(parse_notes(bad), None, "{bad}");
+        }
+        // Counted as characters, not bytes or UTF-16 units.
+        let moons = Value::from("\u{1f319}".repeat(MAX_NOTES_CHARS)).to_string();
+        assert!(parse_notes(&moons).is_some());
+        let spaces = " ".repeat(MAX_NOTES_CHARS * 6 + 1);
+        assert_eq!(parse_notes(&format!("\"\"{spaces}")), None);
+    }
+
+    #[test]
+    fn saved_cards_cannot_break_out_of_the_page() {
+        let dir = std::env::temp_dir().join(format!("nebula-dock-page-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        userdata::set(&dir, NOTES_KEY, r#""</script><b>""#).unwrap();
+        userdata::set(&dir, TIMER_KEY, r#"{"mode":"set","total":1}"#).unwrap();
+        let startup = cards_startup(&dir);
+        assert!(startup.contains("window.__nebulaTimer = null;"));
+        let page = pane::html_with_startup("<head>", &startup);
+        assert_eq!(page.matches("</script>").count(), 1, "{page}");
+        userdata::set(&dir, NOTES_KEY, "alert(1)").unwrap();
+        assert!(cards_startup(&dir).contains("window.__nebulaNotes = null;"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
