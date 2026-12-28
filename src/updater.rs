@@ -345,11 +345,13 @@ fn remove_leftover_beside(running: &Path) {
 }
 
 /// Starts the thread that does every check and download, one at a time and in the order they
-/// were asked for. Its first job is the check at launch.
-pub fn start(data_dir: PathBuf, proxy: EventLoopProxy<AppEvent>) -> Sender<Job> {
+/// were asked for. `checks_now` makes its first job a check, which only one window has to do.
+pub fn start(data_dir: PathBuf, proxy: EventLoopProxy<AppEvent>, checks_now: bool) -> Sender<Job> {
     let (jobs, queue) = mpsc::channel();
     if IS_ENABLED {
-        let _ = jobs.send(Job::Check { view: None });
+        if checks_now {
+            let _ = jobs.send(Job::Check { view: None });
+        }
         thread::spawn(move || run(queue, &data_dir, &proxy));
     }
     jobs

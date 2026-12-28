@@ -19,6 +19,7 @@ use crate::{
 };
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
+const STREAMS_SCRIPT: &str = include_str!("streams.js");
 const CHROME_STYLE: &str = include_str!("chrome.css");
 const OFFLINE_HTML: &str = include_str!("offline.html");
 pub const DISCORD_URL: &str = "https://discord.com/app";
@@ -134,11 +135,14 @@ pub fn html_with_startup(html: &str, script: &str) -> String {
 
 /// The scripts a Discord pane runs before the page loads. `profile_dir` holds its browser profile.
 pub fn page_scripts(data_dir: &Path, profile_dir: &Path, dock_on: bool) -> Vec<String> {
-    let mut scripts = vec![format!(
-        "window.__nebulaPrefs = {};\nwindow.__nebulaStyle = {};",
-        prefs::page_settings(data_dir, dock_on),
-        Value::from(CHROME_STYLE),
-    )];
+    let mut scripts = vec![
+        format!(
+            "window.__nebulaPrefs = {};\nwindow.__nebulaStyle = {};",
+            prefs::page_settings(data_dir, dock_on),
+            Value::from(CHROME_STYLE),
+        ),
+        STREAMS_SCRIPT.to_owned(),
+    ];
     // Added before the main script so it can listen for `nebula:ready`.
     scripts.extend(flavor::extra_script());
     scripts.push(CHROME_SCRIPT.to_owned());

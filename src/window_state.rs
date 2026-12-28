@@ -19,6 +19,8 @@ const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(640.0, 480.0);
 const TITLE_HEIGHT: i32 = 32;
 const REACHABLE_WIDTH: i32 = 120;
 const REACHABLE_HEIGHT: i32 = 16;
+/// How far each extra window is from the one before.
+const CASCADE_STEP: i32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
@@ -130,8 +132,24 @@ fn monitors(event_loop: &EventLoop<AppEvent>) -> Vec<Area> {
         .collect()
 }
 
-pub fn load(data_dir: &Path, event_loop: &EventLoop<AppEvent>) -> Option<WindowState> {
-    let state = WindowState::parse(&userdata::get(data_dir, KEY)?)?;
+/// Moves extra window `number` down and right of the saved place, so it does not hide the others.
+fn cascaded(state: WindowState, number: i32) -> WindowState {
+    if number == 0 {
+        return state;
+    }
+    WindowState {
+        area: Area {
+            x: state.area.x + number * CASCADE_STEP,
+            y: state.area.y + number * CASCADE_STEP,
+            ..state.area
+        },
+        is_maximized: false,
+    }
+}
+
+/// `number` is zero for the first window.
+pub fn load(data_dir: &Path, event_loop: &EventLoop<AppEvent>, number: i32) -> Option<WindowState> {
+    let state = cascaded(WindowState::parse(&userdata::get(data_dir, KEY)?)?, number);
     Some(WindowState {
         area: reachable(state.area, &monitors(event_loop)),
         ..state
@@ -261,6 +279,18 @@ mod tests {
     use super::*;
 
     const MAIN: Area = area(0, 0, 1920, 1080);
+
+    #[test]
+    fn extra_windows_do_not_cover_the_first() {
+        let saved = WindowState {
+            area: area(100, 50, 1280, 800),
+            is_maximized: true,
+        };
+        assert_eq!(cascaded(saved, 0), saved);
+        let second = cascaded(saved, 2);
+        assert_eq!(second.area, area(180, 130, 1280, 800));
+        assert!(!second.is_maximized);
+    }
 
     const fn area(x: i32, y: i32, width: i32, height: i32) -> Area {
         Area {

@@ -130,6 +130,7 @@ fn save(profile_dir: &Path, text: &str) -> io::Result<()> {
     }
     fs::create_dir_all(profile_dir)?;
     let file = profile_dir.join(FILE_NAME);
+    let _lock = userdata::lock(&file)?;
     userdata::replace_file(&file, &file.with_extension("tmp"), text.as_bytes())
 }
 

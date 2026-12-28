@@ -1553,6 +1553,19 @@
     });
     document.addEventListener("visibilitychange", tick);
 
+    // Another Nebula window saved these, so they are shown but not saved again.
+    window.__nebulaCards = function (notes, nextTimer) {
+      // What is being typed here is about to be saved, and is newer.
+      if (notesElement.value === savedNotes && typeof notes === "string" && notes !== savedNotes) {
+        notesElement.value = notes;
+        savedNotes = notesElement.value;
+      }
+      if (nextTimer) {
+        timer = nextTimer;
+        tick();
+      }
+    };
+
 
     // ------------------------------------------------------------ custom cursor
 

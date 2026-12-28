@@ -26,7 +26,9 @@ use crate::{
     message::{PageMessage, WindowCommand},
     pane,
     places::{self, Place},
-    prefs, setup, startup, themes,
+    prefs, setup,
+    siblings::{self, News},
+    startup, themes,
     tray::{self, Tray},
     updater::{self, Offer},
     userdata, vencord, vencord_data,
@@ -93,7 +95,10 @@ pub enum AppEvent {
     },
     /// Chosen from the icon beside the clock.
     ShowWindow,
+    NewWindow,
     Quit,
+    /// Another Nebula window did something this one has to know.
+    News(News),
     /// Nebula was started again while it runs.
     SecondStart,
     /// Explorer started again without Nebula's icon.
@@ -175,6 +180,8 @@ struct PaneState {
     /// The page to open again, while Nebula shows its own page in its place.
     failed_url: Option<String>,
     unread: u32,
+    /// Whether its page is sending or showing live video.
+    is_streaming: bool,
 }
 
 impl PaneState {
@@ -184,6 +191,7 @@ impl PaneState {
             login: None,
             failed_url: None,
             unread: 0,
+            is_streaming: false,
         }
     }
 
@@ -217,6 +225,9 @@ enum Focused {
 pub struct App {
     pub window: Window,
     pub data_dir: PathBuf,
+    /// Whether another copy was here first. That one has the icon beside the clock and saves its
+    /// place, and this one just closes.
+    is_extra: bool,
     proxy: EventLoopProxy<AppEvent>,
 
     // Views are declared before their contexts so they are dropped first.
@@ -346,6 +357,7 @@ impl App {
         event_loop: &EventLoop<AppEvent>,
         data_dir: PathBuf,
         icon: Option<Icon>,
+        is_extra: bool,
     ) -> Result<Self, String> {
         let proxy = event_loop.create_proxy();
         let background = background_color(&data_dir);
@@ -356,7 +368,14 @@ impl App {
             let data_dir = data_dir.clone();
             thread::spawn(move || pane::page_scripts(&data_dir, &data_dir, dock_on))
         });
-        let window_state = window_state::load(&data_dir, event_loop);
+        let window_state = {
+            let number = if is_extra {
+                instance::window_number()
+            } else {
+                0
+            };
+            window_state::load(&data_dir, event_loop, number)
+        };
         let builder = WindowBuilder::new()
             .with_title(APP_NAME)
             .with_decorations(false)
@@ -371,7 +390,7 @@ impl App {
             window_state.is_some_and(|state| state.is_maximized),
         );
 
-        if prefs::vencord(&data_dir) {
+        if prefs::vencord(&data_dir) && !is_extra {
             vencord::spawn_update(data_dir.clone());
         }
 
@@ -412,7 +431,7 @@ impl App {
         thread::spawn(move || dock::remove_old_profile(&old_profile_dir));
 
         updater::remove_leftover();
-        let update_jobs = updater::start(data_dir.clone(), proxy.clone());
+        let update_jobs = updater::start(data_dir.clone(), proxy.clone(), !is_extra);
         // Setup may be about to put Nebula somewhere else.
         if !is_in_setup {
             startup::refresh_path();
@@ -423,6 +442,7 @@ impl App {
         let saved_accounts = accounts::load(&accounts_file).unwrap_or_default();
         let mut app = Self {
             window,
+            is_extra,
             proxy,
             panes: vec![first_pane],
             contexts: vec![context],
@@ -465,6 +485,7 @@ impl App {
             app.open_dock();
         }
         tray::watch(app.window_handle(), app.proxy.clone());
+        siblings::watch(app.window_handle(), app.proxy.clone());
         app.sync_tray();
         foreground::watch(app.proxy.clone());
         Ok(app)
@@ -533,7 +554,7 @@ impl App {
     }
 
     fn save_window(&mut self) {
-        if self.save_window_at.take().is_none() || self.is_wiped {
+        if self.save_window_at.take().is_none() || self.is_wiped || self.is_extra {
             return;
         }
         if let Some(state) = self.window_state {
@@ -546,6 +567,12 @@ impl App {
 
     /// Hides Nebula if it can be reached from beside the clock, and quits otherwise.
     fn close(&mut self, control_flow: &mut ControlFlow) {
+        // The last window left is the one that stays beside the clock.
+        if self.is_extra && instance::take_over() {
+            self.is_extra = false;
+            instance::listen(self.proxy.clone());
+            self.sync_tray();
+        }
         // Asked again now, as a hidden window without an icon could not be brought back.
         let can_hide = !self.is_in_setup
             && !self.is_wiped
@@ -578,7 +605,7 @@ impl App {
 
     /// The icon beside the clock is only there while closing hides the window.
     fn sync_tray(&mut self) {
-        if !prefs::close_to_tray(&self.data_dir) {
+        if self.is_extra || !prefs::close_to_tray(&self.data_dir) {
             self.tray = None;
         } else if self.tray.as_ref().is_none_or(|tray| !tray.ensure()) {
             // Dropped before the new one is made, as both would use the same place.
@@ -921,6 +948,10 @@ impl App {
         {
             self.show_all_panes();
         }
+        // Nor does it say that its video ended.
+        if let Some(pane) = self.pane_of(view) {
+            self.set_streaming(pane, false);
+        }
     }
 
     fn on_unread(&mut self, view: u64, count: u32) {
@@ -1036,15 +1067,25 @@ impl App {
             }
             AppEvent::ShowWindow => self.show_window(),
             AppEvent::SecondStart => {
-                self.show_window();
-                instance::answer();
+                let must_show = self.is_in_setup || self.is_wiped || !self.window.is_visible();
+                if must_show {
+                    self.show_window();
+                }
+                instance::answer(must_show);
             }
-            AppEvent::Quit => *control_flow = ControlFlow::Exit,
+            AppEvent::NewWindow => self.open_window(),
+            // Said beside the clock, where there is one icon for all windows.
+            AppEvent::Quit => {
+                siblings::tell(News::Quit);
+                *control_flow = ControlFlow::Exit;
+            }
+            AppEvent::News(news) => self.on_news(news, control_flow),
             AppEvent::TaskbarCreated => self.sync_tray(),
             AppEvent::TaskbarButtonCreated => self.draw_badge(),
             AppEvent::ForegroundChanged => self.on_foreground_changed(),
             AppEvent::StillInBackground { switch } => {
-                if !self.is_foreground && switch == self.foreground_switches {
+                let is_streaming = self.states.iter().any(|state| state.is_streaming);
+                if !self.is_foreground && switch == self.foreground_switches && !is_streaming {
                     self.set_low_memory(true);
                 }
             }
@@ -1131,6 +1172,7 @@ impl App {
             PageMessage::Retry => self.retry_page(pane),
             PageMessage::Split => self.split(OPEN_RETRIES),
             PageMessage::Unsplit => self.unsplit(pane),
+            PageMessage::NewWindow => self.open_window(),
             PageMessage::UpdateAnswer(wants_update) => {
                 self.answer_update(pane, wants_update, control_flow);
             }
@@ -1213,6 +1255,7 @@ impl App {
                     self.show_all_panes();
                 }
             }
+            PageMessage::Streaming(is_on) => self.set_streaming(pane, is_on),
             PageMessage::ToggleFullscreen => self.toggle_fullscreen(),
             PageMessage::ClockHours(hours) => {
                 report(
@@ -1275,12 +1318,16 @@ impl App {
                 }
             }
             PageMessage::BackgroundSet(image) => match background::save(data_dir, image) {
-                Ok(()) => self.on_background_changed(),
+                Ok(()) => {
+                    self.on_background_changed();
+                    siblings::tell(News::Background);
+                }
                 Err(e) => self.call_page(pane, "__nebulaBackgroundError", &js_string(&e)),
             },
             PageMessage::BackgroundClear => {
                 report("the background", background::remove(data_dir));
                 self.on_background_changed();
+                siblings::tell(News::Background);
             }
             PageMessage::BackgroundBlur(text) => {
                 if let Some(blur) = background::parse_blur(text) {
@@ -1319,6 +1366,7 @@ impl App {
                         places::save(data_dir, places::WEATHER_KEY, place.as_ref()),
                     );
                     self.use_weather_place(place);
+                    siblings::tell(News::WeatherPlace);
                     self.sync_other_panes(pane);
                 }
             }
@@ -1433,17 +1481,39 @@ impl App {
         if is_foreground {
             self.set_low_memory(false);
         } else {
-            let switch = self.foreground_switches;
-            let proxy = self.proxy.clone();
-            thread::spawn(move || {
-                thread::sleep(LOW_MEMORY_DELAY);
-                let _ = proxy.send_event(AppEvent::StillInBackground { switch });
-            });
+            self.free_memory_later();
         }
         for pane in 0..self.panes.len() {
             self.send_foreground(pane);
         }
         self.send_dock_idle();
+    }
+
+    /// Gives memory back if Nebula is still in the background, and shows no video, by then.
+    fn free_memory_later(&self) {
+        let switch = self.foreground_switches;
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            thread::sleep(LOW_MEMORY_DELAY);
+            let _ = proxy.send_event(AppEvent::StillInBackground { switch });
+        });
+    }
+
+    /// Giving memory back makes the browser drop what live video is about to need again, so that
+    /// waits until the video is over.
+    fn set_streaming(&mut self, pane: usize, is_on: bool) {
+        if self.states[pane].is_streaming == is_on {
+            return;
+        }
+        self.states[pane].is_streaming = is_on;
+        if self.is_foreground {
+            return;
+        }
+        if is_on {
+            self.set_low_memory(false);
+        } else {
+            self.free_memory_later();
+        }
     }
 
     fn set_low_memory(&self, is_low: bool) {
@@ -1590,6 +1660,14 @@ impl App {
             self.zoom_pane(pane);
             self.sync_pane(pane);
         }
+        for news in [
+            News::Settings,
+            News::Background,
+            News::WeatherPlace,
+            News::Cards,
+        ] {
+            siblings::tell(news);
+        }
         let status = match result {
             Ok(()) => json!({ "done": "Imported." }),
             Err(e) => json!({ "error": e }),
@@ -1597,8 +1675,80 @@ impl App {
         self.call_page(pane, "__nebulaData", &status.to_string());
     }
 
+    /// Also reaches the panes of every other window.
     fn sync_other_panes(&self, source: usize) {
+        siblings::tell(News::Settings);
         for pane in (0..self.panes.len()).filter(|pane| *pane != source) {
+            self.sync_pane(pane);
+        }
+    }
+
+    fn open_window(&self) {
+        if self.is_in_setup || self.is_wiped {
+            return;
+        }
+        if let Err(e) = setup::open_window() {
+            updater::show_error(&format!("Nebula could not open another window: {e}"));
+        }
+    }
+
+    /// Takes over what another window saved. Nothing here may tell the others in turn.
+    fn on_news(&mut self, news: News, control_flow: &mut ControlFlow) {
+        if news == News::Quit {
+            *control_flow = ControlFlow::Exit;
+            return;
+        }
+        if self.is_in_setup || self.is_wiped {
+            return;
+        }
+        match news {
+            News::Settings => self.load_settings(),
+            News::Background => self.on_background_changed(),
+            News::WeatherPlace => {
+                self.use_weather_place(places::saved(&self.data_dir, places::WEATHER_KEY));
+            }
+            News::Cards => {
+                if let Some(dock) = &self.dock {
+                    dock.send_cards(&self.data_dir);
+                }
+            }
+            News::Quit => {}
+        }
+    }
+
+    fn load_settings(&mut self) {
+        let zoom = saved_zoom(&self.data_dir);
+        if zoom != self.zoom {
+            self.zoom = zoom;
+            for pane in 0..self.panes.len() {
+                self.zoom_pane(pane);
+            }
+            self.send_spans();
+        }
+        let on_top = prefs::on_top(&self.data_dir);
+        if on_top != self.window.is_always_on_top() {
+            self.set_on_top(on_top);
+        }
+        self.sync_tray();
+        self.sync_badge();
+        match (dock::is_wanted(&self.data_dir), self.dock.is_some()) {
+            (true, false) => self.open_dock(),
+            (false, true) => self.close_dock(),
+            _ => {}
+        }
+        if let Some(dock) = &self.dock {
+            let cursor = js_string(prefs::cursor(&self.data_dir));
+            dock.call("__nebulaSetCursor", &cursor);
+            let hidden = json!(dock::hidden(&self.data_dir));
+            dock.call("__nebulaSetHidden", &hidden.to_string());
+            let clock = dock::clock_json(&self.data_dir);
+            dock.call("__nebulaClock", &clock.to_string());
+        }
+        self.send_dock_units();
+        self.send_dock_blur();
+        self.send_dock_idle();
+        self.sync_weather();
+        for pane in 0..self.panes.len() {
             self.sync_pane(pane);
         }
     }
@@ -1738,6 +1888,8 @@ impl App {
         for pane in 0..self.panes.len() {
             self.sync_pane(pane);
         }
+        siblings::tell(News::Settings);
+        siblings::tell(News::Background);
     }
 
     pub fn close_dock(&mut self) {
@@ -1876,6 +2028,8 @@ impl App {
                     is_open: false,
                 });
                 let number = state.view;
+                // The other windows share this login. Left open, they would save emptied data.
+                siblings::tell(News::Quit);
                 self.call_page(pane, "__nebulaVencordStop", "");
                 self.vencord_writer.flush();
                 if let Err(e) = view.clear_all_browsing_data() {
@@ -1961,7 +2115,11 @@ impl App {
             },
         };
         match setup::launch(&exe) {
-            Ok(()) => *control_flow = ControlFlow::Exit,
+            Ok(()) => {
+                // Every window has to move to the new version.
+                siblings::tell(News::Quit);
+                *control_flow = ControlFlow::Exit;
+            }
             Err(e) => {
                 let error = match updater::rollback(&exe) {
                     Ok(()) => format!("The previous version was put back, as Nebula {e}"),
@@ -2000,6 +2158,7 @@ impl App {
     fn show_wipe_command(&mut self, pane: usize, result: Result<String, String>) {
         match result {
             Ok(command) => {
+                siblings::tell(News::Quit);
                 self.is_wiped = true;
                 self.vencord_writer.close();
                 for pane in 0..self.panes.len() {
@@ -2035,6 +2194,8 @@ impl App {
             eprintln!("could not restart setup: {e}");
             return;
         }
+        // Setup may move the program the other windows run from.
+        siblings::tell(News::Quit);
         // Setup has no way to leave full screen.
         self.leave_fullscreen();
         // Setup takes the whole window: close the dock and any second client.

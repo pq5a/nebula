@@ -37,6 +37,7 @@ mod platform {
     const APP_ICON_RESOURCE: usize = 1;
     const OPEN: usize = 1;
     const QUIT: usize = 2;
+    const NEW_WINDOW: usize = 3;
 
     #[derive(Clone, Copy, Default)]
     struct Messages {
@@ -120,6 +121,7 @@ mod platform {
         let choice = unsafe {
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, OPEN, w!("Open Nebula"));
+            AppendMenuW(menu, MF_STRING, NEW_WINDOW, w!("New window"));
             AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"));
             let mut cursor = POINT::default();
             GetCursorPos(&mut cursor);
@@ -140,6 +142,7 @@ mod platform {
         };
         match choice as usize {
             OPEN => send(AppEvent::ShowWindow),
+            NEW_WINDOW => send(AppEvent::NewWindow),
             QUIT => send(AppEvent::Quit),
             _ => {}
         }

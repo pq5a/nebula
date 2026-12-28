@@ -96,7 +96,10 @@ The hash must match the one listed for that release.
   `%APPDATA%\Nebula\background-image.txt` and is not part of exports.
 - **Memory:** the dock shares Discord's browser process instead of running its own. After 20
   seconds in the background, Nebula asks WebView2 to give back memory it can load again. Pages
-  keep running, so calls and notifications are not affected.
+  keep running, so calls and notifications are not affected. It waits while you stream or watch video.
+- **Streams:** once a stream or camera has shown that your upload is fast enough, later ones start at
+  a higher bitrate, so viewers get a sharp picture sooner. Discord's own bitrate limit is not raised.
+  The measured upload speed is kept in the browser profile and is not sent anywhere.
 - **Liquid glass** (Appearance tab of the settings, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
   accounts menus and the right dock get a blurred body, a light top edge and larger
@@ -112,7 +115,12 @@ The hash must match the one listed for that release.
   buttons. Close turns red on hover. While the window is maximized, the maximize
   button shows a restore icon. Double-clicking the bar toggles maximize.
 - **Window memory:** Nebula opens at the place, size and maximized state it had when it was last closed.
-- **One copy:** starting Nebula again brings the window that is already open to the front.
+- **Several windows:** starting Nebula again opens another window. So do **Alt+Shift+N**, the button on the
+  Window tab of the settings, and **New window** on the icon beside the clock. If Nebula is hidden beside the clock,
+  starting it again brings it back instead. All windows share one Discord login, and settings changed in one
+  reach the others. Each window is a separate program. Updating, switching accounts, restarting set up or wiping data in one
+  window closes the others, and **Quit** beside the clock closes them all. Only the first window remembers its place,
+  and only the last one left hides beside the clock if the first is gone.
 - **Full screen:** **F11** fills the screen with the whole window. A video that Discord puts full
   screen fills the window too.
 - **Offline page:** if Discord can't be reached, Nebula shows a page that says so, and keeps
@@ -194,6 +202,7 @@ The hash must match the one listed for that release.
 | Keys | Action |
 | --- | --- |
 | F12 | Split the window into two clients |
+| Alt+Shift+N | Open another window |
 | F11 | Full screen |
 | Ctrl+= and Ctrl+- | Zoom in and out |
 | Ctrl+0 | Reset zoom |
@@ -241,11 +250,13 @@ The build does not download anything.
 - `src/setup.rs`, `src/setup.html` — first-run setup, installs and shortcuts.
 - `src/wipe.rs` — the command that removes Nebula and its data.
 - `src/chrome.js`, `src/chrome.css` — title bar, menus, cursor, theming and background throttle (injected).
+- `src/streams.js` — how streams start, and telling Nebula while one runs (injected).
 - `src/dock.rs`, `src/dock.html`, `src/weather.rs` — right dock and its weather lookup.
 - `src/badge.rs` — the unread count on the taskbar button.
 - `src/tray.rs` — Nebula's icon beside the clock, and what the taskbar tells the window.
 - `src/window_state.rs` — remembers the window's place and size.
-- `src/instance.rs` — keeps Nebula to one copy.
+- `src/instance.rs` — what starting Nebula again does.
+- `src/siblings.rs` — how open windows tell each other what changed.
 - `src/startup.rs` — start with Windows, through the registry's `Run` key.
 - `src/offline.html` — the page shown when Discord cannot be reached.
 - `src/flavor.rs` — what differs between builds.

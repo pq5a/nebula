@@ -4,6 +4,8 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Mutex,
+    thread,
+    time::Duration,
 };
 
 const FILE_NAME: &str = "user-data.txt";
@@ -18,6 +20,10 @@ const LEGACY: [(&str, &str, bool); 8] = [
     ("setup-done", "setup-done.txt", true),
     ("no-vencord", "no-vencord", true),
 ];
+
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(20);
+/// Five seconds, as a busy PC can take a while to write the list. The wait is normally none.
+const LOCK_RETRIES: u32 = 250;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -91,6 +97,26 @@ fn load(data_dir: &Path) -> io::Result<BTreeMap<String, String>> {
     }
 }
 
+/// Held while a saved file changes, so two running copies cannot overwrite each other.
+pub fn lock(path: &Path) -> io::Result<fs::File> {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let file = path.with_extension("lock");
+    let mut retries_left = LOCK_RETRIES;
+    loop {
+        match options.open(&file) {
+            Err(e) if retries_left > 0 && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                retries_left -= 1;
+                thread::sleep(LOCK_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Replaces a file in one step. The new contents reach the disk first, so losing power
 /// leaves the old file or the new one, never an empty one.
 pub fn replace_file(file: &Path, staged: &Path, contents: &[u8]) -> io::Result<()> {
@@ -110,6 +136,7 @@ fn write_all(data_dir: &Path, map: &BTreeMap<String, String>) -> io::Result<()> 
 fn update(data_dir: &Path, change: impl FnOnce(&mut BTreeMap<String, String>)) -> io::Result<()> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     fs::create_dir_all(data_dir)?;
+    let _file_lock = lock(&path(data_dir))?;
     let mut map = load(data_dir)?;
     change(&mut map);
     write_all(data_dir, &map)

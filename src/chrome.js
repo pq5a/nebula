@@ -1595,13 +1595,14 @@
     }
     if (event.altKey && event.shiftKey && !event.ctrlKey) {
       var letter = /^[a-z]$/.test(key) ? key : event.code.replace("Key", "").toLowerCase();
-      return { s: "settings", d: "dock", t: "on-top" }[letter] || "";
+      return { s: "settings", d: "dock", t: "on-top", n: "new-window" }[letter] || "";
     }
     return "";
   }
 
   var SHORTCUT_ACTIONS = {
     "split": function () { send("split"); },
+    "new-window": function () { send("window:new"); },
     "fullscreen": function () { send("fullscreen:toggle"); },
     "zoom-in": function () { setZoom(settings.zoom + ZOOM_STEP); },
     "zoom-out": function () { setZoom(settings.zoom - ZOOM_STEP); },
@@ -2021,6 +2022,7 @@
 
   var SHORTCUTS = [
     { keys: ["F12"], name: "Split the window into two clients" },
+    { keys: ["Alt", "Shift", "N"], name: "Open another window" },
     { keys: ["F11"], name: "Full screen" },
     { keys: ["Ctrl", "="], name: "Zoom in" },
     { keys: ["Ctrl", "-"], name: "Zoom out" },
@@ -2070,6 +2072,8 @@
       group("Zoom", [item(
         '<div class="nb-blur-row"><input class="nb-blur nb-zoom" type="range" min="' + MIN_ZOOM + '" max="' + MAX_ZOOM + '" step="' + ZOOM_STEP + '" aria-label="Zoom">' +
         '<span class="nb-blur-value nb-zoom-value"></span><button class="nb-zoom-reset nb-gbtn" type="button" aria-label="Reset zoom">Reset</button></div>', "size scale text bigger smaller")]) +
+      group("Windows", [item('<button class="nb-new-window nb-gbtn" type="button">Open another window</button>' +
+        hint("Every window uses the same Discord login and settings. Starting Nebula again opens one too."), "new multiple second instance")]) +
       group("Behaviour", [
         switchItem("nb-top-toggle", "Always on top", "Keeps Nebula above other windows.", "pin behavior"),
         switchItem("nb-tray-toggle", "Close to tray", "The close button hides Nebula beside the clock instead of quitting.", "minimize background quit exit behavior"),
@@ -2445,6 +2449,7 @@
       });
     },
     "nb-seg-opt": chooseSegment,
+    "nb-new-window": function () { send("window:new"); },
     "nb-zoom-reset": function () { setZoom(100); },
     "nb-check": function () {
       showUpdateStatus({ state: "checking" });

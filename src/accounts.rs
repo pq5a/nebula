@@ -2,8 +2,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{json, Map, Value};
@@ -15,9 +14,6 @@ const MAX_NAME_CHARS: usize = 32;
 const MAX_EMAIL_CHARS: usize = 254;
 const MAX_PASSWORD_CHARS: usize = 1024;
 const MAX_VENCORD_BYTES: usize = 1024 * 1024;
-const LOCK_RETRY_DELAY: Duration = Duration::from_millis(20);
-/// Five seconds, as a busy PC can take a while to write the list. The wait is normally none.
-const LOCK_RETRIES: u32 = 250;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -222,26 +218,6 @@ pub fn load(path: &Path) -> Result<Vec<Account>, LoadError> {
     Err(LoadError::Damaged { backup })
 }
 
-/// Held while the list changes, so two running copies cannot overwrite each other.
-fn lock(path: &Path) -> io::Result<fs::File> {
-    const ERROR_SHARING_VIOLATION: i32 = 32;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
-    let file = path.with_extension("lock");
-    let mut retries_left = LOCK_RETRIES;
-    loop {
-        match options.open(&file) {
-            Err(e) if retries_left > 0 && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
-                retries_left -= 1;
-                thread::sleep(LOCK_RETRY_DELAY);
-            }
-            result => return result,
-        }
-    }
-}
-
 /// Changes the list that is on disk now, not a copy read earlier, and returns the new list.
 pub fn update(
     path: &Path,
@@ -251,7 +227,7 @@ pub fn update(
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(failed)?;
     }
-    let _lock = lock(path).map_err(failed)?;
+    let _lock = userdata::lock(path).map_err(failed)?;
     let mut accounts = match load(path) {
         Ok(accounts) => accounts,
         // A copy of the damaged file is kept, so a new list can be started.
@@ -344,6 +320,8 @@ mod dpapi {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     #[test]

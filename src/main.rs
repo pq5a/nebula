@@ -21,6 +21,7 @@ mod pane;
 mod places;
 mod prefs;
 mod setup;
+mod siblings;
 mod startup;
 mod themes;
 mod tray;
@@ -56,8 +57,9 @@ fn window_icon() -> Option<Icon> {
 }
 
 fn main() {
-    match instance::claim() {
-        instance::Claim::Run => {}
+    let is_extra = match instance::claim() {
+        instance::Claim::Run => false,
+        instance::Claim::RunExtra => true,
         instance::Claim::Shown => return,
         instance::Claim::NoAnswer => {
             updater::show_error(
@@ -66,10 +68,12 @@ fn main() {
             );
             return;
         }
-    }
+    };
     let event_loop = EventLoopBuilder::<app::AppEvent>::with_user_event().build();
-    instance::listen(event_loop.create_proxy());
-    match app::App::new(&event_loop, data_dir(), window_icon()) {
+    if !is_extra {
+        instance::listen(event_loop.create_proxy());
+    }
+    match app::App::new(&event_loop, data_dir(), window_icon(), is_extra) {
         Ok(app) => app.run(event_loop),
         Err(e) => {
             // A release build has no console, so this is the only sign that it did not start.

@@ -10,7 +10,9 @@ use crate::{
     app::AppEvent,
     flavor, links,
     lookup::{self, Avatar},
-    message, pane, places, prefs, userdata,
+    message, pane, places, prefs,
+    siblings::{self, News},
+    userdata,
 };
 
 const HTML: &str = include_str!("dock.html");
@@ -152,18 +154,20 @@ pub fn parse_timer(text: &str) -> Option<String> {
     Some(state.to_string())
 }
 
-/// The saved notes and timer, for the page to start from.
-fn cards_startup(data_dir: &Path) -> String {
+/// The saved notes and timer as JSON, or `null`.
+fn saved_cards(data_dir: &Path) -> (String, String) {
     let saved = |key, parse: fn(&str) -> Option<String>| {
         userdata::get(data_dir, key)
             .and_then(|text| parse(&text))
             .unwrap_or_else(|| "null".to_owned())
     };
-    format!(
-        "\nwindow.__nebulaNotes = {};\nwindow.__nebulaTimer = {};",
-        saved(NOTES_KEY, parse_notes),
-        saved(TIMER_KEY, parse_timer),
-    )
+    (saved(NOTES_KEY, parse_notes), saved(TIMER_KEY, parse_timer))
+}
+
+/// The saved notes and timer, for the page to start from.
+fn cards_startup(data_dir: &Path) -> String {
+    let (notes, timer) = saved_cards(data_dir);
+    format!("\nwindow.__nebulaNotes = {notes};\nwindow.__nebulaTimer = {timer};")
 }
 
 fn save_card(data_dir: &Path, key: &str, value: &str) {
@@ -265,8 +269,10 @@ impl Dock {
                     }
                 } else if let Some(notes) = body.strip_prefix("notes-set:").and_then(parse_notes) {
                     save_card(&save_dir, NOTES_KEY, &notes);
+                    siblings::tell(News::Cards);
                 } else if let Some(timer) = body.strip_prefix("timer-set:").and_then(parse_timer) {
                     save_card(&save_dir, TIMER_KEY, &timer);
+                    siblings::tell(News::Cards);
                 }
             });
         let view = pane::with_browser_args(builder).build_as_child(window)?;
@@ -274,6 +280,12 @@ impl Dock {
             view,
             _context: context,
         })
+    }
+
+    /// Shows the notes and timer another window saved.
+    pub fn send_cards(&self, data_dir: &Path) {
+        let (notes, timer) = saved_cards(data_dir);
+        self.call("__nebulaCards", &format!("{notes}, {timer}"));
     }
 
     /// Calls one of the dock page's `window.__nebula*` functions.

@@ -501,10 +501,21 @@ fn remove_old_install(exe: &Path) {
     }
 }
 
+/// Starts the copy that takes this one's place. It waits for this one to close.
 pub fn launch(exe: &Path) -> Result<(), String> {
+    start(exe, instance::RESTART_VARIABLE)
+}
+
+/// Opens another window beside this one.
+pub fn open_window() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
+    start(&exe, instance::NEW_WINDOW_VARIABLE)
+}
+
+/// `variable` tells the new copy why it was started.
+fn start(exe: &Path, variable: &str) -> Result<(), String> {
     let mut command = Command::new(exe);
-    // The new copy waits for this one to close, instead of asking it to show its window.
-    command.env(instance::RESTART_VARIABLE, "1");
+    command.env(variable, "1");
     if let Some(dir) = exe.parent() {
         command.current_dir(dir);
     }

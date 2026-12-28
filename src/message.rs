@@ -24,6 +24,8 @@ pub enum PageMessage<'a> {
     Retry,
     Split,
     Unsplit,
+    /// Another Nebula window beside this one.
+    NewWindow,
     UpdateAnswer(bool),
     Theme(&'a str),
     CustomTheme(&'a str),
@@ -40,6 +42,8 @@ pub enum PageMessage<'a> {
     Badge(bool),
     /// Something on the page, such as a video, went full screen or came back.
     PageFullscreen(bool),
+    /// Video is being sent or received, or no longer is.
+    Streaming(bool),
     /// F11.
     ToggleFullscreen,
     ClockHours(&'static str),
@@ -112,6 +116,7 @@ impl<'a> PageMessage<'a> {
             "focus" => Self::Focus,
             "offline:retry" => Self::Retry,
             "split" => Self::Split,
+            "window:new" => Self::NewWindow,
             "unsplit" => Self::Unsplit,
             "fullscreen:toggle" => Self::ToggleFullscreen,
             "update:check" => Self::UpdateCheck,
@@ -144,6 +149,7 @@ impl<'a> PageMessage<'a> {
                     "startup" => Self::Startup(switch(value)?),
                     "badge" => Self::Badge(switch(value)?),
                     "fullscreen" => Self::PageFullscreen(switch(value)?),
+                    "streaming" => Self::Streaming(switch(value)?),
                     "clock-hours" => Self::ClockHours(prefs::known_clock_hours(value)?),
                     "temp-unit" => Self::TempUnit(prefs::known_temp_unit(value)?),
                     "cursor" => Self::Cursor(value),
@@ -215,7 +221,13 @@ mod tests {
         assert_eq!(allowed("resize:n"), [true, true, true]);
         assert_eq!(allowed("offline:retry"), [false, false, true]);
         assert_eq!(allowed("setup:close"), [true, false, true]);
-        for text in ["wipe:all", "import", "vencord-data:{}", r#"{"op":"list"}"#] {
+        for text in [
+            "wipe:all",
+            "window:new",
+            "import",
+            "vencord-data:{}",
+            r#"{"op":"list"}"#,
+        ] {
             assert_eq!(allowed(text), [true, false, false], "{text}");
         }
     }
@@ -257,6 +269,10 @@ mod tests {
             Some(PageMessage::Glass(false))
         );
         assert_eq!(PageMessage::parse("throttle:maybe"), None);
+        assert_eq!(
+            PageMessage::parse("streaming:on"),
+            Some(PageMessage::Streaming(true))
+        );
         assert_eq!(
             PageMessage::parse("performance:on"),
             Some(PageMessage::Performance(true))
