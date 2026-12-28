@@ -105,7 +105,8 @@ The hash must match the one listed for that release.
 - **Liquid glass** (Appearance tab of the settings, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
   accounts menus and the right dock get a blurred body, a light top edge and larger
-  corners. Discord's main surfaces become slightly translucent over a slowly moving
+  corners. So do the server and message lists, your user panel, profile panels, and Discord's
+  menus and submenus. Discord's main surfaces become slightly translucent over a slowly moving
   colour layer. Turning it off restores the solid look. The choice is saved to
   `%APPDATA%\Nebula\user-data.txt`.
 - The theme also reaches the right dock, signed in or not: the page sends the theme's

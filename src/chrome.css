@@ -556,18 +556,13 @@ html.nb-has-wall.nb-wall-sides:not([data-nb-light]) #nb-wall::after {
   opacity: .45;
 }
 
-html.nb-has-wall.nb-wall-sides #app-mount :is([class*="guilds_"], [class*="sidebar_"]) {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
 /* Profiles with custom colours paint their own gradient. */
-html.nb-has-wall.nb-wall-sides #app-mount :is(.user-profile-sidebar, .user-profile-sidebar [class*="inner_"]) {
+html.nb-has-wall.nb-wall-sides:not(.nb-glass) #app-mount :is(.user-profile-sidebar, .user-profile-sidebar [class*="inner_"]):not(.theme-dark .theme-light, .theme-dark .theme-light *) {
   background: transparent !important;
 }
 
 /* The message list scrolls under the user panel, so it stays frosted rather than clear. */
-html.nb-has-wall.nb-wall-sides #app-mount [class*="panels_"] {
+html.nb-has-wall.nb-wall-sides:not(.nb-glass) #app-mount [class*="panels_"] {
   background: color-mix(in srgb, var(--nb-panel) 55%, transparent) !important;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
@@ -1439,6 +1434,13 @@ html.nb-glass {
   --nb-fill: rgba(255,255,255,.13);
   --nb-fill-2: rgba(255,255,255,.035);
   --nb-edge: rgba(255,255,255,.24);
+  --nb-sheet: linear-gradient(145deg, color-mix(in srgb, var(--nb-accent) 16%, transparent), transparent), linear-gradient(145deg, rgba(255,255,255,.15), rgba(255,255,255,.05));
+  --nb-sheet-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(255,255,255,.08);
+  --nb-menu-tint: color-mix(in srgb, var(--nb-panel) 62%, transparent);
+}
+
+html.nb-glass[data-nb-light] {
+  --nb-menu-tint: rgba(255,255,255,.72);
 }
 
 #nb-ambient {
@@ -1939,6 +1941,83 @@ html.nb-glass [class*="guilds_"],
 html.nb-glass [class*="sidebar_"],
 html.nb-glass [class*="panels_"] {
   box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+}
+
+/* The server and message lists are one sheet of glass, and the profile beside a direct message
+   another. What Discord paints on top of them is cleared, so that the sheet shows. */
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] {
+  --background-base-lowest: transparent !important;
+  --background-base-low: transparent !important;
+  --app-frame-background: transparent !important;
+  background: var(--nb-sheet);
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.12), inset 0 1px 0 rgba(255,255,255,.18);
+}
+
+html.nb-glass #app-mount [class*="sidebar_"] [class*="guilds_"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* A light profile in dark mode has dark text, so it keeps its own colours. */
+html.nb-glass #app-mount .user-profile-sidebar:not(.theme-dark .theme-light) {
+  background: var(--nb-sheet) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  box-shadow: 0 0 0 1px var(--nb-edge), var(--nb-sheet-shadow);
+}
+
+html.nb-glass #app-mount .user-profile-sidebar:not(.theme-dark .theme-light) [class*="inner_"] {
+  background: transparent !important;
+}
+
+/* The user panel, and the cards on a profile, lie on that glass. */
+html.nb-glass #app-mount [class*="panels_"] {
+  background: var(--nb-sheet), color-mix(in srgb, var(--nb-panel) 30%, transparent) !important;
+  border-color: var(--nb-edge);
+  border-radius: 14px;
+  box-shadow: 0 8px 22px rgba(0,0,0,.28), var(--nb-sheet-shadow);
+}
+
+html.nb-glass[data-nb-light] #app-mount [class*="panels_"] {
+  background: rgba(255,255,255,.5) !important;
+}
+
+html.nb-glass :is(.user-profile-sidebar, .user-profile-popout):not(.theme-dark .theme-light) [class*="overlay_"] {
+  background: linear-gradient(145deg, rgba(255,255,255,.13), rgba(255,255,255,.05)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 0 0 1px rgba(255,255,255,.07);
+}
+
+/* The small profiles that open over the page. */
+html.nb-glass :is([class*="accountPopout_"], .user-profile-popout:not(.custom-user-profile-theme)) {
+  background: var(--nb-sheet), var(--nb-menu-tint) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 0 0 1px var(--nb-edge), 0 14px 34px rgba(0,0,0,.32), var(--nb-sheet-shadow);
+}
+
+/* Menus and their submenus. A submenu is inside its menu, and nothing inside a blurred element can
+   blur the page behind it, so the glass is a layer of its own under each menu. */
+html.nb-glass :is([class*="menu_"]:has(> [role="menu"]), [role="menu"]:not([class*="menu_"] > *)) {
+  position: relative;
+  isolation: isolate;
+  background: none !important;
+  border-color: transparent;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--nb-edge), 0 14px 34px rgba(0,0,0,.32);
+}
+
+html.nb-glass :is([class*="menu_"]:has(> [role="menu"]), [role="menu"]:not([class*="menu_"] > *))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--nb-sheet), var(--nb-menu-tint);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--nb-sheet-shadow);
 }
 
 /* Nebula's own windows stay dark over a light Discord, so they let less of it through. */
