@@ -183,40 +183,6 @@
     opacity: 1;
   }
 
-  body.nb-cursor-on,
-  body.nb-cursor-on * {
-    cursor: none !important;
-  }
-
-  #nb-cursor {
-    position: fixed;
-    left: 0;
-    top: 0;
-    width: 32px;
-    height: 32px;
-    margin: -16px 0 0 -16px;
-    z-index: 2147483647;
-    display: none;
-    pointer-events: none;
-    color: #fff;
-    mix-blend-mode: difference;
-  }
-
-  #nb-cursor.nb-show {
-    display: block;
-  }
-
-  #nb-cursor svg {
-    display: block;
-    width: 32px;
-    height: 32px;
-    overflow: visible;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: square;
-  }
-
   .glass.tilting {
     transition: transform 0.08s linear, box-shadow 0.2s ease;
     box-shadow: 0 22px 44px rgba(0, 0, 0, 0.38),
@@ -417,6 +383,11 @@
     display: none;
   }
 
+  /* With everything in view there is nothing to scroll, whatever a leaning card sticks out. */
+  html.nb-fits .stack {
+    overflow-y: hidden;
+  }
+
   button,
   input {
     font: inherit;
@@ -561,7 +532,8 @@
   textarea {
     display: block;
     width: 100%;
-    height: 120px;
+    flex: 1 0 auto;
+    height: var(--notes-height, 74px);
     resize: none;
     padding: 9px 11px;
     border: 1px solid rgba(127, 127, 127, 0.35);
@@ -578,46 +550,305 @@
     color: var(--muted);
   }
 
+  /* Notes take up to this much of the room the other cards leave. */
+  .glass[data-card="notes"]:not([hidden]) {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    max-height: 210px;
+  }
+
+  .timer-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .countdown {
-    font-size: 46px;
+    flex: 1;
+    font-size: 34px;
     font-weight: 600;
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
 
   .timer-status {
-    min-height: 18px;
-    margin: 4px 0 8px;
-    color: var(--muted);
-    font-size: 13px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    letter-spacing: 0;
+    text-align: right;
+    text-overflow: ellipsis;
+    text-transform: none;
+    white-space: nowrap;
   }
 
+  [data-card="timer"] .pill {
+    padding: 5px 9px;
+    border-radius: 10px;
+    font-size: 12px;
+  }
+
+  .timer-set,
   .presets,
-  .controls {
+  #custom-timer {
     display: flex;
-    gap: 8px;
+    gap: 4px;
+  }
+
+  .timer-set {
+    margin-top: 10px;
   }
 
   .presets {
-    gap: 6px;
-    margin-bottom: 8px;
-  }
-
-  .presets .pill,
-  .controls .pill {
     flex: 1;
   }
 
   .presets .pill {
-    padding: 6px 0;
+    flex: 1;
+    padding: 5px 0 !important;
   }
 
-  .controls {
-    margin-top: 8px;
+  #custom-timer input {
+    flex: none;
+    width: 42px;
+    padding: 4px 6px;
+    border-radius: 10px;
+    font-size: 12px;
+    text-align: center;
+    appearance: textfield;
+  }
+
+  #custom-timer input::-webkit-inner-spin-button {
+    display: none;
   }
 
   .find input:disabled {
     opacity: 0.55;
+  }
+
+  /* The cards shrink in steps until they all fit in the window. The script picks the step. */
+  html:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) {
+    --notes-height: 48px;
+  }
+
+  html[data-fit="1"] .stack {
+    gap: 10px;
+    padding-top: 40px;
+    padding-bottom: 10px;
+  }
+
+  html[data-fit="1"] .glass {
+    padding: 12px 16px;
+    border-radius: 24px;
+  }
+
+  html[data-fit="1"] .label {
+    margin-bottom: 6px;
+  }
+
+  html[data-fit="1"] .time {
+    font-size: 42px;
+  }
+
+  html[data-fit="1"] :is(.temp, .weather-icon) {
+    font-size: 32px;
+  }
+
+  html[data-fit="1"] :is(.date, .place, .facts) {
+    margin-top: 5px;
+  }
+
+  html[data-fit="1"] .avatar {
+    width: 50px;
+    height: 50px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .stack {
+    gap: 8px;
+    padding-top: 38px;
+    padding-bottom: 8px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .glass {
+    padding: 8px 14px;
+    border-radius: 18px;
+    font-size: 13px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .label {
+    margin-bottom: 4px;
+    font-size: 10px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .grip {
+    font-size: 11px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) [data-card="time"]:not([hidden]) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    column-gap: 12px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) [data-card="time"] .label {
+    grid-column: 1 / -1;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) :is(.time, .countdown) {
+    font-size: 28px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .time small {
+    margin-left: 4px;
+    font-size: 13px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .date {
+    margin: 0;
+    overflow: hidden;
+    font-size: 12px;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) #weather {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) :is(.temp, .weather-icon) {
+    font-size: 24px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .weather-row + div {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .place {
+    min-width: 0;
+    margin: 0;
+    font-size: 12px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .place .loc {
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .place .hint {
+    display: none;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .profile {
+    gap: 10px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .avatar {
+    width: 38px;
+    height: 38px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .name {
+    font-size: 15px;
+    line-height: 1.2;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) :is(.handle, .status) {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .facts {
+    gap: 0;
+    margin-top: 4px;
+    font-size: 11.5px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .copy {
+    width: 17px;
+    height: 17px;
+    padding: 3px;
+    border-radius: 5px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) :is(.find input, .pill, textarea) {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    font-size: 12px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) .timer-set {
+    margin-top: 6px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) #found:not(:empty) {
+    margin-top: 6px;
+  }
+
+  html:is([data-fit="2"], [data-fit="3"]) #found .pill {
+    margin-top: 6px;
+  }
+
+  /* The smallest window Nebula allows. */
+  html[data-fit="3"] {
+    --notes-height: 27px;
+  }
+
+  html[data-fit="3"] .stack {
+    gap: 5px;
+    padding-top: 35px;
+    padding-bottom: 5px;
+  }
+
+  html[data-fit="3"] .glass {
+    padding: 4px 12px;
+    border-radius: 14px;
+  }
+
+  html[data-fit="3"] .label {
+    margin-bottom: 1px;
+    line-height: 13px;
+  }
+
+  html[data-fit="3"] :is(.time, .countdown, .temp, .weather-icon) {
+    font-size: 21px;
+  }
+
+  html[data-fit="3"] .handle,
+  html[data-fit="3"] [data-card="discord"] .status {
+    display: inline-flex;
+    margin-right: 8px;
+  }
+
+  html[data-fit="3"] .avatar {
+    width: 32px;
+    height: 32px;
+  }
+
+  html[data-fit="3"] .facts {
+    margin-top: 1px;
+    line-height: 1.25;
+  }
+
+  html[data-fit="3"] .timer-set {
+    margin-top: 3px;
+  }
+
+  html[data-fit="3"] :is(.pill, .find input, #custom-timer input, textarea) {
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
   }
 
   .glass.done {
@@ -759,22 +990,23 @@
     </section>
 
     <section class="glass" data-tilt data-card="timer">
-      <div class="label">Timer</div>
-      <div class="countdown" id="countdown" role="timer" aria-label="Time left">05:00</div>
-      <div class="timer-status" id="timer-status" role="status"></div>
-      <div class="presets" id="presets" role="group" aria-label="Timer presets">
-        <button class="pill" type="button" data-minutes="1">1 min</button>
-        <button class="pill" type="button" data-minutes="5">5 min</button>
-        <button class="pill" type="button" data-minutes="10">10 min</button>
-        <button class="pill" type="button" data-minutes="25">25 min</button>
-      </div>
-      <form class="find" id="custom-timer" novalidate>
-        <input id="custom-minutes" type="number" min="1" max="999" step="1" placeholder="Minutes" aria-label="Custom minutes" autocomplete="off">
-        <button class="pill" type="submit">Set</button>
-      </form>
-      <div class="controls">
+      <div class="label"><span>Timer</span><span class="timer-status" id="timer-status" role="status"></span></div>
+      <div class="timer-row">
+        <div class="countdown" id="countdown" role="timer" aria-label="Time left">05:00</div>
         <button class="pill" type="button" id="timer-start">Start</button>
         <button class="pill" type="button" id="timer-reset">Reset</button>
+      </div>
+      <div class="timer-set">
+        <div class="presets" id="presets" role="group" aria-label="Timer presets">
+          <button class="pill" type="button" data-minutes="1" aria-label="1 minute">1m</button>
+          <button class="pill" type="button" data-minutes="5" aria-label="5 minutes">5m</button>
+          <button class="pill" type="button" data-minutes="10" aria-label="10 minutes">10m</button>
+          <button class="pill" type="button" data-minutes="25" aria-label="25 minutes">25m</button>
+        </div>
+        <form class="find" id="custom-timer" novalidate>
+          <input id="custom-minutes" type="number" min="1" max="999" step="1" placeholder="Min" aria-label="Custom minutes" autocomplete="off">
+          <button class="pill" type="submit">Set</button>
+        </form>
       </div>
     </section>
   </div>
@@ -1324,28 +1556,22 @@
 
     // ------------------------------------------------------------ custom cursor
 
-    var cursorElement = document.createElement("div");
-    cursorElement.id = "nb-cursor";
-    cursorElement.setAttribute("aria-hidden", "true");
-    document.body.appendChild(cursorElement);
-    var isCustomCursor = false;
+    var cursorStyle = document.createElement("style");
+    document.head.appendChild(cursorStyle);
 
-    function hideCursor() {
-      cursorElement.classList.remove("nb-show");
-    }
-
+    // Windows draws the pointer from this picture, as on the Discord side, so it never lags.
     window.__nebulaSetCursor = function (id) {
-      isCustomCursor = !!CURSOR_SHAPES[id];
-      document.body.classList.toggle("nb-cursor-on", isCustomCursor);
-      if (isCustomCursor) cursorElement.innerHTML = '<svg viewBox="0 0 32 32">' + CURSOR_SHAPES[id] + "</svg>";
-      else hideCursor();
+      var shape = CURSOR_SHAPES[id];
+      if (!shape) {
+        cursorStyle.textContent = "";
+        return;
+      }
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke-linecap="square">' +
+        '<g stroke="#000" color="#000" stroke-width="4" stroke-opacity=".75">' + shape.replace(' stroke="none"', "") + "</g>" +
+        '<g stroke="#fff" color="#fff" stroke-width="2">' + shape + "</g></svg>";
+      cursorStyle.textContent = "body, body :not([data-resize]) { cursor: url(\"data:image/svg+xml," +
+        encodeURIComponent(svg) + "\") 16 16, crosshair !important; }";
     };
-    document.addEventListener("mousemove", function (event) {
-      if (!isCustomCursor) return;
-      cursorElement.style.transform = "translate(" + event.clientX + "px," + event.clientY + "px)";
-      cursorElement.classList.add("nb-show");
-    }, { passive: true });
-    root.addEventListener("mouseleave", hideCursor);
 
     // ------------------------------------------------------------ card tilt
 
@@ -1395,8 +1621,33 @@
       return allCards().map(function (card) { return card.dataset.card; }).join(",");
     }
 
+    // Uses the roomiest step at which every card is in view. Measured by layout alone, as cards
+    // lean and slide without taking more room.
+    var TIGHTEST_FIT = 3;
+
+    function fitCards() {
+      var shown = cards();
+      var last = shown[shown.length - 1];
+      var fits = !last;
+      root.dataset.fit = 0;
+      for (var step = 0; last && step <= TIGHTEST_FIT && !fits; step++) {
+        root.dataset.fit = step;
+        var end = last.offsetTop + last.offsetHeight + parseFloat(getComputedStyle(stack).paddingBottom);
+        fits = end <= stack.clientHeight;
+      }
+      root.classList.toggle("nb-fits", fits);
+    }
+
+    window.addEventListener("resize", fitCards);
+    // The weather, the profile and a found user arrive later and change how tall their cards are.
+    var contentObserver = new MutationObserver(fitCards);
+    [weatherElement, profileElement, foundElement].forEach(function (element) {
+      contentObserver.observe(element, { childList: true });
+    });
+
     window.__nebulaSetHidden = function (hidden) {
       allCards().forEach(function (card) { card.hidden = hidden.indexOf(card.dataset.card) >= 0; });
+      fitCards();
     };
     window.__nebulaSetHidden(window.__nebulaHidden || []);
 
@@ -1405,6 +1656,7 @@
       var card = stack.querySelector('[data-card="' + id + '"]');
       if (card) stack.appendChild(card);
     });
+    fitCards();
     cards().forEach(function (card, index) {
       card.style.setProperty("--i", String(index));
       card.classList.add("enter");

@@ -30,6 +30,7 @@ pub enum PageMessage<'a> {
     Palette(&'a str),
     Glass(bool),
     Throttle(bool),
+    Performance(bool),
     /// Percent.
     Zoom(u32),
     OnTop(bool),
@@ -136,6 +137,7 @@ impl<'a> PageMessage<'a> {
                     "palette" => Self::Palette(value),
                     "glass" => Self::Glass(switch(value)?),
                     "throttle" => Self::Throttle(switch(value)?),
+                    "performance" => Self::Performance(switch(value)?),
                     "zoom" => Self::Zoom(prefs::parse_zoom(value)?),
                     "on-top" => Self::OnTop(switch(value)?),
                     "close-to-tray" => Self::CloseToTray(switch(value)?),
@@ -255,6 +257,10 @@ mod tests {
             Some(PageMessage::Glass(false))
         );
         assert_eq!(PageMessage::parse("throttle:maybe"), None);
+        assert_eq!(
+            PageMessage::parse("performance:on"),
+            Some(PageMessage::Performance(true))
+        );
     }
 
     #[test]

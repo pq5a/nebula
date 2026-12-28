@@ -75,7 +75,7 @@ The hash must match the one listed for that release.
   toward the pointer: the time and date, the current temperature and conditions,
   the signed-in Discord user (with a button that copies the user ID), a user lookup, and two
   cards that are off until you switch them on, **Notes** and **Timer**. Each card can be switched
-  on or off under **Widgets**; with all of them off the dock is an empty panel. The Discord panes share the rest of the
+  on or off under **Widgets**; with all of them off the dock is an empty panel. The cards shrink with the window, so all six fit without scrolling. The Discord panes share the rest of the
   window. Cards can be dragged into any order, which is
   remembered. Weather comes from [Open-Meteo](https://open-meteo.com), refreshed every 30
   minutes and only while the dock is open. Unless you pick a city under **Locations**, the
@@ -118,7 +118,7 @@ The hash must match the one listed for that release.
 - **Offline page:** if Discord can't be reached, Nebula shows a page that says so, and keeps
   trying until Discord answers.
 - A settings icon at the top-left of the title bar opens the settings window over a blurred
-  Discord. Its tabs are Themes, Appearance, Widgets, Window, Performance, Shortcuts, and Data & setup,
+  Discord. Its tabs are Themes, Appearance, Widgets, Window, Performance, Shortcuts, Data & setup, and Info,
   and the signed-in Discord user is shown in its corner. Escape or a click outside closes it.
   A search box at the top finds a setting on any tab. It has:
   - **Theme:** twelve built-in themes: Nebula, Midnight, Ember, Aurora, Rose, Forest,
@@ -127,7 +127,7 @@ The hash must match the one listed for that release.
     surface the panel colour and its brand colour the accent, with the shades between placed
     in proportion. Light text is lifted to at least 4.5:1 contrast against the surfaces. Red, green and yellow are
     unchanged.
-  - **Make your own:** pick a background and an accent colour. The settings
+  - **Make your own:** pick a background and an accent colour in Nebula's own colour picker. The settings
     window follows as you pick, and the whole client once the picker rests. **Save theme** keeps the pair as a custom theme,
     which then appears in the theme list. The background is kept dark (lighter picks
     are darkened to a dark shade of the same hue), and the accent's lightness is kept
@@ -138,14 +138,17 @@ The hash must match the one listed for that release.
     to try it. **Match my picture** takes both colours from your background picture.
   - **Cursor:** System (Windows' own pointer, the default), or one of four custom
     pointers: Cross, Dot, Ring or Corners. The custom pointers are white with
-    `mix-blend-mode: difference`, so each one shows the inverse of the colour beneath
-    it. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
+    a dark outline. Windows draws them, so they move exactly with the mouse. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
   - **Discord home button:** the Discord logo, or one of ten colours (blue, red, green, purple,
     orange, pink, teal, yellow, white or black) for the home button in the server list.
   - **Window:** zoom from 50% to 200% (also **Ctrl+=**, **Ctrl+-** and **Ctrl+0**), **Always on top**,
     **Close to tray** (the close button hides Nebula beside the clock instead of quitting),
     **Start with Windows** (adds Nebula to your sign-in apps through the registry's `Run` key),
     and **Unread badge** (the unread count on the taskbar button, shown as `9+` above nine).
+  - **Full performance** (Performance tab, off by default): makes Discord and Nebula as light as
+    possible. It leaves out themes, the background picture, liquid glass, custom cursors, the home button
+    colour, the right dock and animations, and tells Discord that you prefer reduced motion. Nothing saved is
+    changed, so turning it off brings everything back. Vencord's own themes and plugins stay on.
   - **Power** (Performance tab): "Slow to 10 FPS when tabbed out", on by default. While the Nebula
     window is not the one in front, script and CSS animations run 10 times a second instead
     of at the display rate, which cuts background CPU and GPU use. Videos and calls are not
@@ -154,7 +157,8 @@ The hash must match the one listed for that release.
     `%APPDATA%\Nebula\user-data.txt`.
   - **Locations:** where the dock's weather and time come from. Search for a city, or keep
     "Automatic" weather and this PC's clock. Searches go to Open-Meteo's geocoding service.
-  - **Updates:** "Check for updates" looks for a newer release and shows its notes. A download shows its progress.
+  - **Info:** the version and updates, a button that copies the invite to Nebula's Discord server, and a
+    link to this repository. "Check for updates" looks for a newer release and shows its notes. A download shows its progress.
   - **Setup:** "Restart set up" runs the first-run screens again, with your current
     choices already filled in.
   - **Data:** "Export data" saves your settings, card order, locations, notes, timer and saved accounts to

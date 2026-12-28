@@ -12,6 +12,7 @@ pub const CLOSE_TO_TRAY_KEY: &str = "close-to-tray";
 pub const BADGE_KEY: &str = "badge";
 pub const CLOCK_HOURS_KEY: &str = "clock-hours";
 pub const TEMP_UNIT_KEY: &str = "temp-unit";
+pub const PERFORMANCE_KEY: &str = "performance";
 
 /// Percent.
 const DEFAULT_ZOOM: u32 = 100;
@@ -91,6 +92,12 @@ pub fn close_to_tray(data_dir: &Path) -> bool {
     is_on(data_dir, CLOSE_TO_TRAY_KEY)
 }
 
+/// Full performance: no themes, background picture, dock or other looks. They stay saved, so
+/// turning it off brings them back.
+pub fn performance(data_dir: &Path) -> bool {
+    is_on(data_dir, PERFORMANCE_KEY)
+}
+
 /// On unless explicitly turned off.
 pub fn badge(data_dir: &Path) -> bool {
     userdata::get(data_dir, BADGE_KEY).is_none_or(|value| value != "off")
@@ -132,6 +139,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
     json!({
         "theme": themes::saved_theme(data_dir),
         "custom": custom,
+        "performance": performance(data_dir),
         "throttle": throttle(data_dir),
         "cursor": cursor(data_dir),
         "glass": glass(data_dir),
@@ -175,6 +183,7 @@ mod tests {
             ("zoom", json!(100)),
             ("onTop", json!(false)),
             ("closeToTray", json!(false)),
+            ("performance", json!(false)),
             ("badge", json!(true)),
             ("clockHours", json!("auto")),
             ("tempUnit", json!("c")),
@@ -186,6 +195,28 @@ mod tests {
         set_switch(&dir, BADGE_KEY, false).unwrap();
         set_switch(&dir, CLOSE_TO_TRAY_KEY, true).unwrap();
         assert!(!badge(&dir) && close_to_tray(&dir));
+    }
+
+    #[test]
+    fn full_performance_leaves_the_saved_looks_alone() {
+        let dir = std::env::temp_dir().join(format!("nebula-prefs-fast-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (key, value) in [
+            ("theme", "rose"),
+            ("glass", "on"),
+            ("cursor", "ring"),
+            ("home-color", "teal"),
+            ("dock", "on"),
+        ] {
+            userdata::set(&dir, key, value).unwrap();
+        }
+        let before = page_settings(&dir, true);
+        set_switch(&dir, PERFORMANCE_KEY, true).unwrap();
+        assert!(performance(&dir) && !dock::is_wanted(&dir) && dock::saved(&dir));
+        set_switch(&dir, PERFORMANCE_KEY, false).unwrap();
+        assert!(dock::is_wanted(&dir));
+        assert_eq!(page_settings(&dir, true), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -94,6 +94,9 @@ pub fn save_custom(data_dir: &Path, custom: &Custom) -> io::Result<()> {
     userdata::set(data_dir, "custom-theme", &text)
 }
 
+/// The window's colour under full performance, where Discord wears its own dark theme.
+pub const PLAIN_BACKGROUND: RGBA = (0x12, 0x12, 0x14, 255);
+
 pub fn window_background(theme: &str, custom: Option<&Custom>) -> RGBA {
     if theme == CUSTOM {
         if let Some(rgba) = custom.and_then(|c| hex_to_rgba(&c.bg)) {

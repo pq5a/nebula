@@ -320,6 +320,9 @@ fn webview_error(error: &wry::Error) -> String {
 }
 
 fn background_color(data_dir: &Path) -> RGBA {
+    if prefs::performance(data_dir) {
+        return themes::PLAIN_BACKGROUND;
+    }
     themes::window_background(
         &themes::saved_theme(data_dir),
         themes::saved_custom(data_dir).as_ref(),
@@ -347,7 +350,7 @@ impl App {
         let proxy = event_loop.create_proxy();
         let background = background_color(&data_dir);
         let is_in_setup = !setup::is_done(&data_dir);
-        let dock_on = !is_in_setup && dock::saved(&data_dir);
+        let dock_on = !is_in_setup && dock::is_wanted(&data_dir);
         // Checking Vencord takes a moment, so it is done while the window opens.
         let scripts = (!is_in_setup).then(|| {
             let data_dir = data_dir.clone();
@@ -430,7 +433,7 @@ impl App {
             weather: Weather::new(places::saved(&data_dir, places::WEATHER_KEY)),
             is_foreground: true,
             foreground_switches: 0,
-            has_background: background::exists(&data_dir),
+            has_background: background::is_wanted(&data_dir),
             background_changes: 0,
             pending_backup: None,
             is_maximized: false,
@@ -821,7 +824,7 @@ impl App {
     }
 
     fn on_background_changed(&mut self) {
-        self.has_background = background::exists(&self.data_dir);
+        self.has_background = background::is_wanted(&self.data_dir);
         self.background_changes = self.background_changes.wrapping_add(1);
         self.send_dock_blur();
         self.send_background(BackgroundTarget::All);
@@ -1165,6 +1168,7 @@ impl App {
                 self.sync_other_panes(pane);
                 self.send_dock_idle();
             }
+            PageMessage::Performance(is_on) => self.set_performance(is_on),
             PageMessage::Zoom(percent) => {
                 report(
                     "the zoom",
@@ -1577,9 +1581,11 @@ impl App {
         self.sync_tray();
         self.sync_badge();
         self.use_weather_place(places::saved(&self.data_dir, places::WEATHER_KEY));
-        if dock::saved(&self.data_dir) {
+        if dock::is_wanted(&self.data_dir) {
             self.open_dock();
         }
+        // The backup may have switched full performance, which hides the picture.
+        self.on_background_changed();
         for pane in 0..self.panes.len() {
             self.zoom_pane(pane);
             self.sync_pane(pane);
@@ -1715,6 +1721,23 @@ impl App {
             self.close_dock();
         }
         self.sync_other_panes(source_pane);
+    }
+
+    /// Leaves out every look, or puts the saved ones back. None of them is changed.
+    fn set_performance(&mut self, is_on: bool) {
+        report(
+            "the performance setting",
+            prefs::set_switch(&self.data_dir, prefs::PERFORMANCE_KEY, is_on),
+        );
+        if dock::is_wanted(&self.data_dir) {
+            self.open_dock();
+        } else {
+            self.close_dock();
+        }
+        self.on_background_changed();
+        for pane in 0..self.panes.len() {
+            self.sync_pane(pane);
+        }
     }
 
     pub fn close_dock(&mut self) {

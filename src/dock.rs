@@ -36,6 +36,11 @@ pub fn saved(data_dir: &Path) -> bool {
     userdata::get(data_dir, "dock").is_some_and(|value| value == "on")
 }
 
+/// Whether the dock should be open. Full performance keeps it closed without forgetting it.
+pub fn is_wanted(data_dir: &Path) -> bool {
+    saved(data_dir) && !prefs::performance(data_dir)
+}
+
 pub fn save(data_dir: &Path, is_on: bool) -> io::Result<()> {
     prefs::set_switch(data_dir, "dock", is_on)
 }

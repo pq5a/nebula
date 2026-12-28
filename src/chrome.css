@@ -173,44 +173,10 @@ html body #app-mount {
   }
 }
 
-body.nb-cursor-on,
-body.nb-cursor-on :not([data-resize]) {
-  cursor: none !important;
-}
-
-/* Windows takes the mouse over native drag areas, which would freeze the drawn cursor. */
+/* Windows shows its own pointer over native drag areas, so there are none with a custom one. */
 body.nb-cursor-on:where(:not([data-nb-probe])),
 body.nb-cursor-on :where(:not([data-nb-probe])) {
   app-region: no-drag !important;
-}
-
-#nb-cursor {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: 32px;
-  height: 32px;
-  margin: -16px 0 0 -16px;
-  z-index: 2147483647;
-  display: none;
-  pointer-events: none;
-  color: #fff;
-  mix-blend-mode: difference;
-}
-
-body.nb-cursor-on #nb-cursor.nb-show {
-  display: block;
-}
-
-#nb-cursor svg {
-  display: block;
-  width: 32px;
-  height: 32px;
-  overflow: visible;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: square;
 }
 
 #nb-accounts {
@@ -349,7 +315,7 @@ body.nb-cursor-on #nb-cursor.nb-show {
   color: var(--nb-accent);
 }
 
-#nb-menu :is(.nb-tab, .nb-win-close, .nb-toggle, .nb-gbtn, .nb-opt, .nb-cur, .nb-home-sw, .nb-blur, .nb-color, .nb-seg-opt):focus-visible {
+#nb-menu :is(.nb-tab, .nb-win-close, .nb-toggle, .nb-gbtn, .nb-opt, .nb-cur, .nb-home-sw, .nb-blur, .nb-color, .nb-seg-opt, .nb-info-btn):focus-visible {
   outline: 2px solid var(--nb-accent);
   outline-offset: 2px;
 }
@@ -593,26 +559,141 @@ html.nb-has-wall #nb-titlebar {
   font-size: 12px;
 }
 
-#nb-menu .nb-color {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 30px;
-  height: 24px;
-  padding: 0;
-  margin: 0;
-  border: 1px solid rgba(255,255,255,.16);
-  border-radius: 7px;
-  background: none;
+.nb-color {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
+  width: 34px;
+  height: 26px;
+  border: 2px solid var(--nb-panel);
+  border-radius: 9px;
+  background: var(--picked);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.28);
   cursor: pointer;
 }
 
-#nb-menu .nb-color::-webkit-color-swatch-wrapper {
-  padding: 2px;
+.nb-color:is(:hover, [aria-expanded="true"]) {
+  box-shadow: 0 0 0 2px var(--nb-accent);
 }
 
-#nb-menu .nb-color::-webkit-color-swatch {
-  border: 0;
-  border-radius: 5px;
+/* Nebula's own colour picker. It opens inside the menu its field is in. */
+#nb-picker {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  width: 236px;
+  padding: 12px;
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgba(255,255,255,.1), rgba(255,255,255,.02)), var(--nb-panel);
+  box-shadow: 0 18px 44px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.24);
+  color: var(--nb-text);
+  font: 13px/1.4 'Segoe UI Variable','Segoe UI',sans-serif;
+  user-select: none;
+  animation: nb-in .12s ease-out;
+}
+
+#nb-picker :is(.nb-cp-area, .nb-cp-hue) {
+  position: relative;
+  outline: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+#nb-picker .nb-cp-area {
+  height: 136px;
+  border-radius: 11px;
+  background: linear-gradient(0deg, #000, transparent), linear-gradient(90deg, #fff, transparent), hsl(var(--hue) 100% 50%);
+}
+
+#nb-picker .nb-cp-hue {
+  height: 14px;
+  margin: 12px 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f00, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00);
+}
+
+#nb-picker i {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  box-sizing: border-box;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px rgba(0,0,0,.6);
+  pointer-events: none;
+}
+
+#nb-picker .nb-cp-area i {
+  left: var(--x);
+  top: var(--y);
+  background: var(--now);
+}
+
+#nb-picker .nb-cp-hue i {
+  left: var(--hue-x);
+  top: 50%;
+  background: hsl(var(--hue) 100% 50%);
+}
+
+#nb-picker :focus-visible > i {
+  box-shadow: 0 0 0 3px var(--nb-accent), 0 1px 5px rgba(0,0,0,.6);
+}
+
+#nb-picker .nb-cp-row {
+  display: flex;
+  gap: 8px;
+}
+
+#nb-picker .nb-cp-now {
+  flex: none;
+  width: 44px;
+  border-radius: 9px;
+  background: var(--now);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.2);
+}
+
+#nb-picker .nb-cp-hex {
+  all: unset;
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(0,0,0,.3);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.14);
+  color: var(--nb-text);
+  font: 600 12.5px/1.4 Consolas, monospace;
+  text-transform: uppercase;
+  user-select: text;
+}
+
+#nb-picker .nb-cp-hex:focus {
+  box-shadow: inset 0 0 0 1px var(--nb-accent);
+}
+
+#nb-picker .nb-cp-hex.nb-cp-bad {
+  box-shadow: inset 0 0 0 1px #ff7a7a;
+}
+
+#nb-picker .nb-cp-presets {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+
+#nb-picker .nb-cp-presets button {
+  all: unset;
+  height: 20px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.24);
+  cursor: pointer;
+}
+
+#nb-picker .nb-cp-presets button:is(:hover, :focus-visible) {
+  box-shadow: 0 0 0 2px var(--nb-text);
 }
 
 #nb-menu .nb-save {
@@ -1848,12 +1929,6 @@ html[data-nb-light].nb-glass #nb-accounts {
   }
 }
 
-/* The drawn cursor cannot reach full-screen video, so the system one returns there. */
-body.nb-cursor-on :fullscreen,
-body.nb-cursor-on :fullscreen * {
-  cursor: auto !important;
-}
-
 /* The login page's artwork keeps its shapes and takes its colours from the theme. */
 #app-mount [class*="characterBackground_"] {
   isolation: isolate;
@@ -2100,4 +2175,73 @@ body.nb-cursor-on :fullscreen * {
 
 #nb-menu .nb-data-status.nb-error {
   color: #fca5a5;
+}
+
+#nb-menu .nb-info-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: calc(100% - 28px);
+  margin: 0 14px 10px;
+  padding: 10px 12px;
+  color: var(--nb-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+#nb-menu .nb-invite {
+  background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,0) 60%), #5865f2;
+  color: #fff;
+}
+
+#nb-menu .nb-logo {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  fill: currentColor;
+}
+
+#nb-menu .nb-paused {
+  margin: 8px 14px 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.08);
+  font-size: 12px;
+}
+
+#nb-menu .nb-group[inert] {
+  opacity: .4;
+}
+
+/* Full performance. Movement ends at once rather than never starting, as Discord waits to hear
+   that some of it has ended. */
+html.nb-fast *,
+html.nb-fast *::before,
+html.nb-fast *::after {
+  animation-duration: .001ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .001ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  will-change: auto !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html.nb-fast :is(#nb-menu .nb-win, #nb-accounts, #nb-update .nb-u-card, #nb-picker) {
+  background: var(--nb-panel);
+  box-shadow: none;
+}
+
+html.nb-fast :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn {
+  box-shadow: none;
+}
+
+html.nb-fast :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn::before {
+  display: none;
 }

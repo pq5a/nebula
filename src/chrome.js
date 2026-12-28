@@ -29,6 +29,9 @@
     { id: "mocha", name: "Mocha", blurb: "Cream on dark coffee", bg: "#14100d", panel: "#211a15", accent: "#dcb999", text: "#f6ebe1", muted: "#a59384", hue: 28, tint: 22, accentHue: 29 }
   ];
 
+  // What Nebula's own bars and menus wear under full performance. Discord then keeps its own colours.
+  var PERFORMANCE_THEME = { id: "performance", name: "Full performance", blurb: "", bg: "#121214", panel: "#1c1d22", accent: "#5865f2", text: "#f2f3f5", muted: "#a0a3ab", hue: 230, tint: 8, accentHue: 235 };
+
   var CURSORS = [
     { id: "system", name: "System", shape: '<path d="M9 4v18l4.6-4.4 3 6.4 2.6-1.2-3-6.3H22z" fill="currentColor" stroke-width="1"/>' },
     { id: "cross", name: "Cross", shape: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>' },
@@ -57,7 +60,10 @@
     restore: '<svg viewBox="0 0 10 10"><path d="M3.5 1.5h5v5"/><path d="M1.5 3.5h5v5h-5z"/></svg>',
     close: '<svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>',
     user: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 14c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4"/></svg>',
-    gear: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.4 3.4l1.5 1.5M11.1 11.1l1.5 1.5M3.4 12.6l1.5-1.5M11.1 4.9l1.5-1.5"/></svg>',
+    settings: '<svg viewBox="0 0 16 16"><path d="M2 4.6h6M12.4 4.6H14M2 11.4h1.6M8 11.4h6"/><circle cx="10.2" cy="4.6" r="2.1"/><circle cx="5.8" cy="11.4" r="2.1"/></svg>',
+    info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.9"/><path d="M8 7.4v3.7M8 4.9h.01"/></svg>',
+    discord: '<svg class="nb-logo" viewBox="0 0 24 24"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/></svg>',
+    github: '<svg class="nb-logo" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>',
     pin: '<svg viewBox="0 0 16 16"><path d="M8 14.2S3.2 10 3.2 6.6a4.8 4.8 0 0 1 9.6 0C12.8 10 8 14.2 8 14.2z"/><circle cx="8" cy="6.6" r="1.7"/></svg>',
     clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.5"/></svg>',
     search: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.4 13.4"/></svg>',
@@ -101,6 +107,8 @@
   var IDLE_CHECK_MS = 1000;
   var PROFILE_POLL_MS = 3000;
   var DISCORD_BRAND = "#5865f2";
+  var INVITE_URL = "https://discord.gg/59pW6tTu4N";
+  var REPO_URL = "https://github.com/pq5a/nebula";
   var DISCORD_EPOCH_MS = 1420070400000n;
   // Searching all of Discord's code takes a moment, so a failed search waits before the next.
   var STORE_SEARCH_WAIT_MS = 10000;
@@ -127,7 +135,8 @@
   }
 
   function readSettings(prefs) {
-    return {
+    var saved = {
+      performance: prefs.performance === true,
       themeId: prefs.theme || "nebula",
       customColors: prefs.custom || null,
       throttle: prefs.throttle !== false,
@@ -149,6 +158,11 @@
       version: prefs.version || "",
       canUpdate: prefs.canUpdate === true
     };
+    // Full performance only covers the saved looks. They are read again once it is off.
+    if (saved.performance) {
+      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, cursorId: "system", homeId: "default", throttle: true });
+    }
+    return saved;
   }
 
   var settings = readSettings(window.__nebulaPrefs || {});
@@ -313,6 +327,35 @@
     updateSlowdown();
   };
 
+  // ---------------------------------------------------------------- full performance
+
+  // Discord turns off its own animations for people who asked Windows for less motion, and
+  // listens for that to change. Full performance gives it the same answer.
+  var MOTION_QUERY = /^\s*\(\s*prefers-reduced-motion\s*(:\s*reduce\s*)?\)\s*$/i;
+  var nativeMatchMedia = window.matchMedia.bind(window);
+  var motionList = nativeMatchMedia("(prefers-reduced-motion: reduce)");
+  var nativeMatches = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, "matches").get;
+
+  Object.defineProperty(motionList, "matches", {
+    configurable: true,
+    get: function () { return settings.performance || nativeMatches.call(motionList); }
+  });
+
+  window.matchMedia = function (query) {
+    return MOTION_QUERY.test(query) ? motionList : nativeMatchMedia(query);
+  };
+
+  function announceMotion() {
+    motionList.dispatchEvent(new MediaQueryListEvent("change", { media: motionList.media, matches: motionList.matches }));
+  }
+
+  // Nebula's marks on the root element, which Discord removes when it rewrites its classes.
+  function markRoot() {
+    rootElement.classList.toggle("nb-fast", settings.performance);
+    rootElement.classList.toggle("nb-glass", settings.glass);
+    rootElement.classList.toggle("nb-has-wall", hasWall);
+  }
+
   // ---------------------------------------------------------------- colour maths
 
   function rgbToHsl(red, green, blue) {
@@ -452,6 +495,7 @@
   }
 
   function themeById(id) {
+    if (id === PERFORMANCE_THEME.id) return PERFORMANCE_THEME;
     if (id === "custom" && settings.customColors) {
       return makeCustomTheme(settings.customColors.bg, settings.customColors.accent);
     }
@@ -816,8 +860,19 @@
       names.map(function (name) { return name + ":inherit!important"; }).join(";") + "}";
   }
 
+  // Gives Discord its own colours back.
+  function clearColors() {
+    Object.keys(appliedColors).forEach(function (name) { rootElement.style.removeProperty(name); });
+    appliedColors = {};
+    settledStyle = nestedNames = "";
+    if (nestedThemeStyle.textContent) nestedThemeStyle.textContent = "";
+    rootElement.removeAttribute("data-nb-light");
+    if (styleObserver) styleObserver.takeRecords();
+  }
+
   // `rescan` re-reads Discord's palette, for when its stylesheets changed.
   function retheme(rescan) {
+    if (settings.performance) return clearColors();
     if (rescan) refreshOriginalColors();
     rootElement.toggleAttribute("data-nb-light", isLightMode());
     recolor(currentTheme);
@@ -877,28 +932,28 @@
 
   // ---------------------------------------------------------------- cursor
 
-  var cursorElement = null;
+  var cursorStyle = null;
   var cursorPicker = null;
   var isCustomCursor = false;
 
-  // Set while Windows moves the window: the page hears nothing then, so the cursor stays put.
-  var isMovingWindow = false;
-
-  function hideCursor() {
-    if (!isMovingWindow) cursorElement.classList.remove("nb-show");
-  }
-
-  function startWindowDrag() {
-    isMovingWindow = true;
-    send("drag");
+  // Windows draws the pointer from this picture, so it never trails behind the mouse as an
+  // element moved by the page does. The dark outline keeps it visible on light surfaces.
+  function cursorValue(shape) {
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke-linecap="square">' +
+      '<g stroke="#000" color="#000" stroke-width="4" stroke-opacity=".75">' + shape.replace(' stroke="none"', "") + "</g>" +
+      '<g stroke="#fff" color="#fff" stroke-width="2">' + shape + "</g></svg>";
+    return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '") 16 16, crosshair';
   }
 
   function applyCursor(cursor) {
     settings.cursorId = cursor.id;
     isCustomCursor = cursor.id !== "system";
     document.body.classList.toggle("nb-cursor-on", isCustomCursor);
-    if (isCustomCursor) cursorElement.innerHTML = '<svg viewBox="0 0 32 32">' + cursor.shape + "</svg>";
-    else hideCursor();
+    // The window's edges keep their resize arrows, and full-screen video the system's pointer.
+    cursorStyle.textContent = isCustomCursor
+      ? "body.nb-cursor-on, body.nb-cursor-on :not([data-resize]) { cursor: " + cursorValue(cursor.shape) + " !important; }\n" +
+        "body.nb-cursor-on :fullscreen, body.nb-cursor-on :fullscreen * { cursor: auto !important; }"
+      : "";
     markSelected(cursorPicker, ".nb-cur", cursor.id);
   }
 
@@ -917,33 +972,15 @@
     return region === "drag";
   }
 
-  function buildCursor() {
-    cursorElement = createElement("div");
-    cursorElement.id = "nb-cursor";
-    cursorElement.setAttribute("aria-hidden", "true");
-    document.body.appendChild(cursorElement);
-    document.addEventListener("mousemove", function (event) {
-      if (!isCustomCursor) return;
-      isMovingWindow = false;
-      // The edges of the window show the system's resize arrows.
-      if (event.target.dataset && event.target.dataset.resize) return hideCursor();
-      cursorElement.style.transform = "translate(" + event.clientX + "px," + event.clientY + "px)";
-      cursorElement.classList.add("nb-show");
-    }, { passive: true });
-    document.documentElement.addEventListener("mouseleave", hideCursor);
-    // Discord marks its own top bar as a native drag area, where Windows takes the mouse and
-    // the page stops hearing it move. chrome.css turns that off while a cursor is drawn, so
-    // dragging the window by that bar is done here instead.
+  // Discord marks its own top bar as a native drag area, where Windows shows its own pointer.
+  // chrome.css turns that off while a custom one is chosen, so dragging the window by that bar
+  // is done here instead.
+  function wireCursorDrag() {
     document.addEventListener("mousedown", function (event) {
       if (!isCustomCursor || event.button !== 0 || event.target.closest("#nb-titlebar")) return;
       if (!isNativeDragArea(event.target)) return;
-      if (event.detail === 2) send("maximize");
-      else startWindowDrag();
+      send(event.detail === 2 ? "maximize" : "drag");
     });
-    // Embedded frames show their own pointer and report no movement.
-    document.addEventListener("mouseover", function (event) {
-      if (event.target.tagName === "IFRAME") hideCursor();
-    }, { passive: true });
   }
 
   function renderCursorPicker() {
@@ -1589,7 +1626,7 @@
   // browser does those itself.
   function onKeyDown(event) {
     var front = frontWindow();
-    if (runShortcut(event)) { /* done */ }
+    if (runShortcut(event) || (colorPicker && colorPicker.onKey(event))) { /* done */ }
     else if (front) front.onKey(event);
     // Escape would otherwise also reach Discord, which marks the open channel as read.
     else if (!closePopoversWithEscape(event)) {
@@ -1655,6 +1692,7 @@
       },
       close: function () {
         if (!popover.isOpen()) return;
+        if (colorPicker) colorPicker.closeIn(panel);
         panel.classList.remove("open");
         trigger.setAttribute("aria-expanded", "false");
         if (hooks && hooks.onClose) hooks.onClose();
@@ -1677,6 +1715,269 @@
         if (!popover.contains(event.target)) popover.close();
       });
     });
+  }
+
+  // ---------------------------------------------------------------- colour picker
+
+  var PICKER_HOSTS = "#nb-menu, #nb-dev";
+  var colorPicker = null;
+
+  // A button that holds a colour and opens Nebula's own picker. Like the browser's colour field
+  // it has a `value`, and sends `input` while picking and `change` once a colour is settled.
+  function createColorField(label, presets) {
+    var field = createElement("button", "nb-color");
+    var value = "#000000";
+    field.type = "button";
+    field.title = label;
+    field.setAttribute("aria-label", label + " colour");
+    field.setAttribute("aria-haspopup", "dialog");
+    Object.defineProperty(field, "value", {
+      get: function () { return value; },
+      set: function (hex) {
+        value = String(hex).toLowerCase();
+        field.style.setProperty("--picked", value);
+        if (colorPicker) colorPicker.sync(field);
+      }
+    });
+    field.value = value;
+    field.addEventListener("click", function () {
+      if (!colorPicker) colorPicker = buildColorPicker();
+      colorPicker.toggle(field, label, presets || THEMES.map(function (theme) { return theme.accent; }));
+    });
+    return field;
+  }
+
+  // Hue in degrees, saturation and brightness from 0 to 1.
+  function hexToHsv(hex) {
+    var rgb = hexToRgb(hex);
+    var max = Math.max.apply(null, rgb);
+    var min = Math.min.apply(null, rgb);
+    return { hue: rgbToHsl(rgb[0], rgb[1], rgb[2])[0], saturation: max ? (max - min) / max : 0, brightness: max / 255 };
+  }
+
+  function hsvToHex(hsv) {
+    var lightness = hsv.brightness * (1 - hsv.saturation / 2);
+    var room = Math.min(lightness, 1 - lightness);
+    return hslToHex(hsv.hue, room ? (hsv.brightness - lightness) / room * 100 : 0, lightness * 100);
+  }
+
+  function limit(value, max) {
+    return Math.min(max, Math.max(0, value));
+  }
+
+  function buildColorPicker() {
+    var panel = createElement("div");
+    panel.id = "nb-picker";
+    panel.setAttribute("role", "dialog");
+    panel.innerHTML =
+      '<div class="nb-cp-area" role="slider" tabindex="0" aria-label="Saturation and brightness"><i></i></div>' +
+      '<div class="nb-cp-hue" role="slider" tabindex="0" aria-label="Hue" aria-valuemin="0" aria-valuemax="360"><i></i></div>' +
+      '<div class="nb-cp-row"><span class="nb-cp-now"></span>' +
+      '<input class="nb-cp-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour"></div>' +
+      '<div class="nb-cp-presets" role="group" aria-label="Suggested colours"></div>';
+    var area = panel.querySelector(".nb-cp-area");
+    var hueBar = panel.querySelector(".nb-cp-hue");
+    var hexInput = panel.querySelector(".nb-cp-hex");
+    var presetList = panel.querySelector(".nb-cp-presets");
+    var field = null;
+    var hsv = { hue: 0, saturation: 0, brightness: 0 };
+    var isUnsettled = false;
+
+    function draw() {
+      panel.style.setProperty("--hue", hsv.hue);
+      panel.style.setProperty("--x", hsv.saturation * 100 + "%");
+      panel.style.setProperty("--y", (1 - hsv.brightness) * 100 + "%");
+      panel.style.setProperty("--hue-x", hsv.hue / 3.6 + "%");
+      panel.style.setProperty("--now", field.value);
+      hueBar.setAttribute("aria-valuenow", Math.round(hsv.hue));
+      area.setAttribute("aria-valuenow", Math.round(hsv.saturation * 100));
+      area.setAttribute("aria-valuetext", "Saturation " + Math.round(hsv.saturation * 100) + "%, brightness " + Math.round(hsv.brightness * 100) + "%");
+      // Rewriting what is being typed would move the caret.
+      if (document.activeElement !== hexInput) hexInput.value = field.value;
+    }
+
+    // Greys and black have no hue of their own, so the one on the bar stays.
+    function read(hex) {
+      var next = hexToHsv(hex);
+      if (!next.saturation || !next.brightness) next.hue = hsv.hue;
+      if (!next.brightness) next.saturation = hsv.saturation;
+      hsv = next;
+    }
+
+    function settle() {
+      if (!isUnsettled) return;
+      isUnsettled = false;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    function pick(hex) {
+      if (hex === field.value) return draw();
+      isUnsettled = true;
+      field.value = hex;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    function pickHsv() {
+      pick(hsvToHex(hsv));
+    }
+
+    function followPointer(element, move) {
+      var isHeld = false;
+      element.addEventListener("pointerdown", function (event) {
+        if (event.button !== 0) return;
+        isHeld = true;
+        element.setPointerCapture(event.pointerId);
+        moveTo(event);
+      });
+      element.addEventListener("pointermove", function (event) { if (isHeld) moveTo(event); });
+      ["pointerup", "pointercancel"].forEach(function (type) {
+        element.addEventListener(type, function () {
+          if (!isHeld) return;
+          isHeld = false;
+          settle();
+        });
+      });
+      function moveTo(event) {
+        var box = element.getBoundingClientRect();
+        move(limit((event.clientX - box.left) / box.width, 1), limit((event.clientY - box.top) / box.height, 1));
+        pickHsv();
+      }
+    }
+
+    followPointer(area, function (x, y) {
+      hsv.saturation = x;
+      hsv.brightness = 1 - y;
+    });
+    followPointer(hueBar, function (x) { hsv.hue = x * 360; });
+
+    // The # and the short form are optional.
+    function typedHex() {
+      var match = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(hexInput.value.trim());
+      if (!match) return "";
+      var digits = match[1].length === 3 ? match[1].replace(/./g, "$&$&") : match[1];
+      return "#" + digits.toLowerCase();
+    }
+
+    hexInput.addEventListener("input", function () {
+      var hex = typedHex();
+      hexInput.classList.toggle("nb-cp-bad", !hex);
+      // Three digits may be the start of six, so they wait for Enter.
+      if (hex && hexInput.value.trim().replace("#", "").length === 6) pick(hex);
+    });
+
+    function finishTyping() {
+      var hex = typedHex();
+      if (hex) pick(hex);
+      hexInput.classList.remove("nb-cp-bad");
+      hexInput.value = field.value;
+      settle();
+    }
+
+    hexInput.addEventListener("blur", function () { if (field) finishTyping(); });
+
+    presetList.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-hex]");
+      if (!button) return;
+      pick(button.dataset.hex);
+      settle();
+    });
+
+    function place(host) {
+      var outer = host.getBoundingClientRect();
+      var box = field.getBoundingClientRect();
+      var left = box.left - outer.left - host.clientLeft;
+      var below = box.bottom - outer.top - host.clientTop + 8;
+      var above = box.top - outer.top - host.clientTop - panel.offsetHeight - 8;
+      var top = below + panel.offsetHeight > host.clientHeight - 8 && above >= 8 ? above : below;
+      panel.style.left = Math.max(8, Math.min(left, host.clientWidth - panel.offsetWidth - 8)) + "px";
+      panel.style.top = Math.max(8, Math.min(top, host.clientHeight - panel.offsetHeight - 8)) + "px";
+    }
+
+    function open(nextField, label, presets) {
+      var host = nextField.closest(PICKER_HOSTS);
+      if (!host) return;
+      field = nextField;
+      panel.setAttribute("aria-label", label + " colour");
+      presetList.replaceChildren.apply(presetList, presets.map(function (hex) {
+        var button = createElement("button");
+        button.type = "button";
+        button.dataset.hex = hex;
+        button.title = hex;
+        button.setAttribute("aria-label", hex);
+        button.style.background = hex;
+        return button;
+      }));
+      host.appendChild(panel);
+      field.setAttribute("aria-expanded", "true");
+      read(field.value);
+      hexInput.value = field.value;
+      draw();
+      place(host);
+      area.focus({ preventScroll: true });
+    }
+
+    function close() {
+      if (!field) return;
+      if (document.activeElement === hexInput) finishTyping();
+      settle();
+      var hadFocus = panel.contains(document.activeElement);
+      var closed = field;
+      field = null;
+      closed.setAttribute("aria-expanded", "false");
+      panel.remove();
+      if (hadFocus) closed.focus({ preventScroll: true });
+    }
+
+    document.addEventListener("mousedown", function (event) {
+      if (!field || panel.contains(event.target)) return;
+      // Its own button closes it with the click that follows.
+      if (!(field.closest("label") || field).contains(event.target)) close();
+    }, true);
+    document.addEventListener("scroll", function (event) {
+      if (field && event.target.contains(field)) close();
+    }, true);
+    window.addEventListener("resize", close);
+
+    return {
+      toggle: function (nextField, label, presets) {
+        var isSame = nextField === field;
+        close();
+        if (!isSame) open(nextField, label, presets);
+      },
+      sync: function (changed) {
+        if (changed !== field) return;
+        if (hsvToHex(hsv) !== field.value) read(field.value);
+        draw();
+      },
+      closeIn: function (host) { if (host.contains(panel)) close(); },
+      // Whether the picker used the key, which then goes no further.
+      onKey: function (event) {
+        if (!field || event.isComposing) return false;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          close();
+          return true;
+        }
+        if (event.target === hexInput && event.key === "Enter") {
+          event.preventDefault();
+          finishTyping();
+          return true;
+        }
+        var x = { ArrowRight: 1, ArrowLeft: -1 }[event.key] || 0;
+        var y = { ArrowUp: 1, ArrowDown: -1 }[event.key] || 0;
+        if ((!x && !y) || (event.target !== area && event.target !== hueBar)) return false;
+        event.preventDefault();
+        var step = event.shiftKey ? 0.1 : 0.01;
+        if (event.target === hueBar) {
+          hsv.hue = limit(hsv.hue + (x + y) * step * 360, 360);
+        } else {
+          hsv.saturation = limit(hsv.saturation + x * step, 1);
+          hsv.brightness = limit(hsv.brightness + y * step, 1);
+        }
+        pickHsv();
+        return true;
+      }
+    };
   }
 
   // ---------------------------------------------------------------- settings menu
@@ -1729,13 +2030,15 @@
     { keys: ["Alt", "Shift", "T"], name: "Always on top" }
   ];
 
+  // Tabs whose settings have no effect under full performance.
+  var PAUSED_TABS = ["themes", "look", "widgets"];
+
   var TABS = [
     { id: "themes", name: "Themes", icon: ICONS.theme, html:
       group("Theme", [item('<div class="nb-m-list" role="radiogroup" aria-label="Theme"></div>', "colour color")]) +
       group("Make your own", [
         item('<div class="nb-m-custom">' +
-          '<label class="nb-pick"><input class="nb-color nb-c-bg" type="color" title="Background">Background</label>' +
-          '<label class="nb-pick"><input class="nb-color nb-c-accent" type="color" title="Accent">Accent</label>' +
+          '<label class="nb-pick nb-pick-bg">Background</label><label class="nb-pick nb-pick-accent">Accent</label>' +
           '<button class="nb-save nb-gbtn nb-primary" type="button">Save theme</button></div>' +
           hint("Pick two colours to preview them. Save keeps them."), "custom color"),
         item('<div class="nb-data-btns"><button class="nb-match nb-gbtn" type="button">Match my picture</button></div>' + status("nb-match-status") +
@@ -1774,6 +2077,9 @@
         switchItem("nb-badge-toggle", "Unread badge", "Shows unread messages on the taskbar button.", "notifications mentions count behavior")
       ]) },
     { id: "power", name: "Performance", icon: ICONS.power, html:
+      group("Full performance", [switchItem("nb-fast-toggle", "Make everything as fast as possible",
+        "Turns off themes, colours, your background picture, liquid glass, custom cursors, the right dock and animations, in Discord too. Turn it off and they all come back as they were.",
+        "speed fps lag light low end gpu cpu memory animations")]) +
       group("Power", [switchItem("nb-throttle-toggle", "Slow to 10 FPS when tabbed out", "Saves CPU and GPU while Nebula is in the background.", "battery fps throttle")]) },
     { id: "keys", name: "Shortcuts", icon: ICONS.keyboard, html:
       group("Keyboard shortcuts", SHORTCUTS.map(function (shortcut) {
@@ -1781,9 +2087,6 @@
           shortcut.keys.map(function (key) { return "<kbd>" + key + "</kbd>"; }).join("<i>+</i>") + "</span></div>", "hotkey keys " + shortcut.keys.join("+"));
       }), "hotkeys") },
     { id: "data", name: "Data & setup", icon: ICONS.data, html:
-      group("Updates", [item(
-        '<div class="nb-version-row"><span class="nb-version"></span><button class="nb-check nb-gbtn" type="button">Check for updates</button></div>' +
-        status("nb-update-status") + '<div class="nb-notes nb-update-notes" role="region" aria-label="Release notes" tabindex="0" hidden></div>', "version release notes about")]) +
       group("Setup", [item(
         '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
         '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
@@ -1801,7 +2104,17 @@
         '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
         '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
         '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
-        '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>', "uninstall delete")]) }
+        '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>', "uninstall delete")]) },
+    { id: "info", name: "Info", icon: ICONS.info, html:
+      group("Updates", [item(
+        '<div class="nb-version-row"><span class="nb-version"></span><button class="nb-check nb-gbtn" type="button">Check for updates</button></div>' +
+        status("nb-update-status") + '<div class="nb-notes nb-update-notes" role="region" aria-label="Release notes" tabindex="0" hidden></div>', "version release notes about")]) +
+      group("Community", [item(
+        '<button class="nb-invite nb-gbtn nb-info-btn" type="button">' + ICONS.discord + "<span>Join our Discord</span></button>" +
+        status("nb-invite-status"), "server invite support help chat")]) +
+      group("Source code", [item(
+        '<a class="nb-gbtn nb-info-btn" href="' + REPO_URL + '" target="_blank" rel="noopener noreferrer">' + ICONS.github + "<span>Nebula on GitHub</span></a>" +
+        hint("Opens in your browser."), "repo repository open source link")]) }
   ];
 
   var WIDGETS = [
@@ -1826,7 +2139,8 @@
     '<div class="nb-body"><header class="nb-body-head"><h2 class="nb-body-title"></h2>' +
     '<button class="nb-win-close" type="button" title="Close" aria-label="Close settings">' + ICONS.close + "</button></header>" +
     TABS.map(function (tab) {
-      return '<section class="nb-page" role="tabpanel" id="nb-page-' + tab.id + '" aria-labelledby="nb-tab-' + tab.id + '" hidden><h3 class="nb-page-title">' + tab.name + "</h3>" + tab.html + "</section>";
+      return '<section class="nb-page" role="tabpanel" id="nb-page-' + tab.id + '" aria-labelledby="nb-tab-' + tab.id + '" hidden><h3 class="nb-page-title">' + tab.name + "</h3>" +
+        (PAUSED_TABS.indexOf(tab.id) < 0 ? "" : '<p class="nb-paused" hidden>Full performance is on, so these are paused. They come back when you turn it off in the Performance tab.</p>') + tab.html + "</section>";
     }).join("") + '<p class="nb-no-match" role="status"></p></div></div>';
 
   var currentTab = TABS[0].id;
@@ -2066,6 +2380,13 @@
   function syncToggles() {
     inMenu(".nb-glass-toggle").checked = settings.glass;
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
+    inMenu(".nb-throttle-toggle").disabled = settings.performance;
+    inMenu(".nb-fast-toggle").checked = settings.performance;
+    PAUSED_TABS.forEach(function (id) {
+      var page = inMenu("#nb-page-" + id);
+      page.querySelector(".nb-paused").hidden = !settings.performance;
+      page.querySelectorAll(".nb-group").forEach(function (section) { section.inert = settings.performance; });
+    });
     WINDOW_SWITCHES.forEach(function (entry) { inMenu(entry.control).checked = settings[entry.setting]; });
     showZoom(settings.zoom);
     menuPanel.querySelectorAll(".nb-seg").forEach(function (segment) {
@@ -2081,6 +2402,7 @@
   }
 
   function setDock(isOn) {
+    if (settings.performance) return;
     settings.dock = isOn;
     syncToggles();
     syncEdges();
@@ -2115,6 +2437,13 @@
     "nb-save": saveCustomTheme,
     "nb-match": matchPicture,
     "nb-code-copy": function (button) { copyText(themeCode(), button, "Copy theme code"); },
+    "nb-invite": function (button) {
+      copyToClipboard(INVITE_URL, button, function (didCopy) {
+        showStatus(".nb-invite-status", didCopy
+          ? "The invite link was copied to your clipboard."
+          : "The invite could not be copied. It is " + INVITE_URL, !didCopy);
+      });
+    },
     "nb-seg-opt": chooseSegment,
     "nb-zoom-reset": function () { setZoom(100); },
     "nb-check": function () {
@@ -2393,8 +2722,10 @@
     document.body.appendChild(menuPanel);
 
     themeList = inMenu(".nb-m-list");
-    backgroundPicker = inMenu(".nb-c-bg");
-    accentPicker = inMenu(".nb-c-accent");
+    backgroundPicker = createColorField("Background", THEMES.map(function (theme) { return theme.bg; }));
+    accentPicker = createColorField("Accent");
+    inMenu(".nb-pick-bg").prepend(backgroundPicker);
+    inMenu(".nb-pick-accent").prepend(accentPicker);
     cursorPicker = inMenu(".nb-m-cursors");
     homePicker = inMenu(".nb-m-homes");
     renderThemeList();
@@ -2435,6 +2766,10 @@
       send("throttle:" + (settings.throttle ? "on" : "off"));
       updateSlowdown();
     });
+    // Nebula saves it, then sends every setting back with the looks left out or put back in.
+    inMenu(".nb-fast-toggle").addEventListener("change", function (event) {
+      send("performance:" + (event.target.checked ? "on" : "off"));
+    });
     inMenu(".nb-dock-toggle").addEventListener("change", function (event) { setDock(event.target.checked); });
     wireWindowSettings();
     inMenu(".nb-search-input").addEventListener("input", filterSettings);
@@ -2464,6 +2799,7 @@
         syncMe();
         resetConfirmations();
         showDataStatus("");
+        showStatus(".nb-invite-status", "");
         if (!isLoadingWall) showWallStatus("");
         clearThemeNotes();
         // The other client may have changed the accounts, which decides what Export asks.
@@ -2482,10 +2818,13 @@
   }
 
   function copyText(text, button, label) {
-    function showResult(didCopy) {
+    copyToClipboard(text, button, function (didCopy) {
       button.textContent = didCopy ? "Copied" : "Copy failed";
       setTimeout(function () { button.textContent = label; }, 1500);
-    }
+    });
+  }
+
+  function copyToClipboard(text, button, showResult) {
     function copyWithSelection() {
       var area = createElement("textarea");
       area.value = text;
@@ -2865,7 +3204,7 @@
     var bar = createElement("div");
     bar.id = "nb-titlebar";
     bar.innerHTML =
-      titlebarButton("nb-settings", "settings", "Nebula settings", ICONS.gear) +
+      titlebarButton("nb-settings", "settings", "Nebula settings", ICONS.settings) +
       '<div class="nb-brand"><span class="nb-dot"></span>Nebula</div><div class="nb-spacer"></div>' +
       // Only the client that F12 opened can close itself.
       (window.__nebulaIsSplit ? titlebarButton("nb-unsplit", "unsplit", "Close split", ICONS.close) : "") +
@@ -2887,8 +3226,7 @@
 
     bar.addEventListener("mousedown", function (event) {
       if (event.button !== 0 || event.target.closest("button")) return;
-      if (event.detail === 2) send("maximize");
-      else startWindowDrag();
+      send(event.detail === 2 ? "maximize" : "drag");
     });
     bar.querySelectorAll(".nb-wc, .nb-unsplit").forEach(function (button) {
       button.addEventListener("click", function () { send(button.dataset.act); });
@@ -2901,15 +3239,18 @@
   // Re-applies everything when Nebula reports settings changed elsewhere.
   window.__nebulaApply = function (prefs) {
     if (!menuPanel) return;
+    var wasFast = settings.performance;
     settings = readSettings(prefs);
     isPreviewingTheme = false;
-    rootElement.classList.toggle("nb-glass", settings.glass);
+    currentTheme = themeById(settings.themeId);
+    markRoot();
+    if (settings.performance !== wasFast) announceMotion();
     restartDrift();
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
     applyBlur();
     retheme(true);
-    applyTheme(themeById(settings.themeId), false);
+    applyTheme(currentTheme, false);
     renderThemeList();
     syncColorPickers();
     syncToggles();
@@ -2929,6 +3270,7 @@
 
   function followPointerOnGlassButtons() {
     document.addEventListener("pointermove", function (event) {
+      if (settings.performance) return;
       var button = event.target.closest && event.target.closest(".nb-gbtn");
       if (!button) return;
       var box = button.getBoundingClientRect();
@@ -2942,8 +3284,7 @@
     var lastClassName = rootElement.className;
     new MutationObserver(function () {
       if (rootElement.className === lastClassName) return;
-      rootElement.classList.toggle("nb-glass", settings.glass);
-      rootElement.classList.toggle("nb-has-wall", hasWall);
+      markRoot();
       applyHomeColor(settings.homeId);
       lastClassName = rootElement.className;
       queueRescan();
@@ -2969,11 +3310,12 @@
   function build() {
     rootElement = document.documentElement;
     // Theme rules come last so they win over the default colours.
-    addStyle("nb-chrome-css", window.__nebulaStyle + "\n" + THEMES.map(themeRule).join("\n"));
+    addStyle("nb-chrome-css", window.__nebulaStyle + "\n" + THEMES.concat(PERFORMANCE_THEME).map(themeRule).join("\n"));
     customThemeStyle = addStyle("nb-custom-css", currentTheme.id === "custom" ? themeRule(currentTheme) : "");
     nestedThemeStyle = addStyle("nb-nested-css", "");
+    cursorStyle = addStyle("nb-cursor-css", "");
     rootElement.setAttribute("data-nb-theme", currentTheme.id);
-    rootElement.classList.toggle("nb-glass", settings.glass);
+    markRoot();
 
     buildAmbientLayer();
     buildWall();
@@ -2981,7 +3323,7 @@
     buildEdges(titlebar);
     buildMenu(titlebar.querySelector(".nb-settings"));
     buildAccounts(titlebar.querySelector(".nb-account"));
-    buildCursor();
+    wireCursorDrag();
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
     wirePopoverDismissal();
@@ -3011,7 +3353,7 @@
 
     // Extension point for optional scripts, such as the dev menu.
     document.dispatchEvent(new CustomEvent("nebula:ready", {
-      detail: { titlebar: titlebar, createPopover: createPopover, createColorPreview: createColorPreview, copyText: copyText }
+      detail: { titlebar: titlebar, createPopover: createPopover, createColorPreview: createColorPreview, createColorField: createColorField, copyText: copyText }
     }));
   }
 
