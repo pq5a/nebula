@@ -1202,6 +1202,13 @@ impl App {
                 );
                 self.sync_other_panes(pane);
             }
+            PageMessage::WallSides(is_on) => {
+                report(
+                    "the background setting",
+                    prefs::set_switch(data_dir, "wall-sides", is_on),
+                );
+                self.sync_other_panes(pane);
+            }
             PageMessage::Throttle(is_on) => {
                 report(
                     "the power setting",

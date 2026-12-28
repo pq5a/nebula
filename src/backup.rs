@@ -29,12 +29,13 @@ type Settings = BTreeMap<String, String>;
 
 /// Every setting that belongs in a backup. `setup-done` and `window` are about this PC, so they
 /// stay out.
-const KEYS: [&str; 22] = [
+const KEYS: [&str; 23] = [
     "theme",
     "custom-theme",
     "throttle",
     "cursor",
     "glass",
+    "wall-sides",
     "home-color",
     "dock",
     "dock-order",
@@ -77,6 +78,7 @@ fn is_valid(key: &str, value: &str) -> bool {
         "custom-theme" => themes::parse_custom(value).is_some(),
         "throttle"
         | "glass"
+        | "wall-sides"
         | "dock"
         | prefs::ON_TOP_KEY
         | prefs::CLOSE_TO_TRAY_KEY

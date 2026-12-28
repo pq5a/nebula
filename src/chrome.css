@@ -539,6 +539,45 @@ html.nb-has-wall #app-mount {
   background: transparent !important;
 }
 
+/* With the setting on, Discord's own surfaces stop tinting the picture, each area by a different
+   amount, and one even tint covers it instead. Menus and dialogs are outside the base layer and
+   keep theirs. */
+html.nb-has-wall.nb-wall-sides #app-mount [class*="baseLayer_"] {
+  --background-base-lowest: transparent !important;
+  --background-base-lower: transparent !important;
+  --background-base-low: transparent !important;
+  --app-frame-background: transparent !important;
+  --chat-background-default: transparent !important;
+  --custom-channel-members-bg: transparent !important;
+}
+
+/* With the two .3 layers Discord has below its base layer this comes to the dock's .73. */
+html.nb-has-wall.nb-wall-sides:not([data-nb-light]) #nb-wall::after {
+  opacity: .45;
+}
+
+html.nb-has-wall.nb-wall-sides #app-mount :is([class*="guilds_"], [class*="sidebar_"]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Profiles with custom colours paint their own gradient. */
+html.nb-has-wall.nb-wall-sides #app-mount :is(.user-profile-sidebar, .user-profile-sidebar [class*="inner_"]) {
+  background: transparent !important;
+}
+
+/* The message list scrolls under the user panel, so it stays frosted rather than clear. */
+html.nb-has-wall.nb-wall-sides #app-mount [class*="panels_"] {
+  background: color-mix(in srgb, var(--nb-panel) 55%, transparent) !important;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+/* Discord's own title bar lies under Nebula's, which is see-through here. */
+html:is(.nb-has-wall, .nb-glass) #app-mount [class*="base_"] > [class*="bar_"]:not([class*="sidebar_"]) {
+  visibility: hidden;
+}
+
 html.nb-has-wall #nb-titlebar {
   background: color-mix(in srgb, var(--nb-panel) 55%, transparent);
 }

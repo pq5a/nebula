@@ -124,6 +124,11 @@ pub fn glass(data_dir: &Path) -> bool {
     userdata::get(data_dir, "glass").is_some_and(|value| value == "on")
 }
 
+/// The background picture also behind the server list, sidebars and profile panel.
+pub fn wall_sides(data_dir: &Path) -> bool {
+    userdata::get(data_dir, "wall-sides").is_some_and(|value| value == "on")
+}
+
 pub fn vencord(data_dir: &Path) -> bool {
     userdata::get(data_dir, "no-vencord").is_none()
 }
@@ -143,6 +148,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "throttle": throttle(data_dir),
         "cursor": cursor(data_dir),
         "glass": glass(data_dir),
+        "wallSides": wall_sides(data_dir),
         "home": home_color(data_dir),
         "dock": dock_on,
         "hiddenWidgets": dock::hidden(data_dir),

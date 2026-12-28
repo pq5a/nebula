@@ -142,6 +142,7 @@
       throttle: prefs.throttle !== false,
       cursorId: prefs.cursor || "system",
       glass: prefs.glass === true,
+      wallSides: prefs.wallSides === true,
       homeId: prefs.home || "default",
       dock: prefs.dock === true,
       hiddenWidgets: prefs.hiddenWidgets || [],
@@ -160,7 +161,7 @@
     };
     // Full performance only covers the saved looks. They are read again once it is off.
     if (saved.performance) {
-      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, cursorId: "system", homeId: "default", throttle: true });
+      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, wallSides: false, cursorId: "system", homeId: "default", throttle: true });
     }
     return saved;
   }
@@ -354,6 +355,7 @@
     rootElement.classList.toggle("nb-fast", settings.performance);
     rootElement.classList.toggle("nb-glass", settings.glass);
     rootElement.classList.toggle("nb-has-wall", hasWall);
+    rootElement.classList.toggle("nb-wall-sides", settings.wallSides);
   }
 
   // ---------------------------------------------------------------- colour maths
@@ -1157,6 +1159,12 @@
     retheme(true);
   }
 
+  function setWallSides(isOn) {
+    settings.wallSides = isOn;
+    rootElement.classList.toggle("nb-wall-sides", isOn);
+    send("wall-sides:" + (isOn ? "on" : "off"));
+  }
+
   // Glass blurs what drifts behind it, over and over, so the colours only drift while Nebula is
   // being used. Their speed eases in and out, as stopping dead would show.
   var isDriftWanted = false;
@@ -1277,6 +1285,7 @@
     inMenu(".nb-wall-choose").textContent = hasWall ? "Change picture" : "Choose picture";
     inMenu(".nb-wall-remove").hidden = !hasWall;
     inMenu(".nb-blur-row").hidden = !hasWall;
+    inMenu(".nb-wall-sides-toggle").closest(".nb-wall-sides-row").hidden = !hasWall;
   }
 
   window.__nebulaBackground = function (dataUrl) {
@@ -2056,7 +2065,8 @@
         '<button class="nb-wall-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
         '<input class="nb-wall-file" type="file" accept="image/*" aria-label="Background picture" hidden>' +
         '<label class="nb-blur-row" hidden><span>Blur</span><input class="nb-blur" type="range" min="0" max="40" step="1"><span class="nb-blur-value"></span></label>' +
-        status("nb-wall-status") + hint("Shown behind Discord instead of a solid colour. Animated pictures stay still."), "wallpaper image")]) +
+        status("nb-wall-status") + hint("Shown behind Discord instead of a solid colour. Animated pictures stay still."), "wallpaper image"),
+        '<div class="nb-wall-sides-row" hidden>' + switchItem("nb-wall-sides-toggle", "Picture behind sidebars", "Also shows it behind the server list, channel and message lists, your user panel and profile panels.", "background wallpaper transparent sidebar") + '</div>']) +
       group("Look", [switchItem("nb-glass-toggle", "Liquid glass", "Frosted, see-through panels in your theme colours.", "transparent blur")]) +
       group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer")]) +
       group("Discord home button", [item('<div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>', "colour color logo")]) },
@@ -2383,6 +2393,7 @@
 
   function syncToggles() {
     inMenu(".nb-glass-toggle").checked = settings.glass;
+    inMenu(".nb-wall-sides-toggle").checked = settings.wallSides;
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
     inMenu(".nb-throttle-toggle").disabled = settings.performance;
     inMenu(".nb-fast-toggle").checked = settings.performance;
@@ -2765,6 +2776,9 @@
     });
     inMenu(".nb-glass-toggle").addEventListener("change", function (event) {
       setGlass(event.target.checked);
+    });
+    inMenu(".nb-wall-sides-toggle").addEventListener("change", function (event) {
+      setWallSides(event.target.checked);
     });
     inMenu(".nb-throttle-toggle").addEventListener("change", function (event) {
       settings.throttle = event.target.checked;

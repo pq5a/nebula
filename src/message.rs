@@ -31,6 +31,7 @@ pub enum PageMessage<'a> {
     CustomTheme(&'a str),
     Palette(&'a str),
     Glass(bool),
+    WallSides(bool),
     Throttle(bool),
     Performance(bool),
     /// Percent.
@@ -141,6 +142,7 @@ impl<'a> PageMessage<'a> {
                     "custom" => Self::CustomTheme(value),
                     "palette" => Self::Palette(value),
                     "glass" => Self::Glass(switch(value)?),
+                    "wall-sides" => Self::WallSides(switch(value)?),
                     "throttle" => Self::Throttle(switch(value)?),
                     "performance" => Self::Performance(switch(value)?),
                     "zoom" => Self::Zoom(prefs::parse_zoom(value)?),

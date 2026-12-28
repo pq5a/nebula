@@ -93,7 +93,9 @@ The hash must match the one listed for that release.
 - **Background picture** (Appearance tab of the settings): shows a picture behind Discord and the
   dock instead of a solid colour, with an adjustable blur. Pictures are shrunk to at most 2560
   pixels a side, and animated ones stay still. It is saved to
-  `%APPDATA%\Nebula\background-image.txt` and is not part of exports.
+  `%APPDATA%\Nebula\background-image.txt` and is not part of exports. **Picture behind sidebars**
+  (off by default) also shows it behind the server list, channel and message lists, your user
+  panel and profile panels, with one even tint across the whole window.
 - **Memory:** the dock shares Discord's browser process instead of running its own. After 20
   seconds in the background, Nebula asks WebView2 to give back memory it can load again. Pages
   keep running, so calls and notifications are not affected. It waits while you stream or watch video.
