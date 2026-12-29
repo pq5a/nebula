@@ -17,6 +17,7 @@ use tao::event_loop::EventLoopProxy;
 use crate::{app::AppEvent, flavor};
 
 const RELEASE_API: &str = "https://api.github.com/repos/pq5a/nebula/releases/latest";
+const RELEASE_PAGE: &str = "https://github.com/pq5a/nebula/releases";
 const ASSET_NAME: &str = "Nebula.exe";
 const USER_AGENT: &str = "Nebula";
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -111,13 +112,62 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 pub fn latest_release() -> Result<Option<Release>, String> {
     let agent = agent()?;
-    let release: Value = serde_json::from_reader(
-        get(&agent, RELEASE_API, "application/vnd.github+json")?
-            .into_reader()
-            .take(MAX_JSON_BYTES),
-    )
-    .map_err(|e| format!("release lookup returned invalid JSON: {e}"))?;
+    let reply = match get(&agent, RELEASE_API, "application/vnd.github+json") {
+        Ok(reply) => reply,
+        // GitHub answers only 60 of these an hour for everyone behind one internet connection.
+        // Its website has no such limit.
+        Err(e) => return release_from_page(&agent, CURRENT_VERSION).map_err(|_| e),
+    };
+    let release: Value = serde_json::from_reader(reply.into_reader().take(MAX_JSON_BYTES))
+        .map_err(|e| format!("release lookup returned invalid JSON: {e}"))?;
     parse_release(&release, CURRENT_VERSION)
+}
+
+/// Finds the newest release on GitHub's website. The release notes and size are left out.
+fn release_from_page(agent: &ureq::Agent, current: &str) -> Result<Option<Release>, String> {
+    // This address leads to the newest release's own page, which has the version in its address.
+    let latest = get(agent, &format!("{RELEASE_PAGE}/latest"), "text/html")?;
+    let tag = latest
+        .get_url()
+        .strip_prefix(RELEASE_PAGE)
+        .and_then(|rest| rest.strip_prefix("/tag/"))
+        .filter(|tag| parse_version(tag).is_some())
+        .ok_or("the release page has no version")?
+        .to_owned();
+    if !is_newer(&tag, current) {
+        return Ok(None);
+    }
+    let mut page = String::new();
+    get(
+        agent,
+        &format!("{RELEASE_PAGE}/expanded_assets/{tag}"),
+        "text/html",
+    )?
+    .into_reader()
+    .take(MAX_JSON_BYTES)
+    .read_to_string(&mut page)
+    .map_err(|e| format!("cannot read the release page: {e}"))?;
+    let sha256 = digest_on_page(&page, &tag).ok_or("no sha256 digest on the release page")?;
+    Ok(Some(Release {
+        url: format!("{RELEASE_PAGE}/download/{tag}/{ASSET_NAME}"),
+        version: tag,
+        sha256,
+        notes: String::new(),
+        size: 0,
+    }))
+}
+
+/// The digest listed for Nebula.exe, which comes after its link and before the next file's.
+fn digest_on_page(page: &str, tag: &str) -> Option<String> {
+    let link = format!("/releases/download/{tag}/{ASSET_NAME}\"");
+    let (_, after) = page.split_once(&link)?;
+    let own = after.split("/releases/download/").next()?;
+    let (_, digest) = own.split_once("sha256:")?;
+    let digest = digest.get(..64)?;
+    digest
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then(|| digest.to_ascii_lowercase())
 }
 
 fn parse_release(release: &Value, current: &str) -> Result<Option<Release>, String> {
@@ -199,7 +249,14 @@ fn download(
     progress: &mut dyn FnMut(u8),
 ) -> Result<PathBuf, String> {
     let reply = get(&download_agent()?, &release.url, "application/octet-stream")?;
-    let bytes = read_with_progress(reply.into_reader(), release.size, MAX_EXE_BYTES, progress)?;
+    let size = match release.size {
+        0 => reply
+            .header("Content-Length")
+            .and_then(|length| length.parse().ok())
+            .unwrap_or(0),
+        size => size,
+    };
+    let bytes = read_with_progress(reply.into_reader(), size, MAX_EXE_BYTES, progress)?;
     stage(data_dir, &bytes, &release.sha256)
 }
 
@@ -545,6 +602,45 @@ mod tests {
         assert_eq!(found.notes.chars().count(), 4000);
         assert_eq!(found.size, 7);
         assert!(parse_release(&release, "9.0.0").unwrap().is_none());
+    }
+
+    #[test]
+    fn the_page_digest_is_the_one_for_nebula() {
+        let (other, own) = ("a".repeat(64), "b".repeat(64));
+        let file = |name: &str, digest: &str| {
+            format!("<a href=\"/pq5a/nebula/releases/download/v9.0.0/{name}\">x</a> {digest}")
+        };
+        let page = file("Other.exe", &format!("sha256:{other}"))
+            + &file("Nebula.exe", &format!("sha256:{own}"));
+        assert_eq!(digest_on_page(&page, "v9.0.0"), Some(own));
+        assert_eq!(digest_on_page(&page, "v8.0.0"), None);
+        // Another file's digest is never taken for Nebula's.
+        let page = file("Nebula.exe", "") + &file("Other.exe", &format!("sha256:{other}"));
+        assert_eq!(digest_on_page(&page, "v9.0.0"), None);
+        for bad in [
+            "sha256:abc".to_owned(),
+            format!("sha256:{}", "z".repeat(64)),
+        ] {
+            assert_eq!(digest_on_page(&file("Nebula.exe", &bad), "v9.0.0"), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "uses the network"]
+    fn the_website_offers_a_release_that_downloads() {
+        let agent = agent().unwrap();
+        let release = release_from_page(&agent, "0.0.1").unwrap().unwrap();
+        assert!(release_from_page(&agent, &release.version)
+            .unwrap()
+            .is_none());
+        let dir = folder("website", &[]);
+        let mut last = 0;
+        download(&release, &dir, &mut |percent| last = percent).unwrap();
+        assert_eq!(last, 100);
+        // Whatever the API says, the check finds its answer.
+        latest_release().unwrap();
+        println!("found {}", release.version);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
