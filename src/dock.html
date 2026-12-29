@@ -1387,6 +1387,10 @@
     // ------------------------------------------------------------ window
 
     // Tells Nebula which view has the keyboard.
+    // The browser's own menu has nothing for the dock, except in a text box, where it can paste.
+    document.addEventListener("contextmenu", function (event) {
+      if (!event.target.closest("input, textarea")) event.preventDefault();
+    });
     window.addEventListener("focus", function () {
       send("dock:focus");
       stayAwake();

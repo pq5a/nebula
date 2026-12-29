@@ -2264,20 +2264,66 @@ html.nb-glass [class*="panels_"] {
   box-shadow: inset 0 1px 0 rgba(255,255,255,calc(.06*var(--nb-gl-shine)));
 }
 
-/* The server and message lists are one sheet of glass, and the profile beside a direct message
-   another. What Discord paints on top of them is cleared, so that the sheet shows. */
+/* The server list, the channel or message list and the user panel are three panes of glass with a
+   gap around each. What Discord paints on top of them is cleared, so that the glass shows. */
 html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] {
   --background-base-lowest: transparent !important;
   --background-base-low: transparent !important;
   --app-frame-background: transparent !important;
-  background: var(--nb-sheet);
-  box-shadow: inset -1px 0 0 rgba(255,255,255,calc(.12*var(--nb-gl-shine))), inset 0 1px 0 rgba(255,255,255,calc(.18*var(--nb-gl-shine)));
-}
-
-html.nb-glass #app-mount [class*="sidebar_"] [class*="guilds_"] {
+  --nb-pane-gap: 8px;
+  background: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: none;
+}
+
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > :is([class*="guilds_"], [class*="sidebarList_"]) {
+  box-sizing: border-box;
+  margin-top: var(--nb-pane-gap);
+  /* Discord keeps this height up to date, as the user panel grows during a call. */
+  margin-bottom: calc(var(--custom-app-panels-height, 0px) + 2*var(--nb-pane-gap));
+  background: var(--nb-sheet);
+  border: 1px solid var(--nb-edge);
+  border-radius: 14px;
+  -webkit-backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
+  box-shadow: 0 2px 7px rgba(0,0,0,.2), var(--nb-sheet-shadow);
+}
+
+/* The lists end above the user panel now, so nothing in them has to leave room for it. */
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > :is([class*="guilds_"], [class*="sidebarList_"]) > * {
+  --custom-app-panels-height: 8px;
+}
+
+/* The pane and its gap take up the 72 pixels Discord gives the list, borders included. */
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > [class*="guilds_"] {
+  width: 64px;
+  margin-inline-start: var(--nb-pane-gap);
+  mask: none;
+}
+
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > [class*="guilds_"] > * {
+  --custom-guild-list-padding: 11px;
+  --custom-guild-list-width: 62px;
+}
+
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > [class*="guilds_"] > [class*="tree_"] > [class*="scroller_"] {
+  padding-top: 10px !important;
+  padding-bottom: 10px !important;
+}
+
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > [class*="guilds_"] > [class*="unreadMentionsIndicatorBottom_"] {
+  padding-bottom: 8px;
+}
+
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > [class*="sidebarList_"] {
+  --nb-list-width: calc(var(--custom-guild-sidebar-width) - 2*var(--nb-pane-gap));
+  width: calc(var(--nb-list-width) - 72px);
+  margin-inline: var(--nb-pane-gap);
+}
+
+html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="sidebar_"] > [class*="sidebarList_"] > * {
+  --custom-guild-sidebar-width: var(--nb-list-width);
 }
 
 /* A light profile in dark mode has dark text, so it keeps its own colours. */

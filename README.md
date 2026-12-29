@@ -108,8 +108,8 @@ The hash must match the one listed for that release.
 - **Liquid glass** (Appearance tab of the settings, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
   accounts menus and the right dock get a blurred body, a light top edge and larger
-  corners. So do the server and message lists, your user panel, profile panels, and Discord's
-  menus and submenus. Discord's main surfaces become slightly translucent over a slowly moving
+  corners. The server list, the channel or message list and your user panel become three rounded
+  panels with a gap around each. Profile panels and Discord's menus and submenus turn to glass too. Discord's main surfaces become slightly translucent over a slowly moving
   colour layer. Turning it off restores the solid look. Four sliders under the switch set its blur,
   opacity, colour and shine, and **Reset glass** puts them back. An example button under them follows as you drag.
   Every glass surface, the right dock too, changes once you let go. The settings and update windows always keep some blur and tint, so they stay readable. The choices are
