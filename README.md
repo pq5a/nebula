@@ -58,7 +58,9 @@ The hash must match the one listed for that release.
   themes and most plugin data. It is in `%APPDATA%\Nebula\vencord-data.json` (the second
   client's is in the `right-pane` folder) and is not encrypted, just like the browser
   profile it comes from. If the browser loses that data in an update, a restart or a
-  sign-out, Nebula puts it back before Vencord starts.
+  sign-out, Nebula puts it back before Vencord starts. Changes reach the copy within moments, and
+  an older one (`vencord-data.backup.json`) is kept in case the newest cannot be read. Both are only
+  deleted with Nebula itself, by the command **Wipe all data** gives you.
 - Nebula checks GitHub for a newer release each time it starts. If one exists, the prompt
   appears once Discord has loaded, with that release's notes. Choosing **Update now**
   downloads `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
@@ -108,7 +110,7 @@ The hash must match the one listed for that release.
 - **Liquid glass** (Appearance tab of the settings, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
   accounts menus and the right dock get a blurred body, a light top edge and larger
-  corners. The server list, the channel or message list and your user panel become three rounded
+  corners. The server list, the channel or message list, your user panel, the message bar and the member list become rounded
   panels with a gap around each. Profile panels and Discord's menus and submenus turn to glass too. Discord's main surfaces become slightly translucent over a slowly moving
   colour layer. Turning it off restores the solid look. Four sliders under the switch set its blur,
   opacity, colour and shine, and **Reset glass** puts them back. An example button under them follows as you drag.
@@ -159,7 +161,8 @@ The hash must match the one listed for that release.
     a dark outline. Windows draws them, so they move exactly with the mouse. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
   - **Discord home button:** the Discord logo, or one of ten colours (blue, red, green, purple,
     orange, pink, teal, yellow, white or black) for the home button in the server list. **Nebula logo**
-    (off by default) shows Nebula's moon there instead, in the colour you picked.
+    (off by default) shows Nebula's moon there instead, in the colour you picked. **Choose picture** puts your own
+    picture on the button, cut to a square. **Remove** goes back to the logo.
   - **Window:** zoom from 50% to 200% (also **Ctrl+=**, **Ctrl+-** and **Ctrl+0**), **Always on top**,
     **Close to tray** (the close button hides Nebula beside the clock instead of quitting),
     **Start with Windows** (adds Nebula to your sign-in apps through the registry's `Run` key),
@@ -186,6 +189,11 @@ The hash must match the one listed for that release.
     settings and adds accounts to the ones you have. Discord logins and the background picture are
     not included.
     "Wipe all data" shows a PowerShell command that removes what Nebula saved, see below.
+- A message button (speech bubble) beside the account button sends one message to several friends.
+  Write the message, tick the friends and press Send. Only people on your friends list are offered,
+  and each is checked again just before sending. Messages go out one at a time, two seconds apart, through
+  Discord's own code, so you can close the panel and keep using Discord. **Stop** ends it early. If Discord
+  holds messages back, Nebula stops too.
 - An account button (person icon) sits in the top-right title bar. It opens a
   dropdown of saved accounts. To add one, enter a name, email and password and press
   Save. To switch, click the account: Nebula signs out the current session and opens

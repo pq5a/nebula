@@ -13,6 +13,8 @@ mod dialogs;
 mod dock;
 mod flavor;
 mod foreground;
+#[cfg(target_os = "windows")]
+mod frame;
 mod instance;
 mod links;
 mod lookup;

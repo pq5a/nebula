@@ -29,7 +29,7 @@ type Settings = BTreeMap<String, String>;
 
 /// Every setting that belongs in a backup. `setup-done` and `window` are about this PC, so they
 /// stay out.
-const KEYS: [&str; 25] = [
+const KEYS: [&str; 26] = [
     "theme",
     "custom-theme",
     "throttle",
@@ -39,6 +39,7 @@ const KEYS: [&str; 25] = [
     "wall-sides",
     "home-color",
     "home-logo",
+    prefs::HOME_PICTURE_KEY,
     "dock",
     "dock-order",
     dock::HIDDEN_KEY,
@@ -92,6 +93,7 @@ fn is_valid(key: &str, value: &str) -> bool {
         prefs::CLOCK_HOURS_KEY => prefs::known_clock_hours(value).is_some(),
         prefs::TEMP_UNIT_KEY => prefs::known_temp_unit(value).is_some(),
         "cursor" => prefs::known_cursor(value).is_some(),
+        prefs::HOME_PICTURE_KEY => prefs::is_home_picture(value),
         "home-color" => prefs::known_home_color(value).is_some(),
         "dock-order" => dock::parse_order(value).is_some(),
         dock::HIDDEN_KEY => dock::parse_hidden(value).is_some(),

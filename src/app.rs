@@ -1384,6 +1384,13 @@ impl App {
                 );
                 self.sync_other_panes(pane);
             }
+            PageMessage::HomePicture(picture) => {
+                report(
+                    "the home picture",
+                    prefs::save_home_picture(data_dir, picture),
+                );
+                self.sync_other_panes(pane);
+            }
             PageMessage::HomeColor(id) => {
                 if let Some(id) = prefs::known_home_color(id) {
                     report("the home colour", userdata::set(data_dir, "home-color", id));
@@ -1604,6 +1611,12 @@ impl App {
         self.is_in_call() || self.states.iter().any(|state| state.is_streaming)
     }
 
+    /// Whether someone is using Nebula right now. Windows only tells when the mouse or keyboard was
+    /// last used in any program, so a game or a browser in front must not count.
+    fn is_in_use(&self) -> bool {
+        self.is_foreground && foreground::idle_time() < TRIM_BUSY_IDLE
+    }
+
     fn check_trim_in(&self, delay: Duration) {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
@@ -1620,7 +1633,7 @@ impl App {
             return Some(Duration::ZERO);
         }
         // Nothing is left over yet while Discord is still loading for the first time.
-        let is_busy = foreground::idle_time() < TRIM_BUSY_IDLE;
+        let is_busy = self.is_in_use();
         let busy_rest = if self.quick_trims >= TRIM_BUSY_MOST {
             TRIM_BUSY_LONG_REST
         } else if is_busy {
@@ -1659,7 +1672,7 @@ impl App {
 
     /// Gives memory back every now and then, in front and during calls too.
     fn on_trim_check(&mut self) {
-        let look_every = if foreground::idle_time() < TRIM_BUSY_IDLE {
+        let look_every = if self.is_in_use() {
             TRIM_BUSY_LOOK_EVERY
         } else if self.is_live() {
             TRIM_CALL_LOOK_EVERY
@@ -2355,13 +2368,10 @@ impl App {
             Ok(command) => {
                 siblings::tell(News::Quit);
                 self.is_wiped = true;
+                // The copy of Vencord's data stays until the command is run, which deletes it too.
                 self.vencord_writer.close();
                 for pane in 0..self.panes.len() {
                     self.call_page(pane, "__nebulaVencordStop", "");
-                }
-                for pane in 0..2 {
-                    let profile_dir = profile_dir(&self.data_dir, pane);
-                    report("the wipe", vencord_data::remove(&profile_dir));
                 }
                 if let Err(e) = startup::set_enabled(false) {
                     eprintln!("{e}");

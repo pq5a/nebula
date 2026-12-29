@@ -216,6 +216,7 @@ mod platform {
     }
 
     pub fn show(window: &Window, is_maximized: bool) {
+        crate::frame::watch(handle(window));
         if is_maximized {
             // tao would show the window, maximize it and hide it again on the way.
             // SAFETY: the window belongs to this thread and is alive.

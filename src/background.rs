@@ -24,7 +24,12 @@ fn lock() -> MutexGuard<'static, ()> {
 }
 
 fn is_image(data_url: &str) -> bool {
-    data_url.len() <= MAX_BYTES
+    is_image_within(data_url, MAX_BYTES)
+}
+
+/// Whether this is a picture as the page encodes them, and safe to write into a page.
+pub fn is_image_within(data_url: &str, max_bytes: usize) -> bool {
+    data_url.len() <= max_bytes
         && PREFIXES
             .iter()
             .find_map(|prefix| data_url.strip_prefix(prefix))

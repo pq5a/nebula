@@ -27,6 +27,10 @@ const TEMP_UNITS: [&str; 2] = ["c", "f"];
 
 const CURSORS: [&str; 5] = ["system", "cross", "dot", "ring", "corners"];
 
+/// The user's own picture for the home button, as the small data URL the page made.
+pub const HOME_PICTURE_KEY: &str = "home-picture";
+const MAX_HOME_PICTURE_BYTES: usize = 128 * 1024;
+
 /// Colours for the Discord home button. "default" leaves Discord's own logo.
 const HOME_COLORS: [&str; 11] = [
     "default", "blue", "red", "green", "purple", "orange", "pink", "teal", "yellow", "white",
@@ -44,6 +48,10 @@ pub fn known_cursor(id: &str) -> Option<&'static str> {
 
 pub fn known_home_color(id: &str) -> Option<&'static str> {
     find_known(&HOME_COLORS, id)
+}
+
+pub fn is_home_picture(data_url: &str) -> bool {
+    background::is_image_within(data_url, MAX_HOME_PICTURE_BYTES)
 }
 
 pub fn known_clock_hours(id: &str) -> Option<&'static str> {
@@ -118,6 +126,19 @@ fn home_logo(data_dir: &Path) -> bool {
     userdata::get(data_dir, "home-logo").is_some_and(|value| value == "on")
 }
 
+fn home_picture(data_dir: &Path) -> Option<String> {
+    userdata::get(data_dir, HOME_PICTURE_KEY).filter(|picture| is_home_picture(picture))
+}
+
+/// An empty `picture` goes back to the logo.
+pub fn save_home_picture(data_dir: &Path, picture: &str) -> io::Result<()> {
+    if picture.is_empty() {
+        userdata::remove(data_dir, HOME_PICTURE_KEY)
+    } else {
+        userdata::set(data_dir, HOME_PICTURE_KEY, picture)
+    }
+}
+
 fn home_color(data_dir: &Path) -> &'static str {
     userdata::get(data_dir, "home-color")
         .and_then(|id| known_home_color(&id))
@@ -190,6 +211,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "wallSides": wall_sides(data_dir),
         "home": home_color(data_dir),
         "homeLogo": home_logo(data_dir),
+        "homePicture": home_picture(data_dir),
         "dock": dock_on,
         "hiddenWidgets": dock::hidden(data_dir),
         "blur": background::blur(data_dir),
@@ -279,6 +301,7 @@ mod tests {
             ("cursor", "ring"),
             ("home-color", "teal"),
             ("home-logo", "on"),
+            (HOME_PICTURE_KEY, "data:image/webp;base64,UklGRg=="),
             ("dock", "on"),
         ] {
             userdata::set(&dir, key, value).unwrap();
@@ -289,6 +312,24 @@ mod tests {
         set_switch(&dir, PERFORMANCE_KEY, false).unwrap();
         assert!(dock::is_wanted(&dir));
         assert_eq!(page_settings(&dir, true), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_home_picture_is_checked_saved_and_removed() {
+        let dir = std::env::temp_dir().join(format!("nebula-prefs-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let picture = "data:image/webp;base64,UklGRg==";
+        save_home_picture(&dir, picture).unwrap();
+        assert_eq!(home_picture(&dir).as_deref(), Some(picture));
+        userdata::set(&dir, HOME_PICTURE_KEY, "https://example.com/a.png").unwrap();
+        assert_eq!(home_picture(&dir), None);
+        save_home_picture(&dir, "").unwrap();
+        assert_eq!(userdata::get(&dir, HOME_PICTURE_KEY), None);
+        assert!(!is_home_picture(&format!(
+            "data:image/webp;base64,{}",
+            "A".repeat(MAX_HOME_PICTURE_BYTES)
+        )));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

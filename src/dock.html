@@ -965,7 +965,7 @@
 
   <div class="stack">
     <section class="glass" data-tilt data-card="time">
-      <div class="label"><span id="clock-label">Time</span></div>
+      <div class="label"><span>Time</span></div>
       <div class="time" id="time">--:--</div>
       <div class="date" id="date"></div>
     </section>
@@ -1060,7 +1060,6 @@
     var timeElement = document.getElementById("time");
     var dateElement = document.getElementById("date");
 
-    var clockLabel = document.getElementById("clock-label");
     var clockPlace = null;
     var clockTimer = 0;
     var units = { hours: "auto", temp: "c" };
@@ -1099,7 +1098,6 @@
         clockPlace = null;
         formatNow(now);
       }
-      clockLabel.textContent = clockPlace ? "Time · " + clockPlace.name : "Time";
       clearTimeout(clockTimer);
       clockTimer = setTimeout(updateClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 20);
     }
@@ -1341,8 +1339,10 @@
     var restTimer = 0;
 
     // Each card's blur is drawn again whenever the colours move. They only go a few pixels a
-    // second, so this looks the same as moving them on every frame.
-    var DRIFT_STEP_MS = 33;
+    // second, so each step is less than a pixel and looks the same as moving them on every frame.
+    var DRIFT_STEP_MS = 100;
+    // The longest one step may move the colours on.
+    var DRIFT_MAX_STEP_MS = 150;
     var wallpaper = document.querySelector(".wallpaper");
     var driftTimer = 0;
     var driftSteppedAt = 0;
@@ -1350,7 +1350,7 @@
     function stepDrift() {
       var now = performance.now();
       // A late step must not turn into a jump.
-      var elapsed = Math.min(50, Math.max(0, now - driftSteppedAt));
+      var elapsed = Math.min(DRIFT_MAX_STEP_MS, Math.max(0, now - driftSteppedAt));
       driftSteppedAt = now;
       wallpaper.getAnimations({ subtree: true }).forEach(function (animation) { animation.currentTime += elapsed; });
     }

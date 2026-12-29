@@ -17,6 +17,9 @@ use serde_json::Value;
 use crate::userdata;
 
 const FILE_NAME: &str = "vencord-data.json";
+/// An older copy, for when the newest one cannot be read.
+const BACKUP_NAME: &str = "vencord-data.backup.json";
+const BACKUP_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SCRIPT: &str = include_str!("vencord_data.js");
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// A disk that hangs must not keep Nebula from closing.
@@ -131,21 +134,36 @@ fn save(profile_dir: &Path, text: &str) -> io::Result<()> {
     fs::create_dir_all(profile_dir)?;
     let file = profile_dir.join(FILE_NAME);
     let _lock = userdata::lock(&file)?;
+    if let Err(e) = back_up(profile_dir) {
+        eprintln!("could not back up Vencord's data: {e}");
+    }
     userdata::replace_file(&file, &file.with_extension("tmp"), text.as_bytes())
 }
 
-pub fn remove(profile_dir: &Path) -> io::Result<()> {
-    match fs::remove_file(profile_dir.join(FILE_NAME)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+fn read(file: &Path) -> Option<String> {
+    fs::read_to_string(file).ok().filter(|text| is_valid(text))
+}
+
+/// Keeps the copy that is about to be replaced, at most once a day.
+fn back_up(profile_dir: &Path) -> io::Result<()> {
+    let backup = profile_dir.join(BACKUP_NAME);
+    let is_recent = fs::metadata(&backup)
+        .and_then(|info| info.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < BACKUP_AGE));
+    if is_recent {
+        return Ok(());
+    }
+    match read(&profile_dir.join(FILE_NAME)) {
+        Some(text) => {
+            userdata::replace_file(&backup, &backup.with_extension("tmp"), text.as_bytes())
+        }
+        None => Ok(()),
     }
 }
 
 /// The script that puts the copy back and keeps it current. Must run before Vencord.
 pub fn script(profile_dir: &Path) -> String {
-    let saved = fs::read_to_string(profile_dir.join(FILE_NAME))
-        .ok()
-        .filter(|text| is_valid(text));
+    let saved = read(&profile_dir.join(FILE_NAME)).or_else(|| read(&profile_dir.join(BACKUP_NAME)));
     format!(
         "window.__nebulaVencordSaved = {};\n{SCRIPT}",
         Value::from(saved)
@@ -167,15 +185,36 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_copy_reaches_the_next_page_and_can_be_removed() {
+    fn a_saved_copy_reaches_the_next_page() {
         let dir = scratch("round-trip");
         assert!(script(&dir).starts_with("window.__nebulaVencordSaved = null;"));
         save(&dir, COPY).unwrap();
         let expected = format!("window.__nebulaVencordSaved = {};", Value::from(COPY));
         assert!(script(&dir).starts_with(&expected));
-        remove(&dir).unwrap();
-        remove(&dir).unwrap();
-        assert!(script(&dir).starts_with("window.__nebulaVencordSaved = null;"));
+    }
+
+    #[test]
+    fn an_older_copy_is_used_when_the_newest_is_damaged() {
+        let dir = scratch("backup");
+        for stamp in 1..=3 {
+            save(&dir, &copy(stamp)).unwrap();
+        }
+        fs::write(dir.join(FILE_NAME), "").unwrap();
+        // Only the first copy was kept, as the others came on the same day.
+        let expected = format!("window.__nebulaVencordSaved = {};", Value::from(copy(1)));
+        assert!(script(&dir).starts_with(&expected));
+        save(&dir, &copy(4)).unwrap();
+        let expected = format!("window.__nebulaVencordSaved = {};", Value::from(copy(4)));
+        assert!(script(&dir).starts_with(&expected));
+    }
+
+    #[test]
+    fn a_damaged_copy_never_replaces_the_backup() {
+        let dir = scratch("backup-damaged");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(FILE_NAME), "").unwrap();
+        save(&dir, COPY).unwrap();
+        assert!(!dir.join(BACKUP_NAME).exists());
     }
 
     fn copy(stamp: usize) -> String {
@@ -204,7 +243,7 @@ mod tests {
             writer.save(dir.clone(), copy(stamp));
         }
         writer.close();
-        remove(&dir).unwrap();
+        let _ = fs::remove_file(dir.join(FILE_NAME));
         writer.save(dir.clone(), copy(21));
         writer.flush();
         thread::sleep(Duration::from_millis(50));

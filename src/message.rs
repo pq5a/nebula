@@ -57,6 +57,8 @@ pub enum PageMessage<'a> {
     Cursor(&'a str),
     HomeColor(&'a str),
     HomeLogo(bool),
+    /// The user's own picture for the home button. Empty goes back to the logo.
+    HomePicture(&'a str),
     Dock(bool),
     /// The dock cards that are switched off, like `time,weather`.
     HiddenWidgets(&'a str),
@@ -164,6 +166,9 @@ impl<'a> PageMessage<'a> {
                     "cursor" => Self::Cursor(value),
                     "home" => Self::HomeColor(value),
                     "home-logo" => Self::HomeLogo(switch(value)?),
+                    "home-picture" if value.is_empty() || prefs::is_home_picture(value) => {
+                        Self::HomePicture(value)
+                    }
                     "dock" => Self::Dock(switch(value)?),
                     "hidden-widgets" => Self::HiddenWidgets(value),
                     "background-set" => Self::BackgroundSet(value),
@@ -338,6 +343,20 @@ mod tests {
             PageMessage::parse("background-set:data:image/webp;base64,AA=="),
             Some(PageMessage::BackgroundSet("data:image/webp;base64,AA=="))
         );
+    }
+
+    #[test]
+    fn a_home_picture_is_a_picture_or_nothing() {
+        let picture = "data:image/webp;base64,AA==";
+        assert_eq!(
+            PageMessage::parse(&format!("home-picture:{picture}")),
+            Some(PageMessage::HomePicture(picture))
+        );
+        assert_eq!(
+            PageMessage::parse("home-picture:"),
+            Some(PageMessage::HomePicture(""))
+        );
+        assert_eq!(PageMessage::parse("home-picture:https://a.b/c.png"), None);
     }
 
     #[test]

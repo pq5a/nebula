@@ -99,6 +99,7 @@
 
 #nb-titlebar button.nb-settings,
 #nb-titlebar button.nb-unsplit,
+#nb-titlebar button.nb-message,
 #nb-titlebar button.nb-account {
   width: 40px;
 }
@@ -200,6 +201,7 @@
 
   #nb-titlebar button.nb-settings,
   #nb-titlebar button.nb-unsplit,
+  #nb-titlebar button.nb-message,
   #nb-titlebar button.nb-account,
   #nb-titlebar button.nb-wc {
     flex: 0 1 38px;
@@ -231,7 +233,7 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
   app-region: no-drag !important;
 }
 
-#nb-accounts {
+:is(#nb-accounts, #nb-dm) {
   position: fixed;
   top: 36px;
   z-index: 2147483646;
@@ -249,7 +251,7 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
   scrollbar-color: rgba(255,255,255,.2) transparent;
 }
 
-#nb-accounts > * {
+:is(#nb-accounts, #nb-dm) > * {
   flex: none;
 }
 
@@ -320,6 +322,7 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
 }
 
 #nb-menu .nb-tabs {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -331,6 +334,7 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
 
 #nb-menu .nb-tab {
   all: unset;
+  position: relative;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -361,8 +365,24 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
 
 #nb-menu .nb-tab.active {
   color: var(--nb-text);
+  background: none;
+}
+
+/* The open tab's highlight. It is one shape that slides from tab to tab. */
+#nb-menu .nb-tab-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 12px;
   background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.05));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 0 0 1px color-mix(in srgb, var(--nb-accent) 35%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform .26s cubic-bezier(.3,.8,.3,1), opacity .12s;
+}
+
+#nb-menu .nb-tab-glow.nb-shown {
+  opacity: 1;
 }
 
 #nb-menu .nb-tab.active svg {
@@ -1053,13 +1073,13 @@ html.nb-has-wall #nb-titlebar {
   filter: brightness(1.1);
 }
 
-#nb-accounts {
+:is(#nb-accounts, #nb-dm) {
   right: 8px;
   width: min(280px, calc(100vw - 16px));
   box-sizing: border-box;
 }
 
-#nb-accounts.open {
+:is(#nb-accounts, #nb-dm).open {
   display: flex;
   animation: nb-in .12s ease-out;
 }
@@ -1074,7 +1094,7 @@ html.nb-has-wall #nb-titlebar {
 }
 
 #nb-menu .nb-m-head,
-#nb-accounts .nb-acc-head {
+:is(#nb-accounts, #nb-dm) .nb-acc-head {
   padding: 12px 14px 6px;
   font-weight: 700;
   font-size: 11px;
@@ -1590,7 +1610,342 @@ html.nb-has-wall #nb-titlebar {
   stroke-linejoin: round;
 }
 
-#nb-accounts .nb-acc-empty {
+#nb-titlebar .nb-message svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A dot while messages go out, and once more if they finished with the panel closed. */
+#nb-titlebar .nb-message:is(.nb-busy, .nb-attention)::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nb-accent);
+}
+
+#nb-titlebar .nb-message.nb-busy::after {
+  animation: nb-dm-busy 1s ease-in-out infinite alternate;
+}
+
+@keyframes nb-dm-busy {
+  to { opacity: .25; }
+}
+
+#nb-dm {
+  width: min(340px, calc(100vw - 16px));
+  overflow: hidden;
+}
+
+#nb-dm .nb-dm-head {
+  padding: 16px 16px 12px;
+}
+
+#nb-dm .nb-dm-head h2 {
+  margin: 0;
+  color: var(--nb-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#nb-dm .nb-dm-head p {
+  margin: 2px 0 0;
+  color: var(--nb-muted);
+  font-size: 12px;
+}
+
+#nb-dm .nb-dm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px;
+}
+
+/* Nearly solid, so what is typed stays easy to read over any chat or picture. */
+#nb-dm :is(.nb-dm-text, .nb-dm-search) {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  border-radius: 12px;
+  background: color-mix(in srgb, color-mix(in srgb, var(--nb-panel) 72%, #000) 88%, transparent);
+  border: 1px solid rgba(255,255,255,.13);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.25);
+  color: var(--nb-text);
+  transition: border-color .15s, box-shadow .15s;
+}
+
+#nb-dm .nb-dm-text {
+  height: 92px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+}
+
+#nb-dm .nb-dm-text:disabled {
+  opacity: .6;
+}
+
+#nb-dm .nb-dm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  cursor: text;
+}
+
+#nb-dm .nb-dm-search svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--nb-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+#nb-dm .nb-dm-find {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  color: var(--nb-text);
+}
+
+#nb-dm :is(.nb-dm-text, .nb-dm-find)::placeholder {
+  color: color-mix(in srgb, var(--nb-text) 58%, transparent);
+}
+
+#nb-dm .nb-dm-text:focus,
+#nb-dm .nb-dm-search:focus-within {
+  border-color: color-mix(in srgb, var(--nb-accent) 75%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--nb-accent) 18%, transparent);
+}
+
+#nb-dm .nb-dm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 20px;
+  padding: 12px 16px 6px;
+  color: var(--nb-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#nb-dm .nb-dm-clear {
+  all: unset;
+  padding: 2px 8px;
+  border-radius: 7px;
+  color: var(--nb-text);
+  cursor: pointer;
+}
+
+#nb-dm .nb-dm-clear[hidden] {
+  display: none;
+}
+
+#nb-dm .nb-dm-clear:hover {
+  background: rgba(255,255,255,.1);
+}
+
+#nb-dm .nb-dm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: max(92px, min(286px, calc(100vh - 380px)));
+  padding: 1px 8px 10px;
+  overflow-y: auto;
+}
+
+#nb-dm .nb-dm-list.nb-none::after {
+  content: 'No friend by that name.';
+  padding: 10px;
+  color: var(--nb-muted);
+}
+
+#nb-dm .nb-dm-list.nb-none:has(> .nb-acc-empty)::after {
+  content: none;
+}
+
+/* The plain scrollbar settings of the panel would win over the slim one below. */
+#nb-dm :is(.nb-dm-list, .nb-dm-text) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+#nb-dm :is(.nb-dm-list, .nb-dm-text)::-webkit-scrollbar {
+  width: 8px;
+}
+
+#nb-dm :is(.nb-dm-list, .nb-dm-text)::-webkit-scrollbar-track {
+  background: none;
+  border: 0;
+}
+
+#nb-dm :is(.nb-dm-list, .nb-dm-text)::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: rgba(255,255,255,.28) padding-box;
+}
+
+#nb-dm .nb-dm-row {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 11px;
+  padding: 7px 10px 7px 8px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color .12s;
+}
+
+#nb-dm .nb-dm-row[hidden] {
+  display: none;
+}
+
+#nb-dm .nb-dm-row:hover {
+  background: rgba(255,255,255,.08);
+}
+
+#nb-dm .nb-dm-row:has(input:checked) {
+  background: color-mix(in srgb, var(--nb-accent) 16%, transparent);
+}
+
+#nb-dm .nb-dm-row img {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+#nb-dm .nb-dm-name {
+  flex: 1;
+  color: var(--nb-text);
+  font-weight: 600;
+}
+
+#nb-dm .nb-dm-name,
+#nb-dm .nb-dm-name small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#nb-dm .nb-dm-name small {
+  color: var(--nb-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* The round tick at the end of a row. */
+#nb-dm .nb-dm-row input {
+  all: unset;
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--nb-text) 42%, transparent);
+  cursor: inherit;
+  transition: background-color .15s, border-color .15s, transform .15s;
+}
+
+#nb-dm .nb-dm-row:hover input:not(:checked) {
+  border-color: var(--nb-text);
+}
+
+#nb-dm .nb-dm-row input:checked {
+  border-color: var(--nb-accent);
+  background: var(--nb-accent);
+}
+
+#nb-dm .nb-dm-row input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 6px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--nb-on-accent);
+  border-width: 0 2px 2px 0;
+  opacity: 0;
+  transform: rotate(45deg) scale(.4);
+  transition: opacity .12s, transform .15s;
+}
+
+#nb-dm .nb-dm-row input:checked::after {
+  opacity: 1;
+  transform: rotate(45deg);
+}
+
+#nb-dm .nb-dm-row input:focus-visible {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: 2px;
+}
+
+#nb-dm .nb-dm-row input:disabled {
+  opacity: .5;
+}
+
+#nb-dm .nb-dm-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid rgba(255,255,255,.1);
+}
+
+#nb-dm .nb-dm-status {
+  color: var(--nb-text);
+  font-size: 12px;
+}
+
+#nb-dm .nb-dm-status:empty {
+  display: none;
+}
+
+#nb-dm .nb-dm-status.nb-bad {
+  color: #fca5a5;
+}
+
+#nb-dm .nb-dm-foot button {
+  height: 38px;
+  padding: 0 12px;
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+#nb-dm .nb-dm-foot button[hidden] {
+  display: none;
+}
+
+#nb-dm .nb-dm-foot .nb-dm-send:disabled {
+  opacity: 1;
+  color: var(--nb-muted);
+  background: rgba(255,255,255,.08);
+  border-color: rgba(255,255,255,.1);
+  box-shadow: none;
+  filter: none;
+  cursor: default;
+}
+
+:is(#nb-accounts, #nb-dm) .nb-acc-empty {
   padding: 4px 14px 12px;
   color: var(--nb-muted);
   font-size: 12px;
@@ -1743,6 +2098,14 @@ html.nb-glass {
   --nb-sheet: linear-gradient(145deg, color-mix(in srgb, var(--nb-accent) calc(16%*var(--nb-gl-lo)), transparent), transparent), linear-gradient(145deg, rgba(255,255,255,calc(.15*var(--nb-gl-shine))), rgba(255,255,255,calc(.05*var(--nb-gl-shine)))), linear-gradient(var(--nb-solid), var(--nb-solid));
   --nb-sheet-shadow: inset 0 1px 0 rgba(255,255,255,calc(.35*var(--nb-gl-shine))), inset 0 -1px 0 rgba(255,255,255,calc(.08*var(--nb-gl-shine)));
   --nb-menu-tint: color-mix(in srgb, var(--nb-panel) calc(62%*var(--nb-gl-lo) + 38%*var(--nb-gl-hi)), transparent);
+  /* The five bars of the main window: a sheen along the top, a rim in the theme's colour that catches
+     the light at two corners, and a glow inside. The rim stays when the shine is turned down. */
+  --nb-pane: radial-gradient(130% 96px at 18% 0, rgba(255,255,255,calc(.17*var(--nb-gl-shine))), transparent), linear-gradient(160deg, color-mix(in srgb, var(--nb-accent) calc(20%*var(--nb-gl-lo)), transparent), color-mix(in srgb, var(--nb-accent) calc(6%*var(--nb-gl-lo)), transparent) 55%, color-mix(in srgb, var(--nb-accent) calc(13%*var(--nb-gl-lo)), transparent)), linear-gradient(rgba(255,255,255,calc(.05*var(--nb-gl-shine))), rgba(255,255,255,calc(.05*var(--nb-gl-shine)))), linear-gradient(var(--nb-solid), var(--nb-solid));
+  --nb-pane-rim: color-mix(in srgb, var(--nb-accent) 34%, var(--nb-edge));
+  --nb-pane-shadow: inset 1.5px 1.5px 1px -1px rgba(255,255,255,calc(.18 + .5*var(--nb-gl-shine))), inset -1.5px -1.5px 1px -1px rgba(255,255,255,calc(.08 + .3*var(--nb-gl-shine))), inset 0 0 22px color-mix(in srgb, var(--nb-accent) 14%, transparent), 0 6px 20px rgba(0,0,0,.26);
+  --nb-pane-filter: blur(calc(26px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
+  --nb-pane-radius: 18px;
+  --nb-pane-gap: 8px;
 }
 
 html.nb-glass[data-nb-light] {
@@ -1834,13 +2197,20 @@ html.nb-glass #nb-titlebar button.nb-wc.nb-close:hover::before {
   box-shadow: inset 0 0 0 1px rgba(255,190,200,.35), inset 0 1px 0 rgba(255,255,255,calc(.55*var(--nb-gl-shine))), 0 2px 14px rgba(240,50,75,.5);
 }
 
-html.nb-glass #nb-accounts {
+html.nb-glass :is(#nb-accounts, #nb-dm) {
   border-radius: 22px;
   background: linear-gradient(115deg, rgba(255,255,255,calc(.16*var(--nb-gl-shine))), rgba(255,255,255,0) 40%), linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) calc(72%*var(--nb-gl-lo) + 28%*var(--nb-gl-hi)), transparent);
   -webkit-backdrop-filter: blur(calc(30px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
   backdrop-filter: blur(calc(30px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
   border: 1px solid var(--nb-edge);
   box-shadow: 0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,calc(.32*var(--nb-gl-shine))), inset 0 -1px 0 rgba(255,255,255,calc(.06*var(--nb-gl-shine)));
+}
+
+/* More solid and more blurred than the account list, as there is text to read and write in it. */
+html.nb-glass #nb-dm {
+  background: linear-gradient(115deg, rgba(255,255,255,calc(.1*var(--nb-gl-shine))), rgba(255,255,255,0) 40%), color-mix(in srgb, var(--nb-panel) max(80%, calc(84%*var(--nb-gl-lo) + 16%*var(--nb-gl-hi))), transparent);
+  -webkit-backdrop-filter: blur(max(28px, calc(44px*var(--nb-gl-blur)))) saturate(calc(1 + 0.6*var(--nb-gl-color)));
+  backdrop-filter: blur(max(28px, calc(44px*var(--nb-gl-blur)))) saturate(calc(1 + 0.6*var(--nb-gl-color)));
 }
 
 html.nb-glass #nb-menu .nb-opt:hover,
@@ -1878,7 +2248,7 @@ html.nb-glass #nb-accounts .nb-acc-save {
   }
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn {
   position: relative;
   flex-shrink: 0;
   overflow: hidden;
@@ -1893,7 +2263,7 @@ html.nb-glass #nb-accounts .nb-acc-save {
   transition: transform .12s ease, box-shadow .2s ease, filter .2s ease;
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn::before {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -1905,20 +2275,20 @@ html.nb-glass #nb-accounts .nb-acc-save {
   transition: opacity .25s ease;
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:hover {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn:hover {
   filter: brightness(1.1);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.62), inset 0 -1px 0 rgba(255,255,255,.08), 0 8px 22px rgba(0,0,0,.36), 0 0 0 1px color-mix(in srgb, var(--nb-accent) 40%, transparent);
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:hover::before {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn:hover::before {
   opacity: 1;
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:active {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn:active {
   transform: scale(.97);
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-primary {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn.nb-primary {
   color: var(--nb-on-accent);
   font-weight: 700;
   background: linear-gradient(180deg, var(--nb-shine-top), var(--nb-shine-mid) 60%, var(--nb-shine-low)), var(--nb-accent);
@@ -1926,13 +2296,13 @@ html.nb-glass #nb-accounts .nb-acc-save {
   box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 4px 16px color-mix(in srgb, var(--nb-accent) 45%, transparent);
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn.nb-danger {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn.nb-danger {
   color: #fff;
   background: linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,.03) 60%), rgba(255,70,105,.55);
   border-color: rgba(255,160,180,.35);
 }
 
-:is(#nb-accounts, #nb-update) button:focus-visible {
+:is(#nb-accounts, #nb-dm, #nb-update) button:focus-visible {
   outline: 2px solid var(--nb-accent);
   outline-offset: 2px;
 }
@@ -1941,7 +2311,7 @@ html.nb-glass #nb-accounts .nb-acc-save {
   outline-offset: -2px;
 }
 
-:is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:disabled {
+:is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn:disabled {
   opacity: .6;
   cursor: default;
   transform: none;
@@ -1969,6 +2339,35 @@ html.nb-home-moon [data-list-item-id="guildsnav___home"] svg {
 }
 
 html.nb-home-moon [data-list-item-id="guildsnav___home"] svg > * {
+  display: none;
+}
+
+/* The user's own picture covers the whole button. Its colour stays behind see-through ones. */
+html.nb-home-picture [data-list-item-id="guildsnav___home"] :is(div, a):has(> svg),
+html.nb-home-picture [class*="guilds_"] a[href="/channels/@me"]:has(> svg) {
+  background-image: var(--nb-home-picture) !important;
+  background-position: center !important;
+  background-size: cover !important;
+}
+
+html.nb-home-picture [data-list-item-id="guildsnav___home"] svg,
+html.nb-home-picture [class*="guilds_"] a[href="/channels/@me"] svg {
+  visibility: hidden;
+}
+
+#nb-menu .nb-home-btns {
+  align-items: center;
+}
+
+#nb-menu .nb-home-preview {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--nb-home-picture) center / cover no-repeat;
+}
+
+#nb-menu .nb-home-preview[hidden] {
   display: none;
 }
 
@@ -2065,8 +2464,8 @@ html.nb-home-moon [data-list-item-id="guildsnav___home"] svg > * {
 
 #nb-update,
 #nb-update *,
-#nb-accounts,
-#nb-accounts * {
+:is(#nb-accounts, #nb-dm),
+:is(#nb-accounts, #nb-dm) * {
   app-region: no-drag;
 }
 
@@ -2215,7 +2614,7 @@ html.nb-home-moon [data-list-item-id="guildsnav___home"] svg > * {
   cursor: default;
 }
 
-html.nb-glass #nb-accounts.open {
+html.nb-glass :is(#nb-accounts, #nb-dm).open {
   animation: nb-liquid .34s cubic-bezier(.3,1.3,.6,1);
   transform-origin: top right;
 }
@@ -2283,7 +2682,6 @@ html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="si
   --background-base-lowest: transparent !important;
   --background-base-low: transparent !important;
   --app-frame-background: transparent !important;
-  --nb-pane-gap: 8px;
   background: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -2295,12 +2693,12 @@ html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="si
   margin-top: var(--nb-pane-gap);
   /* Discord keeps this height up to date, as the user panel grows during a call. */
   margin-bottom: calc(var(--custom-app-panels-height, 0px) + 2*var(--nb-pane-gap));
-  background: var(--nb-sheet);
-  border: 1px solid var(--nb-edge);
-  border-radius: 14px;
-  -webkit-backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
-  backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
-  box-shadow: 0 2px 7px rgba(0,0,0,.2), var(--nb-sheet-shadow);
+  background: var(--nb-pane);
+  border: 1px solid var(--nb-pane-rim);
+  border-radius: var(--nb-pane-radius);
+  -webkit-backdrop-filter: var(--nb-pane-filter);
+  backdrop-filter: var(--nb-pane-filter);
+  box-shadow: var(--nb-pane-shadow);
 }
 
 /* The lists end above the user panel now, so nothing in them has to leave room for it. */
@@ -2339,6 +2737,56 @@ html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="si
   --custom-guild-sidebar-width: var(--nb-list-width);
 }
 
+/* The member list of a server or group is a pane like the channel list. */
+html.nb-glass #app-mount [class*="container_"]:has(> [class*="membersWrap_"]) {
+  background: transparent;
+  border-color: transparent;
+}
+
+html.nb-glass #app-mount [class*="membersWrap_"] > [class*="members_"] {
+  --custom-channel-members-bg: transparent;
+  box-sizing: border-box;
+  height: calc(100% - 2*var(--nb-pane-gap));
+  margin: var(--nb-pane-gap) var(--nb-pane-gap) var(--nb-pane-gap) 0;
+  background: var(--nb-pane);
+  border: 1px solid var(--nb-pane-rim);
+  border-radius: var(--nb-pane-radius);
+  -webkit-backdrop-filter: var(--nb-pane-filter);
+  backdrop-filter: var(--nb-pane-filter);
+  box-shadow: var(--nb-pane-shadow);
+}
+
+/* The message bar. The glass is on its parts, as whatever opens above the bar is beside them, and a
+   blurred element would trap it. The upper part is there while replying. */
+html.nb-glass #app-mount form[class*="form_"] [class*="channelTextArea_"] {
+  background: transparent;
+  border-color: transparent;
+  border-radius: var(--nb-pane-radius);
+}
+
+html.nb-glass #app-mount form[class*="form_"] [class*="channelTextArea_"] > :is([class*="scrollableContainer_"], [class*="stackedBars_"]) {
+  background: var(--nb-pane), color-mix(in srgb, var(--nb-panel) calc(30%*var(--nb-gl-lo) + 70%*var(--nb-gl-hi)), transparent);
+  border-radius: var(--nb-pane-radius);
+  -webkit-backdrop-filter: var(--nb-pane-filter);
+  backdrop-filter: var(--nb-pane-filter);
+  box-shadow: inset 0 0 0 1px var(--nb-pane-rim), var(--nb-pane-shadow);
+}
+
+html.nb-glass #app-mount form[class*="form_"] [class*="channelTextArea_"] > [class*="stackedBars_"] {
+  border-bottom: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+html.nb-glass #app-mount form[class*="form_"] [class*="channelTextArea_"] > [class*="stackedBars_"]:not(:empty) ~ [class*="scrollableContainer_"] {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+html.nb-glass[data-nb-light] #app-mount form[class*="form_"] [class*="channelTextArea_"] > :is([class*="scrollableContainer_"], [class*="stackedBars_"]) {
+  background: rgba(255,255,255,calc(.5*var(--nb-gl-lo) + .5*var(--nb-gl-hi)));
+}
+
 /* A light profile in dark mode has dark text, so it keeps its own colours. */
 html.nb-glass #app-mount .user-profile-sidebar:not(.theme-dark .theme-light) {
   background: var(--nb-sheet) !important;
@@ -2353,10 +2801,12 @@ html.nb-glass #app-mount .user-profile-sidebar:not(.theme-dark .theme-light) [cl
 
 /* The user panel, and the cards on a profile, lie on that glass. */
 html.nb-glass #app-mount [class*="panels_"] {
-  background: var(--nb-sheet), color-mix(in srgb, var(--nb-panel) calc(30%*var(--nb-gl-lo) + 70%*var(--nb-gl-hi)), transparent) !important;
-  border-color: var(--nb-edge);
-  border-radius: 14px;
-  box-shadow: 0 8px 22px rgba(0,0,0,.28), var(--nb-sheet-shadow);
+  background: var(--nb-pane), color-mix(in srgb, var(--nb-panel) calc(30%*var(--nb-gl-lo) + 70%*var(--nb-gl-hi)), transparent) !important;
+  border-color: var(--nb-pane-rim);
+  border-radius: var(--nb-pane-radius);
+  -webkit-backdrop-filter: var(--nb-pane-filter);
+  backdrop-filter: var(--nb-pane-filter);
+  box-shadow: var(--nb-pane-shadow);
 }
 
 html.nb-glass[data-nb-light] #app-mount [class*="panels_"] {
@@ -2407,21 +2857,21 @@ html[data-nb-light]:is(.nb-glass, .nb-has-wall) #nb-titlebar {
 
 html[data-nb-light] #nb-menu .nb-win,
 html[data-nb-light] #nb-update .nb-u-card,
-html[data-nb-light].nb-glass #nb-accounts {
+html[data-nb-light].nb-glass :is(#nb-accounts, #nb-dm) {
   background: linear-gradient(160deg, rgba(255,255,255,.1), rgba(255,255,255,.02)), color-mix(in srgb, var(--nb-panel) 95%, transparent);
 }
 
 /* Nebula's own movement. Discord looks after its own. */
 @media (prefers-reduced-motion: reduce) {
-  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient),
-  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient) *,
-  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient) *::before,
-  :is(#nb-menu, #nb-accounts, #nb-update, #nb-titlebar, #nb-ambient) *::after {
+  :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update, #nb-titlebar, #nb-ambient),
+  :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update, #nb-titlebar, #nb-ambient) *,
+  :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update, #nb-titlebar, #nb-ambient) *::before,
+  :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update, #nb-titlebar, #nb-ambient) *::after {
     animation: none !important;
     transition: none !important;
   }
 
-  :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn:active,
+  :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn:active,
   #nb-menu .nb-home-sw:hover {
     transform: none;
   }
@@ -2731,15 +3181,15 @@ html.nb-fast *::after {
   backdrop-filter: none !important;
 }
 
-html.nb-fast :is(#nb-menu .nb-win, #nb-menu .nb-card, #nb-accounts, #nb-update .nb-u-card, #nb-picker) {
+html.nb-fast :is(#nb-menu .nb-win, #nb-menu .nb-card, #nb-accounts, #nb-dm, #nb-update .nb-u-card, #nb-picker) {
   background: var(--nb-panel);
   box-shadow: none;
 }
 
-html.nb-fast :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn {
+html.nb-fast :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn {
   box-shadow: none;
 }
 
-html.nb-fast :is(#nb-menu, #nb-accounts, #nb-update) .nb-gbtn::before {
+html.nb-fast :is(#nb-menu, #nb-accounts, #nb-dm, #nb-update) .nb-gbtn::before {
   display: none;
 }
