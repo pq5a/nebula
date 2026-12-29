@@ -1202,6 +1202,10 @@ impl App {
                 );
                 self.sync_other_panes(pane);
             }
+            PageMessage::GlassLook(look) => {
+                report("the glass look", prefs::save_glass_look(data_dir, look));
+                self.sync_other_panes(pane);
+            }
             PageMessage::WallSides(is_on) => {
                 report(
                     "the background setting",

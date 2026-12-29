@@ -29,12 +29,13 @@ type Settings = BTreeMap<String, String>;
 
 /// Every setting that belongs in a backup. `setup-done` and `window` are about this PC, so they
 /// stay out.
-const KEYS: [&str; 23] = [
+const KEYS: [&str; 24] = [
     "theme",
     "custom-theme",
     "throttle",
     "cursor",
     "glass",
+    prefs::GLASS_LOOK_KEY,
     "wall-sides",
     "home-color",
     "dock",
@@ -84,6 +85,7 @@ fn is_valid(key: &str, value: &str) -> bool {
         | prefs::CLOSE_TO_TRAY_KEY
         | prefs::BADGE_KEY
         | prefs::PERFORMANCE_KEY => matches!(value, "on" | "off"),
+        prefs::GLASS_LOOK_KEY => prefs::parse_glass_look(value).is_some(),
         prefs::ZOOM_KEY => prefs::parse_zoom(value).is_some(),
         prefs::CLOCK_HOURS_KEY => prefs::known_clock_hours(value).is_some(),
         prefs::TEMP_UNIT_KEY => prefs::known_temp_unit(value).is_some(),
@@ -381,6 +383,7 @@ mod tests {
                 r#"{"mode":"set","total":1}"#,
             ),
             (prefs::ZOOM_KEY, "50".into(), "49"),
+            (prefs::GLASS_LOOK_KEY, "0,100,200,0".into(), "0,101,200,0"),
         ] {
             assert!(kept(key, Value::from(good)), "{key}");
             assert!(!kept(key, Value::from(bad)), "{key}: {bad}");

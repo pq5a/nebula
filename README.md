@@ -107,15 +107,17 @@ The hash must match the one listed for that release.
   accounts menus and the right dock get a blurred body, a light top edge and larger
   corners. So do the server and message lists, your user panel, profile panels, and Discord's
   menus and submenus. Discord's main surfaces become slightly translucent over a slowly moving
-  colour layer. Turning it off restores the solid look. The choice is saved to
-  `%APPDATA%\Nebula\user-data.txt`.
+  colour layer. Turning it off restores the solid look. Four sliders under the switch set its blur,
+  opacity, colour and shine, and **Reset glass** puts them back. An example button under them follows as you drag.
+  Every glass surface, the right dock too, changes once you let go. The settings and update windows always keep some blur and tint, so they stay readable. The choices are
+  saved to `%APPDATA%\Nebula\user-data.txt`.
 - The theme also reaches the right dock, signed in or not: the page sends the theme's
   colours and the glass choice to Nebula on every change, and the dock follows them. Its
   background is the same colour as Discord's chat area.
 - Button hover/press transitions are disabled in the injected stylesheet.
 - The window has no native title bar. Nebula draws its own (`src/chrome.js`), 32px
   tall to match Windows 11's caption buttons, with minimize, maximize and close
-  buttons. Close turns red on hover. While the window is maximized, the maximize
+  buttons, drawn as rounded buttons that turn to glass with liquid glass on. Close turns red on hover. While the window is maximized, the maximize
   button shows a restore icon. Double-clicking the bar toggles maximize.
 - **Window memory:** Nebula opens at the place, size and maximized state it had when it was last closed.
 - **Several windows:** starting Nebula again opens another window. So do **Alt+Shift+N**, the button on the
@@ -130,7 +132,9 @@ The hash must match the one listed for that release.
   trying until Discord answers.
 - A settings icon at the top-left of the title bar opens the settings window over a blurred
   Discord. Its tabs are Themes, Appearance, Widgets, Window, Performance, Shortcuts, Data & setup, and Info,
-  and the signed-in Discord user is shown in its corner. Escape or a click outside closes it.
+  and the signed-in Discord user is shown in its corner. Click it for a card about the
+  account: ID, join date, Nitro, two-factor login, servers, friends, and the email and phone number, which stay
+  covered until you press Show. Nebula reads these from Discord's page and does not save or send them. Escape or a click outside closes it.
   A search box at the top finds a setting on any tab. It has:
   - **Theme:** twelve built-in themes: Nebula, Midnight, Ember, Aurora, Rose, Forest,
     Solar, Graphite, Eclipse, Crimson, Orchid and Mocha. A theme recolors the whole Discord client: backgrounds, text,

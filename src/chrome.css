@@ -9,6 +9,13 @@
   --nb-shine-top: rgba(255,255,255,.5);
   --nb-shine-mid: rgba(255,255,255,.08);
   --nb-shine-low: rgba(255,255,255,.12);
+  /* The liquid glass sliders, which every glass surface follows. These are the values of an untouched
+     slider. Opacity is `lo` below its middle, which thins a tint out, and `hi` above, which fills it in. */
+  --nb-gl-blur: 1;
+  --nb-gl-lo: 1;
+  --nb-gl-hi: 0;
+  --nb-gl-color: 1;
+  --nb-gl-shine: 1;
 }
 
 #nb-titlebar {
@@ -20,8 +27,8 @@
   z-index: 2147483647;
   display: flex;
   align-items: center;
-  background: var(--nb-panel);
-  border-bottom: 1px solid var(--nb-glow);
+  background: radial-gradient(300px 64px at 0 0, color-mix(in srgb, var(--nb-accent) 16%, transparent), transparent), linear-gradient(180deg, rgba(255,255,255,.045), transparent), var(--nb-panel);
+  border-bottom: 1px solid color-mix(in srgb, var(--nb-accent) 18%, transparent);
   color: var(--nb-text);
   user-select: none;
   font: 600 12px/1 'Segoe UI Variable','Segoe UI',sans-serif;
@@ -31,19 +38,18 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
+  padding: 0 12px 0 8px;
   height: 100%;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  font-size: 10.5px;
+  letter-spacing: .01em;
+  font-size: 12.5px;
 }
 
 #nb-titlebar .nb-dot {
-  width: 7px;
-  height: 7px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: var(--nb-accent);
-  box-shadow: 0 0 8px var(--nb-accent);
+  background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.85), transparent 55%), var(--nb-accent);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--nb-accent) 65%, transparent);
 }
 
 #nb-titlebar .nb-spacer {
@@ -51,6 +57,8 @@
   height: 100%;
 }
 
+/* A button fills the bar's whole height, so it is easy to hit and the close button reaches the corner
+   of the screen. What shows is the smaller rounded shape inside it. */
 #nb-titlebar button {
   all: unset;
   position: relative;
@@ -61,12 +69,32 @@
   place-items: center;
   color: var(--nb-muted);
   cursor: default;
-  transition: background-color .1s, color .1s;
+  transition: color .15s;
 }
 
-#nb-titlebar button:focus-visible {
+#nb-titlebar button:not(.nb-account)::before {
+  content: '';
+  position: absolute;
+  inset: 4px 3px;
+  z-index: -1;
+  border-radius: 9px;
+  pointer-events: none;
+  transition: background-color .15s, box-shadow .15s, transform .15s;
+}
+
+/* The account button is only its circle. */
+#nb-titlebar button.nb-account:hover .nb-avatar {
+  filter: brightness(1.15);
+}
+
+#nb-titlebar button.nb-account:focus-visible .nb-avatar {
   outline: 2px solid var(--nb-accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
+}
+
+#nb-titlebar button:focus-visible::before {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: -1px;
 }
 
 #nb-titlebar button.nb-settings,
@@ -75,50 +103,74 @@
   width: 40px;
 }
 
-#nb-titlebar button:hover {
-  background: rgba(255,255,255,.08);
+#nb-titlebar button:hover,
+#nb-titlebar button[aria-expanded="true"] {
   color: var(--nb-text);
 }
 
-#nb-titlebar button:active {
-  background: rgba(255,255,255,.04);
+#nb-titlebar button:hover::before,
+#nb-titlebar button[aria-expanded="true"]::before {
+  background-color: rgba(255,255,255,.12);
 }
 
-#nb-titlebar button.nb-settings[aria-expanded="true"] {
-  background: rgba(255,255,255,.10);
-  color: var(--nb-text);
+#nb-titlebar button:active::before {
+  transform: scale(.92);
 }
 
 #nb-titlebar .nb-sep {
   flex: none;
   width: 1px;
   height: 14px;
-  margin: 0 3px;
+  margin: 0 5px;
   background: rgba(255,255,255,.12);
 }
 
 #nb-titlebar button.nb-wc {
-  width: 46px;
+  width: 42px;
+  color: color-mix(in srgb, var(--nb-text) 78%, transparent);
+}
+
+#nb-titlebar button.nb-wc::before {
+  background-color: rgba(255,255,255,.06);
+}
+
+#nb-titlebar button.nb-wc:hover {
+  color: var(--nb-text);
+}
+
+#nb-titlebar button.nb-wc:hover::before {
+  background-color: rgba(255,255,255,.16);
+}
+
+#nb-titlebar button.nb-wc.nb-close {
+  width: 45px;
+}
+
+#nb-titlebar button.nb-wc.nb-close::before {
+  right: 6px;
+}
+
+#nb-titlebar button.nb-wc.nb-close svg {
+  transform: translateX(-1.5px);
 }
 
 #nb-titlebar button.nb-wc.nb-close:hover {
-  background: #c42b1c;
   color: #fff;
 }
 
-#nb-titlebar button.nb-wc.nb-close:active {
-  background: #d9473a;
-  color: #fff;
+#nb-titlebar button.nb-wc.nb-close:hover::before {
+  background-color: #d92f3f;
+  box-shadow: 0 2px 10px rgba(217,47,63,.45);
 }
 
 #nb-titlebar svg {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 #nb-titlebar .nb-settings svg {
@@ -209,7 +261,8 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
   scrollbar-color: rgba(255,255,255,.2) transparent;
 }
 
-/* Settings: a glass window over a blurred Discord. The title bar stays clear of it. */
+/* Settings: a glass window over a blurred Discord. The title bar stays clear of it. It keeps some blur
+   and tint whatever the glass sliders say, as they are inside it. */
 #nb-menu {
   position: fixed;
   inset: 32px 0 0;
@@ -220,8 +273,8 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
   padding: 16px;
   box-sizing: border-box;
   background: rgba(5,4,15,.42);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(max(8px, calc(14px*var(--nb-gl-blur))));
+  backdrop-filter: blur(max(8px, calc(14px*var(--nb-gl-blur))));
   color: var(--nb-text);
   font: 13px/1.4 'Segoe UI Variable','Segoe UI',sans-serif;
 }
@@ -237,15 +290,16 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
 }
 
 #nb-menu .nb-win {
+  position: relative;
   display: flex;
   width: min(820px, 100%);
   height: min(600px, 100%);
   overflow: hidden;
   outline: none;
   border-radius: 24px;
-  background: linear-gradient(115deg, rgba(255,255,255,.16), rgba(255,255,255,0) 40%), linear-gradient(160deg, rgba(255,255,255,.13), rgba(255,255,255,.035)), color-mix(in srgb, var(--nb-panel) 72%, transparent);
-  border: 1px solid rgba(255,255,255,.24);
-  box-shadow: 0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(255,255,255,.06);
+  background: linear-gradient(115deg, rgba(255,255,255,calc(.16*var(--nb-gl-shine))), rgba(255,255,255,0) 40%), linear-gradient(160deg, rgba(255,255,255,calc(.13*var(--nb-gl-shine))), rgba(255,255,255,calc(.035*var(--nb-gl-shine)))), color-mix(in srgb, var(--nb-panel) max(55%, calc(72%*var(--nb-gl-lo) + 28%*var(--nb-gl-hi))), transparent);
+  border: 1px solid rgba(255,255,255,calc(.24*var(--nb-gl-shine)));
+  box-shadow: 0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,calc(.32*var(--nb-gl-shine))), inset 0 -1px 0 rgba(255,255,255,calc(.06*var(--nb-gl-shine)));
 }
 
 #nb-menu .nb-side {
@@ -327,12 +381,200 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
 #nb-menu .nb-me {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 10px;
-  margin-top: 10px;
+  margin: 10px 0 0;
   padding: 10px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   border-radius: 14px;
   background: rgba(255,255,255,.06);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+}
+
+#nb-menu .nb-me:is(:hover, [aria-expanded="true"]) {
+  background: rgba(255,255,255,.13);
+}
+
+#nb-menu .nb-me:disabled {
+  background: rgba(255,255,255,.06);
+  cursor: default;
+}
+
+#nb-menu :is(.nb-me, .nb-card-close, .nb-card-btn):focus-visible {
+  outline: 2px solid var(--nb-accent);
+}
+
+/* The signed-in account, opened from the corner. It lies over the page, so it keeps enough blur
+   and tint to be read. */
+#nb-menu .nb-card {
+  position: absolute;
+  z-index: 4;
+  top: 92px;
+  left: 172px;
+  box-sizing: border-box;
+  width: min(540px, calc(100% - 188px));
+  max-height: calc(100% - 108px);
+  padding: 18px;
+  overflow-y: auto;
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.2) transparent;
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(255,255,255,calc(.16*var(--nb-gl-shine))), rgba(255,255,255,calc(.03*var(--nb-gl-shine)))), color-mix(in srgb, var(--nb-panel) max(74%, calc(80%*var(--nb-gl-lo) + 20%*var(--nb-gl-hi))), transparent);
+  -webkit-backdrop-filter: blur(max(20px, calc(28px*var(--nb-gl-blur)))) saturate(calc(1 + .8*var(--nb-gl-color)));
+  backdrop-filter: blur(max(20px, calc(28px*var(--nb-gl-blur)))) saturate(calc(1 + .8*var(--nb-gl-color)));
+  box-shadow: 0 24px 56px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,calc(.2*var(--nb-gl-shine))), inset 0 1px 0 rgba(255,255,255,calc(.32*var(--nb-gl-shine)));
+  animation: nb-pop .22s cubic-bezier(.2,.8,.2,1);
+}
+
+#nb-menu .nb-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#nb-menu .nb-card-id {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 10px 22px 10px 10px;
+  border-radius: 20px;
+  background: rgba(255,255,255,.08);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16);
+}
+
+#nb-menu .nb-card-pic {
+  width: 60px;
+  height: 60px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+#nb-menu .nb-card-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+#nb-menu .nb-card-text > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#nb-menu .nb-card-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+#nb-menu .nb-card-user {
+  color: var(--nb-muted);
+}
+
+#nb-menu .nb-card-status {
+  font-size: 12px;
+}
+
+#nb-menu .nb-card-status::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #80848e;
+}
+
+#nb-menu .nb-card-status[data-status="online"]::before {
+  background: #23a55a;
+}
+
+#nb-menu .nb-card-status[data-status="idle"]::before {
+  background: #f0b232;
+}
+
+#nb-menu .nb-card-status[data-status="dnd"]::before {
+  background: #f23f43;
+}
+
+#nb-menu .nb-card-status[data-status="streaming"]::before {
+  background: #593695;
+}
+
+#nb-menu .nb-card-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--nb-muted);
+  cursor: pointer;
+}
+
+#nb-menu .nb-card-close:hover {
+  background: rgba(255,255,255,.12);
+  color: var(--nb-text);
+}
+
+#nb-menu .nb-card-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+
+#nb-menu .nb-card-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 20px;
+  margin: 18px 8px 4px;
+}
+
+#nb-menu .nb-info {
+  min-width: 0;
+}
+
+#nb-menu .nb-info dt {
+  margin-bottom: 2px;
+  color: var(--nb-muted);
+  font-size: 11.5px;
+}
+
+#nb-menu .nb-info dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+#nb-menu .nb-card-btn {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255,255,255,.12);
+  color: var(--nb-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+#nb-menu .nb-card-btn:hover {
+  background: rgba(255,255,255,.2);
 }
 
 #nb-menu .nb-me-pic {
@@ -433,6 +675,69 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
   font-variant-numeric: tabular-nums;
 }
 
+#nb-menu .nb-glass-row > span:first-child {
+  flex: 0 0 88px;
+}
+
+#nb-menu .nb-blur-row:has(:disabled) {
+  opacity: .5;
+}
+
+#nb-menu .nb-blur:disabled {
+  cursor: default;
+}
+
+/* Something to see the glass against. The sliders set its variables while they move. */
+#nb-menu .nb-glass-demo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 104px;
+  margin: 2px 14px 12px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: radial-gradient(90px circle at 24% 30%, var(--nb-accent), transparent), radial-gradient(110px circle at 76% 80%, var(--nb-accent), transparent), var(--nb-bg);
+}
+
+#nb-menu .nb-glass-demo.nb-off {
+  opacity: .5;
+}
+
+#nb-menu .nb-glass-demo p {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--nb-text);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 31px;
+  text-align: center;
+  opacity: .75;
+}
+
+#nb-menu .nb-glass-demo span {
+  position: relative;
+  padding: 15px 34px;
+  border-radius: 999px;
+  color: var(--nb-text);
+  font-size: 14px;
+  font-weight: 700;
+  background: linear-gradient(180deg, rgba(255,255,255,calc(.28*var(--nb-gl-shine))), rgba(255,255,255,calc(.05*var(--nb-gl-shine))) 55%, rgba(255,255,255,calc(.12*var(--nb-gl-shine)))), color-mix(in srgb, var(--nb-panel) calc(60%*var(--nb-gl-lo) + 40%*var(--nb-gl-hi)), transparent);
+  -webkit-backdrop-filter: blur(calc(24px*var(--nb-gl-blur))) saturate(calc(1 + .8*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(24px*var(--nb-gl-blur))) saturate(calc(1 + .8*var(--nb-gl-color)));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,calc(.16*var(--nb-gl-shine))), inset 0 1px 0 rgba(255,255,255,calc(.45*var(--nb-gl-shine))), 0 6px 16px rgba(0,0,0,.3);
+}
+
+#nb-menu .nb-glass-reset {
+  margin: 0 14px 10px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 #nb-menu .nb-m-widgets {
   padding-bottom: 8px;
 }
@@ -460,7 +765,7 @@ body.nb-cursor-on :where(:not([data-nb-probe])) {
     border-bottom: 1px solid rgba(255,255,255,.1);
   }
 
-  #nb-menu :is(.nb-side-title, .nb-tab span, .nb-me) {
+  #nb-menu :is(.nb-side-title, .nb-tab span, .nb-me, .nb-card) {
     display: none;
   }
 
@@ -1431,16 +1736,18 @@ html.nb-has-wall #nb-titlebar {
 }
 
 html.nb-glass {
-  --nb-fill: rgba(255,255,255,.13);
-  --nb-fill-2: rgba(255,255,255,.035);
-  --nb-edge: rgba(255,255,255,.24);
-  --nb-sheet: linear-gradient(145deg, color-mix(in srgb, var(--nb-accent) 16%, transparent), transparent), linear-gradient(145deg, rgba(255,255,255,.15), rgba(255,255,255,.05));
-  --nb-sheet-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(255,255,255,.08);
-  --nb-menu-tint: color-mix(in srgb, var(--nb-panel) 62%, transparent);
+  --nb-solid: color-mix(in srgb, var(--nb-panel) calc(100%*var(--nb-gl-hi)), transparent);
+  --nb-fill: rgba(255,255,255,calc(.13*var(--nb-gl-shine)));
+  --nb-fill-2: rgba(255,255,255,calc(.035*var(--nb-gl-shine)));
+  --nb-edge: rgba(255,255,255,calc(.24*var(--nb-gl-shine)));
+  --nb-sheet: linear-gradient(145deg, color-mix(in srgb, var(--nb-accent) calc(16%*var(--nb-gl-lo)), transparent), transparent), linear-gradient(145deg, rgba(255,255,255,calc(.15*var(--nb-gl-shine))), rgba(255,255,255,calc(.05*var(--nb-gl-shine)))), linear-gradient(var(--nb-solid), var(--nb-solid));
+  --nb-sheet-shadow: inset 0 1px 0 rgba(255,255,255,calc(.35*var(--nb-gl-shine))), inset 0 -1px 0 rgba(255,255,255,calc(.08*var(--nb-gl-shine)));
+  --nb-menu-tint: color-mix(in srgb, var(--nb-panel) calc(62%*var(--nb-gl-lo) + 38%*var(--nb-gl-hi)), transparent);
 }
 
 html.nb-glass[data-nb-light] {
-  --nb-menu-tint: rgba(255,255,255,.72);
+  --nb-solid: rgba(255,255,255,var(--nb-gl-hi));
+  --nb-menu-tint: rgba(255,255,255,calc(.72*var(--nb-gl-lo) + .28*var(--nb-gl-hi)));
 }
 
 #nb-ambient {
@@ -1497,29 +1804,42 @@ html.nb-glass #nb-ambient {
 html.nb-glass [class*="guilds_"],
 html.nb-glass [class*="sidebar_"],
 html.nb-glass [class*="panels_"] {
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
-  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
 }
 
 html.nb-glass #nb-titlebar {
-  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0)), color-mix(in srgb, var(--nb-panel) 60%, transparent);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
-  backdrop-filter: blur(26px) saturate(190%);
-  border-bottom: 1px solid var(--nb-edge);
-  box-shadow: 0 1px 0 rgba(255,255,255,.05), 0 6px 18px rgba(0,0,0,.18);
+  background: radial-gradient(300px 64px at 0 0, color-mix(in srgb, var(--nb-accent) 20%, transparent), transparent), linear-gradient(180deg, rgba(255,255,255,calc(.12*var(--nb-gl-shine))), rgba(255,255,255,calc(.02*var(--nb-gl-shine)))), color-mix(in srgb, var(--nb-panel) calc(60%*var(--nb-gl-lo) + 40%*var(--nb-gl-hi)), transparent);
+  -webkit-backdrop-filter: blur(calc(26px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(26px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
+  border-bottom-color: rgba(255,255,255,calc(.16*var(--nb-gl-shine)));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,calc(.22*var(--nb-gl-shine))), 0 6px 18px rgba(0,0,0,.18);
 }
 
-html.nb-glass #nb-titlebar button:hover {
-  background: rgba(255,255,255,.12);
+/* The window buttons are beads of glass: lit from above, with a shine that follows the pointer. */
+html.nb-glass #nb-titlebar button.nb-wc::before,
+html.nb-glass #nb-titlebar button:not(.nb-account):is(:hover, [aria-expanded="true"])::before {
+  border-radius: 12px;
+  background-image: radial-gradient(34px circle at var(--mx, 50%) var(--my, 0%), rgba(255,255,255,calc(.3*var(--nb-gl-shine))), transparent), linear-gradient(180deg, rgba(255,255,255,calc(.28*var(--nb-gl-shine))), rgba(255,255,255,calc(.05*var(--nb-gl-shine))) 55%, rgba(255,255,255,calc(.12*var(--nb-gl-shine))));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,calc(.16*var(--nb-gl-shine))), inset 0 1px 0 rgba(255,255,255,calc(.45*var(--nb-gl-shine))), 0 2px 6px rgba(0,0,0,.24);
+}
+
+html.nb-glass #nb-titlebar button.nb-wc:not(:hover)::before {
+  background-image: linear-gradient(180deg, rgba(255,255,255,calc(.2*var(--nb-gl-shine))), rgba(255,255,255,calc(.03*var(--nb-gl-shine))) 55%, rgba(255,255,255,calc(.08*var(--nb-gl-shine))));
+}
+
+html.nb-glass #nb-titlebar button.nb-wc.nb-close:hover::before {
+  background-color: rgba(240,50,75,.78);
+  box-shadow: inset 0 0 0 1px rgba(255,190,200,.35), inset 0 1px 0 rgba(255,255,255,calc(.55*var(--nb-gl-shine))), 0 2px 14px rgba(240,50,75,.5);
 }
 
 html.nb-glass #nb-accounts {
   border-radius: 22px;
-  background: linear-gradient(115deg, rgba(255,255,255,.16), rgba(255,255,255,0) 40%), linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) 72%, transparent);
-  -webkit-backdrop-filter: blur(30px) saturate(190%);
-  backdrop-filter: blur(30px) saturate(190%);
+  background: linear-gradient(115deg, rgba(255,255,255,calc(.16*var(--nb-gl-shine))), rgba(255,255,255,0) 40%), linear-gradient(160deg, var(--nb-fill), var(--nb-fill-2)), color-mix(in srgb, var(--nb-panel) calc(72%*var(--nb-gl-lo) + 28%*var(--nb-gl-hi)), transparent);
+  -webkit-backdrop-filter: blur(calc(30px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(30px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
   border: 1px solid var(--nb-edge);
-  box-shadow: 0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(255,255,255,.06);
+  box-shadow: 0 20px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,calc(.32*var(--nb-gl-shine))), inset 0 -1px 0 rgba(255,255,255,calc(.06*var(--nb-gl-shine)));
 }
 
 html.nb-glass #nb-menu .nb-opt:hover,
@@ -1563,12 +1883,12 @@ html.nb-glass #nb-accounts .nb-acc-save {
   overflow: hidden;
   isolation: isolate;
   color: var(--nb-text);
-  background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 55%, rgba(255,255,255,.07)), color-mix(in srgb, var(--nb-panel) 70%, rgba(12,9,30,.9));
-  border: 1px solid rgba(255,255,255,.2);
+  background: linear-gradient(180deg, rgba(255,255,255,calc(.2*var(--nb-gl-shine))), rgba(255,255,255,calc(.04*var(--nb-gl-shine))) 55%, rgba(255,255,255,calc(.07*var(--nb-gl-shine)))), color-mix(in srgb, var(--nb-panel) 70%, rgba(12,9,30,.9));
+  border: 1px solid rgba(255,255,255,calc(.2*var(--nb-gl-shine)));
   border-radius: 12px;
-  -webkit-backdrop-filter: blur(16px) saturate(175%);
-  backdrop-filter: blur(16px) saturate(175%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.42), inset 0 -1px 0 rgba(255,255,255,.05), 0 6px 16px rgba(0,0,0,.3);
+  -webkit-backdrop-filter: blur(calc(16px*var(--nb-gl-blur))) saturate(calc(1 + 0.75*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(16px*var(--nb-gl-blur))) saturate(calc(1 + 0.75*var(--nb-gl-color)));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,calc(.42*var(--nb-gl-shine))), inset 0 -1px 0 rgba(255,255,255,calc(.05*var(--nb-gl-shine))), 0 6px 16px rgba(0,0,0,.3);
   transition: transform .12s ease, box-shadow .2s ease, filter .2s ease;
 }
 
@@ -1723,8 +2043,8 @@ html.nb-home a[href="/channels/@me"] svg {
   align-items: center;
   justify-content: center;
   background: rgba(5,4,15,.42);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(max(6px, calc(6px*var(--nb-gl-blur))));
+  backdrop-filter: blur(max(6px, calc(6px*var(--nb-gl-blur))));
   font: 13px/1.45 'Segoe UI Variable','Segoe UI',sans-serif;
   color: var(--nb-text);
 }
@@ -1774,11 +2094,11 @@ html.nb-home a[href="/channels/@me"] svg {
   scrollbar-width: thin;
   scrollbar-color: rgba(255,255,255,.2) transparent;
   border-radius: 24px;
-  background: linear-gradient(115deg, rgba(255,255,255,.18), rgba(255,255,255,0) 42%), linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,.04)), color-mix(in srgb, var(--nb-panel) 84%, transparent);
-  -webkit-backdrop-filter: blur(30px) saturate(190%);
-  backdrop-filter: blur(30px) saturate(190%);
-  border: 1px solid rgba(255,255,255,.24);
-  box-shadow: 0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.35);
+  background: linear-gradient(115deg, rgba(255,255,255,calc(.18*var(--nb-gl-shine))), rgba(255,255,255,0) 42%), linear-gradient(160deg, rgba(255,255,255,calc(.2*var(--nb-gl-shine))), rgba(255,255,255,calc(.04*var(--nb-gl-shine)))), color-mix(in srgb, var(--nb-panel) max(55%, calc(84%*var(--nb-gl-lo) + 16%*var(--nb-gl-hi))), transparent);
+  -webkit-backdrop-filter: blur(calc(30px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(30px*var(--nb-gl-blur))) saturate(calc(1 + 0.9*var(--nb-gl-color)));
+  border: 1px solid rgba(255,255,255,calc(.24*var(--nb-gl-shine)));
+  box-shadow: 0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,calc(.35*var(--nb-gl-shine)));
   animation: nb-pop .28s cubic-bezier(.2,.8,.2,1);
 }
 
@@ -1940,7 +2260,7 @@ html.nb-glass #nb-titlebar .nb-dot {
 html.nb-glass [class*="guilds_"],
 html.nb-glass [class*="sidebar_"],
 html.nb-glass [class*="panels_"] {
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,calc(.06*var(--nb-gl-shine)));
 }
 
 /* The server and message lists are one sheet of glass, and the profile beside a direct message
@@ -1950,7 +2270,7 @@ html.nb-glass #app-mount [class*="baseLayer_"] [class*="content_"] > [class*="si
   --background-base-low: transparent !important;
   --app-frame-background: transparent !important;
   background: var(--nb-sheet);
-  box-shadow: inset -1px 0 0 rgba(255,255,255,.12), inset 0 1px 0 rgba(255,255,255,.18);
+  box-shadow: inset -1px 0 0 rgba(255,255,255,calc(.12*var(--nb-gl-shine))), inset 0 1px 0 rgba(255,255,255,calc(.18*var(--nb-gl-shine)));
 }
 
 html.nb-glass #app-mount [class*="sidebar_"] [class*="guilds_"] {
@@ -1962,8 +2282,8 @@ html.nb-glass #app-mount [class*="sidebar_"] [class*="guilds_"] {
 /* A light profile in dark mode has dark text, so it keeps its own colours. */
 html.nb-glass #app-mount .user-profile-sidebar:not(.theme-dark .theme-light) {
   background: var(--nb-sheet) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
-  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(22px*var(--nb-gl-blur))) saturate(calc(1 + 0.7*var(--nb-gl-color)));
   box-shadow: 0 0 0 1px var(--nb-edge), var(--nb-sheet-shadow);
 }
 
@@ -1973,26 +2293,26 @@ html.nb-glass #app-mount .user-profile-sidebar:not(.theme-dark .theme-light) [cl
 
 /* The user panel, and the cards on a profile, lie on that glass. */
 html.nb-glass #app-mount [class*="panels_"] {
-  background: var(--nb-sheet), color-mix(in srgb, var(--nb-panel) 30%, transparent) !important;
+  background: var(--nb-sheet), color-mix(in srgb, var(--nb-panel) calc(30%*var(--nb-gl-lo) + 70%*var(--nb-gl-hi)), transparent) !important;
   border-color: var(--nb-edge);
   border-radius: 14px;
   box-shadow: 0 8px 22px rgba(0,0,0,.28), var(--nb-sheet-shadow);
 }
 
 html.nb-glass[data-nb-light] #app-mount [class*="panels_"] {
-  background: rgba(255,255,255,.5) !important;
+  background: rgba(255,255,255,calc(.5*var(--nb-gl-lo) + .5*var(--nb-gl-hi))) !important;
 }
 
 html.nb-glass :is(.user-profile-sidebar, .user-profile-popout):not(.theme-dark .theme-light) [class*="overlay_"] {
-  background: linear-gradient(145deg, rgba(255,255,255,.13), rgba(255,255,255,.05)) !important;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 0 0 1px rgba(255,255,255,.07);
+  background: linear-gradient(145deg, rgba(255,255,255,calc(.13*var(--nb-gl-shine))), rgba(255,255,255,calc(.05*var(--nb-gl-shine)))) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,calc(.2*var(--nb-gl-shine))), inset 0 0 0 1px rgba(255,255,255,calc(.07*var(--nb-gl-shine)));
 }
 
 /* The small profiles that open over the page. */
 html.nb-glass :is([class*="accountPopout_"], .user-profile-popout:not(.custom-user-profile-theme)) {
   background: var(--nb-sheet), var(--nb-menu-tint) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(calc(24px*var(--nb-gl-blur))) saturate(calc(1 + 0.8*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(24px*var(--nb-gl-blur))) saturate(calc(1 + 0.8*var(--nb-gl-color)));
   box-shadow: 0 0 0 1px var(--nb-edge), 0 14px 34px rgba(0,0,0,.32), var(--nb-sheet-shadow);
 }
 
@@ -2015,8 +2335,8 @@ html.nb-glass :is([class*="menu_"]:has(> [role="menu"]), [role="menu"]:not([clas
   border-radius: inherit;
   pointer-events: none;
   background: var(--nb-sheet), var(--nb-menu-tint);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(calc(24px*var(--nb-gl-blur))) saturate(calc(1 + 0.8*var(--nb-gl-color)));
+  backdrop-filter: blur(calc(24px*var(--nb-gl-blur))) saturate(calc(1 + 0.8*var(--nb-gl-color)));
   box-shadow: var(--nb-sheet-shadow);
 }
 
@@ -2351,7 +2671,7 @@ html.nb-fast *::after {
   backdrop-filter: none !important;
 }
 
-html.nb-fast :is(#nb-menu .nb-win, #nb-accounts, #nb-update .nb-u-card, #nb-picker) {
+html.nb-fast :is(#nb-menu .nb-win, #nb-menu .nb-card, #nb-accounts, #nb-update .nb-u-card, #nb-picker) {
   background: var(--nb-panel);
   box-shadow: none;
 }

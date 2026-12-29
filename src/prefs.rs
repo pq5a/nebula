@@ -13,10 +13,14 @@ pub const BADGE_KEY: &str = "badge";
 pub const CLOCK_HOURS_KEY: &str = "clock-hours";
 pub const TEMP_UNIT_KEY: &str = "temp-unit";
 pub const PERFORMANCE_KEY: &str = "performance";
+pub const GLASS_LOOK_KEY: &str = "glass-look";
 
 /// Percent.
 const DEFAULT_ZOOM: u32 = 100;
 const ZOOM_RANGE: std::ops::RangeInclusive<u32> = 50..=200;
+/// Blur in pixels, then opacity, colour and shine in percent. `GLASS_SLIDERS` in chrome.js has the same.
+const DEFAULT_GLASS_LOOK: [u32; 4] = [24, 50, 100, 100];
+const MAX_GLASS_LOOK: [u32; 4] = [60, 100, 200, 200];
 /// "auto" follows Windows.
 const CLOCK_HOURS: [&str; 3] = ["auto", "12", "24"];
 const TEMP_UNITS: [&str; 2] = ["c", "f"];
@@ -124,6 +128,35 @@ pub fn glass(data_dir: &Path) -> bool {
     userdata::get(data_dir, "glass").is_some_and(|value| value == "on")
 }
 
+pub fn is_glass_look(look: &[u32; 4]) -> bool {
+    look.iter()
+        .zip(MAX_GLASS_LOOK)
+        .all(|(value, max)| *value <= max)
+}
+
+/// Reads the four glass sliders, like `24,50,100,100`.
+pub fn parse_glass_look(text: &str) -> Option<[u32; 4]> {
+    let values: Vec<u32> = text
+        .split(',')
+        .map(|value| value.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    values.try_into().ok().filter(is_glass_look)
+}
+
+pub fn save_glass_look(data_dir: &Path, look: [u32; 4]) -> io::Result<()> {
+    userdata::set(
+        data_dir,
+        GLASS_LOOK_KEY,
+        &look.map(|v| v.to_string()).join(","),
+    )
+}
+
+fn glass_look(data_dir: &Path) -> [u32; 4] {
+    userdata::get(data_dir, GLASS_LOOK_KEY)
+        .and_then(|text| parse_glass_look(&text))
+        .unwrap_or(DEFAULT_GLASS_LOOK)
+}
+
 /// The background picture also behind the server list, sidebars and profile panel.
 pub fn wall_sides(data_dir: &Path) -> bool {
     userdata::get(data_dir, "wall-sides").is_some_and(|value| value == "on")
@@ -148,6 +181,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "throttle": throttle(data_dir),
         "cursor": cursor(data_dir),
         "glass": glass(data_dir),
+        "glassLook": glass_look(data_dir),
         "wallSides": wall_sides(data_dir),
         "home": home_color(data_dir),
         "dock": dock_on,
@@ -193,6 +227,7 @@ mod tests {
             ("badge", json!(true)),
             ("clockHours", json!("auto")),
             ("tempUnit", json!("c")),
+            ("glassLook", json!([24, 50, 100, 100])),
         ] {
             assert_eq!(settings[key], value, "{key}");
         }
@@ -201,6 +236,31 @@ mod tests {
         set_switch(&dir, BADGE_KEY, false).unwrap();
         set_switch(&dir, CLOSE_TO_TRAY_KEY, true).unwrap();
         assert!(!badge(&dir) && close_to_tray(&dir));
+    }
+
+    #[test]
+    fn glass_sliders_stay_in_range() {
+        assert_eq!(parse_glass_look("0,0,0,0"), Some([0; 4]));
+        assert_eq!(parse_glass_look("60,100,200,200\n"), Some(MAX_GLASS_LOOK));
+        for text in [
+            "61,50,100,100",
+            "24,101,100,100",
+            "24,50,100",
+            "24,50,100,100,1",
+            "24,-1,0,0",
+            "a,b,c,d",
+            "",
+        ] {
+            assert_eq!(parse_glass_look(text), None, "{text}");
+        }
+
+        let dir = std::env::temp_dir().join(format!("nebula-prefs-glass-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        save_glass_look(&dir, [10, 80, 150, 0]).unwrap();
+        assert_eq!(glass_look(&dir), [10, 80, 150, 0]);
+        userdata::set(&dir, GLASS_LOOK_KEY, "broken").unwrap();
+        assert_eq!(glass_look(&dir), DEFAULT_GLASS_LOOK);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

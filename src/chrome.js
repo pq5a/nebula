@@ -55,10 +55,10 @@
   ];
 
   var ICONS = {
-    minimize: '<svg viewBox="0 0 10 10"><path d="M1 5.5h8"/></svg>',
-    maximize: '<svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg>',
-    restore: '<svg viewBox="0 0 10 10"><path d="M3.5 1.5h5v5"/><path d="M1.5 3.5h5v5h-5z"/></svg>',
-    close: '<svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>',
+    minimize: '<svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg>',
+    maximize: '<svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="2"/></svg>',
+    restore: '<svg viewBox="0 0 12 12"><path d="M4.4 1.8h4a1.8 1.8 0 0 1 1.8 1.8v4"/><rect x="1.8" y="4" width="6.2" height="6.2" rx="1.6"/></svg>',
+    close: '<svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>',
     user: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 14c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4"/></svg>',
     settings: '<svg viewBox="0 0 16 16"><path d="M2 4.6h6M12.4 4.6H14M2 11.4h1.6M8 11.4h6"/><circle cx="10.2" cy="4.6" r="2.1"/><circle cx="5.8" cy="11.4" r="2.1"/></svg>',
     info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.9"/><path d="M8 7.4v3.7M8 4.9h.01"/></svg>',
@@ -120,6 +120,18 @@
   // Dark text needs more of a light surface left.
   var LIGHT_WALL_ALPHA = 0.6;
   var GLASS_ALPHA = 0.72;
+  // The liquid glass sliders, in the order they are saved. `base` is the look each surface was drawn
+  // for, and the dock knows the same numbers.
+  var GLASS_SLIDERS = [
+    { name: "Blur", max: 60, base: 24, unit: " px", keys: "frosted" },
+    { name: "Opacity", max: 100, base: 50, unit: "%", keys: "transparent transparency see-through solid clear" },
+    { name: "Colour", max: 200, base: 100, unit: "%", keys: "color saturation vivid" },
+    { name: "Shine", max: 200, base: 100, unit: "%", keys: "edge highlight light reflection" }
+  ];
+  var GLASS_DEFAULTS = GLASS_SLIDERS.map(function (slider) { return slider.base; });
+  // How long a glass slider that was let go rests before the whole client follows. The arrow keys
+  // let go after every step.
+  var GLASS_SETTLE_MS = 150;
   // Text is lifted as if on a surface at least this bright, as pictures shine through.
   var WALL_LUMINANCE = 0.05;
   // In light mode a picture can only darken the surfaces, so text is checked against this at most.
@@ -142,6 +154,7 @@
       throttle: prefs.throttle !== false,
       cursorId: prefs.cursor || "system",
       glass: prefs.glass === true,
+      glassLook: prefs.glassLook || GLASS_DEFAULTS.slice(),
       wallSides: prefs.wallSides === true,
       homeId: prefs.home || "default",
       dock: prefs.dock === true,
@@ -741,10 +754,19 @@
     };
   }
 
+  // The opacity slider thins a surface out below its middle and fills it in above.
+  function glassOpacity(look) {
+    var amount = look[1] / GLASS_DEFAULTS[1];
+    return { low: Math.min(1, amount), high: Math.max(0, amount - 1) };
+  }
+
   function surfaceAlpha(name) {
-    if (hasWall && isLightMode()) return LIGHT_WALL_ALPHA;
-    if (hasWall) return /(lowest|tertiary)$/.test(name) ? WALL_BASE_ALPHA : WALL_SURFACE_ALPHA;
-    return settings.glass ? GLASS_ALPHA : 1;
+    var alpha = settings.glass ? GLASS_ALPHA : 1;
+    if (hasWall) alpha = /(lowest|tertiary)$/.test(name) ? WALL_BASE_ALPHA : WALL_SURFACE_ALPHA;
+    if (hasWall && isLightMode()) alpha = LIGHT_WALL_ALPHA;
+    if (!settings.glass) return alpha;
+    var opacity = glassOpacity(settings.glassLook);
+    return alpha * opacity.low + (1 - alpha) * opacity.high;
   }
 
   // What every variable should be, worked out once per palette, theme and look.
@@ -826,7 +848,7 @@
   }
 
   function recolor(theme) {
-    var look = [theme.bg, theme.panel, theme.accent, theme.hue, theme.tint, hasWall, settings.glass].join();
+    var look = [theme.bg, theme.panel, theme.accent, theme.hue, theme.tint, hasWall, settings.glass, settings.glassLook[1]].join();
     var isPlanned = plan.colors === originalColors && plan.look === look;
     var style = rootElement.style;
     if (isPlanned && style.cssText === settledStyle) return;
@@ -911,7 +933,7 @@
   var lastPaletteJson = "";
 
   function sendPalette() {
-    var json = JSON.stringify({ accent: currentTheme.accent, bg: discordBackground(), glass: settings.glass });
+    var json = JSON.stringify({ accent: currentTheme.accent, bg: discordBackground(), glass: settings.glass, look: settings.glassLook });
     if (json === lastPaletteJson) return;
     lastPaletteJson = json;
     send("palette:" + json);
@@ -1151,9 +1173,72 @@
 
   // ---------------------------------------------------------------- liquid glass
 
+  var glassStyle = null;
+  var glassSettleTimer = 0;
+
+  // The stylesheet draws every glass surface from these.
+  function glassVariables(look) {
+    var opacity = glassOpacity(look);
+    return "--nb-gl-blur:" + look[0] / GLASS_DEFAULTS[0] +
+      ";--nb-gl-lo:" + opacity.low + ";--nb-gl-hi:" + opacity.high +
+      ";--nb-gl-color:" + look[2] / GLASS_DEFAULTS[2] + ";--nb-gl-shine:" + look[3] / GLASS_DEFAULTS[3];
+  }
+
+  function applyGlassLook() {
+    var css = settings.glass ? ":root{" + glassVariables(settings.glassLook) + "}" : "";
+    // Every element on the page is styled again when this changes.
+    if (glassStyle.textContent !== css) glassStyle.textContent = css;
+  }
+
+  function glassSliders() {
+    return Array.from(menuPanel.querySelectorAll(".nb-glass-slider"));
+  }
+
+  // Puts a look on the sliders and their example.
+  function showGlassLook(look) {
+    glassSliders().forEach(function (input, index) {
+      var text = look[index] + GLASS_SLIDERS[index].unit;
+      input.value = look[index];
+      input.disabled = !settings.glass;
+      input.setAttribute("aria-valuetext", text);
+      input.nextElementSibling.textContent = text;
+    });
+    inMenu(".nb-glass-reset").disabled = !settings.glass || look.join() === GLASS_DEFAULTS.join();
+    inMenu(".nb-glass-demo").style.cssText = glassVariables(look);
+    inMenu(".nb-glass-demo").classList.toggle("nb-off", !settings.glass);
+  }
+
+  function saveGlassLook(look) {
+    if (look.join() === settings.glassLook.join()) return;
+    settings.glassLook = look;
+    applyGlassLook();
+    retheme(false);
+    send("glass-look:" + look.join());
+  }
+
+  function wireGlassSliders() {
+    function chosenLook() {
+      return glassSliders().map(function (slider) { return Number(slider.value); });
+    }
+    // Restyling all of Discord on every step would make the slider stutter, so only the example
+    // follows a drag and the client changes once.
+    glassSliders().forEach(function (input) {
+      input.addEventListener("input", function () {
+        clearTimeout(glassSettleTimer);
+        showGlassLook(chosenLook());
+      });
+      input.addEventListener("change", function () {
+        clearTimeout(glassSettleTimer);
+        glassSettleTimer = setTimeout(function () { saveGlassLook(chosenLook()); }, GLASS_SETTLE_MS);
+      });
+    });
+  }
+
   function setGlass(isOn) {
     settings.glass = isOn;
     rootElement.classList.toggle("nb-glass", isOn);
+    applyGlassLook();
+    showGlassLook(settings.glassLook);
     restartDrift();
     send("glass:" + (isOn ? "on" : "off"));
     retheme(true);
@@ -2067,7 +2152,14 @@
         '<label class="nb-blur-row" hidden><span>Blur</span><input class="nb-blur" type="range" min="0" max="40" step="1"><span class="nb-blur-value"></span></label>' +
         status("nb-wall-status") + hint("Shown behind Discord instead of a solid colour. Animated pictures stay still."), "wallpaper image"),
         '<div class="nb-wall-sides-row" hidden>' + switchItem("nb-wall-sides-toggle", "Picture behind sidebars", "Also shows it behind the server list, channel and message lists, your user panel and profile panels.", "background wallpaper transparent sidebar") + '</div>']) +
-      group("Look", [switchItem("nb-glass-toggle", "Liquid glass", "Frosted, see-through panels in your theme colours.", "transparent blur")]) +
+      group("Look", [switchItem("nb-glass-toggle", "Liquid glass", "Frosted, see-through panels in your theme colours.", "transparent blur")].concat(
+        GLASS_SLIDERS.map(function (slider) {
+          return item('<label class="nb-blur-row nb-glass-row"><span>' + slider.name + '</span><input class="nb-blur nb-glass-slider" type="range" min="0" max="' +
+            slider.max + '" step="1"><span class="nb-blur-value"></span></label>', "liquid glass " + slider.keys);
+        }),
+        item('<div class="nb-glass-demo" aria-hidden="true"><p>Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula</p><span>Example button</span></div>' +
+          '<button class="nb-glass-reset nb-gbtn" type="button">Reset glass</button>' +
+          hint("The example follows as you drag. Let go and everything made of liquid glass changes, the right dock too. This window always keeps some blur and tint, so you can read it."), "liquid glass default preview example"))) +
       group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer")]) +
       group("Discord home button", [item('<div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>', "colour color logo")]) },
     { id: "widgets", name: "Widgets", icon: ICONS.widgets, html:
@@ -2149,13 +2241,16 @@
       return '<button class="nb-tab" type="button" role="tab" id="nb-tab-' + tab.id + '" aria-controls="nb-page-' + tab.id +
         '" data-id="' + tab.id + '" title="' + tab.name + '">' + tab.icon + "<span>" + tab.name + "</span></button>";
     }).join("") + "</div>" +
-    '<div class="nb-me"><img class="nb-me-pic" alt=""><span class="nb-me-text"><span class="nb-me-name"></span><span class="nb-me-user"></span></span></div></aside>' +
+    '<button class="nb-me" type="button" aria-haspopup="dialog" aria-expanded="false"><img class="nb-me-pic" alt=""><span class="nb-me-text"><span class="nb-me-name"></span><span class="nb-me-user"></span></span></button></aside>' +
     '<div class="nb-body"><header class="nb-body-head"><h2 class="nb-body-title"></h2>' +
     '<button class="nb-win-close" type="button" title="Close" aria-label="Close settings">' + ICONS.close + "</button></header>" +
     TABS.map(function (tab) {
       return '<section class="nb-page" role="tabpanel" id="nb-page-' + tab.id + '" aria-labelledby="nb-tab-' + tab.id + '" hidden><h3 class="nb-page-title">' + tab.name + "</h3>" +
         (PAUSED_TABS.indexOf(tab.id) < 0 ? "" : '<p class="nb-paused" hidden>Full performance is on, so these are paused. They come back when you turn it off in the Performance tab.</p>') + tab.html + "</section>";
-    }).join("") + '<p class="nb-no-match" role="status"></p></div></div>';
+    }).join("") + '<p class="nb-no-match" role="status"></p></div>' +
+    '<section class="nb-card" role="dialog" aria-label="Account info" tabindex="-1" hidden><div class="nb-card-head">' +
+    '<div class="nb-card-id"><img class="nb-card-pic" alt=""><div class="nb-card-text"><span class="nb-card-name"></span><span class="nb-card-user"></span><span class="nb-card-status" hidden></span></div></div>' +
+    '<button class="nb-card-close" type="button" title="Close" aria-label="Close account info">' + ICONS.close + '</button></div><dl class="nb-card-facts"></dl></section></div>';
 
   var currentTab = TABS[0].id;
 
@@ -2221,6 +2316,10 @@
   function onMenuKey(event) {
     if (event.isComposing) return;
     if (event.key === "Escape") {
+      if (isProfileCardOpen()) {
+        event.preventDefault();
+        return closeProfileCard();
+      }
       // The first Escape in a search only ends the search.
       if (event.target.closest(".nb-search") && event.target.value) {
         event.preventDefault();
@@ -2252,9 +2351,137 @@
     var picture = inMenu(".nb-me-pic");
     inMenu(".nb-me-name").textContent = isSignedIn ? profile.name : "Not signed in";
     inMenu(".nb-me-user").textContent = isSignedIn && profile.username ? "@" + profile.username : "";
-    inMenu(".nb-me").title = inMenu(".nb-me-name").textContent;
+    inMenu(".nb-me").title = isSignedIn ? "Account info" : "Not signed in";
+    inMenu(".nb-me").disabled = !isSignedIn;
     picture.style.visibility = isSignedIn && profile.avatar ? "" : "hidden";
     if (isSignedIn && profile.avatar && picture.src !== profile.avatar) picture.src = profile.avatar;
+  }
+
+  // ---------------------------------------------------------------- account info
+
+  var PREMIUM_NAMES = ["None", "Nitro Classic", "Nitro", "Nitro Basic"];
+  var STATUS_NAMES = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Invisible", invisible: "Invisible", streaming: "Streaming" };
+  // Discord's own stores, by functions only they have.
+  var INFO_STORES = {
+    presence: ["getStatus", "getActivities", "isMobileOnline"],
+    guilds: ["getGuild", "getGuilds", "getGuildCount"],
+    friends: ["getFriendIDs", "isFriend"]
+  };
+  var infoStores = {};
+  var infoTimer = 0;
+
+  // What a store answers, or undefined if Discord has changed it.
+  function askStore(name, ask) {
+    try {
+      infoStores[name] = infoStores[name] || findExport(INFO_STORES[name]);
+      return infoStores[name] ? ask(infoStores[name]) : undefined;
+    } catch (error) {
+      return undefined;
+    }
+  }
+
+  function yesNo(value) {
+    return typeof value === "boolean" ? (value ? "On" : "Off") : "";
+  }
+
+  function accountAge(date) {
+    var days = Math.max(0, Math.floor((Date.now() - date) / 86400000));
+    var count = days < 60 ? days : days < 730 ? Math.floor(days / 30.44) : Math.floor(days / 365.25);
+    var unit = days < 60 ? "day" : days < 730 ? "month" : "year";
+    return count + " " + unit + (count === 1 ? "" : "s");
+  }
+
+  // One fact on the card. Facts Discord does not give are left out.
+  function addInfo(label, value, extra) {
+    if (value === undefined || value === null || value === "") return;
+    var row = createElement("div", "nb-info");
+    row.appendChild(createElement("dt", "", label));
+    var text = createElement("dd", "", String(value));
+    row.appendChild(text);
+    if (extra) extra(text);
+    inMenu(".nb-card-facts").appendChild(row);
+  }
+
+  // Emails and phone numbers stay covered until asked for, as others may see the screen.
+  function addPrivateInfo(label, value) {
+    if (typeof value !== "string" || !value) return;
+    addInfo(label, "•••••••", function (text) {
+      var button = createElement("button", "nb-card-btn", "Show");
+      button.type = "button";
+      button.setAttribute("aria-label", "Show " + label.toLowerCase());
+      button.addEventListener("click", function () {
+        var isHidden = button.textContent === "Show";
+        text.firstChild.textContent = isHidden ? value : "•••••••";
+        button.textContent = isHidden ? "Hide" : "Show";
+        button.setAttribute("aria-label", button.textContent + " " + label.toLowerCase());
+      });
+      text.appendChild(button);
+    });
+  }
+
+  function addCopyButton(value) {
+    return function (text) {
+      var button = createElement("button", "nb-card-btn", "Copy");
+      button.type = "button";
+      button.addEventListener("click", function () { copyText(value, button, "Copy"); });
+      text.appendChild(button);
+    };
+  }
+
+  // Shown on this page only. None of it is saved or sent anywhere.
+  function fillProfileCard(profile) {
+    var user = currentUser(findUserStore()) || {};
+    var joined = profile.joined ? new Date(profile.joined) : null;
+    inMenu(".nb-card-facts").textContent = "";
+    inMenu(".nb-card-name").textContent = profile.name;
+    inMenu(".nb-card-user").textContent = profile.username ? "@" + profile.username : "";
+    inMenu(".nb-card-pic").src = profile.avatar;
+    inMenu(".nb-card-status").hidden = true;
+    addInfo("User ID", profile.id, addCopyButton(profile.id));
+    addInfo("Joined Discord", joined && joined.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }));
+    addPrivateInfo("Email", user.email);
+    addPrivateInfo("Phone", user.phone);
+    addInfo("Account age", joined && accountAge(joined));
+    addInfo("Nitro", user.id && PREMIUM_NAMES[user.premiumType || 0]);
+    addInfo("Two-factor login", yesNo(user.mfaEnabled));
+    addInfo("Email verified", typeof user.verified === "boolean" ? (user.verified ? "Yes" : "No") : "");
+    // Finding Discord's stores the first time takes a moment, so the card opens before that.
+    clearTimeout(infoTimer);
+    infoTimer = setTimeout(function () {
+      if (!isProfileCardOpen() || !profile.id) return;
+      var status = askStore("presence", function (store) { return store.getStatus(profile.id); });
+      if (STATUS_NAMES[status]) {
+        inMenu(".nb-card-status").textContent = STATUS_NAMES[status];
+        inMenu(".nb-card-status").dataset.status = status;
+        inMenu(".nb-card-status").hidden = false;
+      }
+      addInfo("Servers", askStore("guilds", function (store) { return store.getGuildCount(); }));
+      addInfo("Friends", askStore("friends", function (store) { return store.getFriendIDs().length; }));
+    }, 50);
+  }
+
+  function isProfileCardOpen() {
+    return !inMenu(".nb-card").hidden;
+  }
+
+  function openProfileCard() {
+    var profile = readProfile();
+    if (!profile || profile.status !== "Signed in") return syncMe();
+    inMenu(".nb-card").hidden = false;
+    inMenu(".nb-me").setAttribute("aria-expanded", "true");
+    fillProfileCard(profile);
+    inMenu(".nb-card").focus({ preventScroll: true });
+  }
+
+  function closeProfileCard() {
+    if (!isProfileCardOpen()) return;
+    var hadFocus = inMenu(".nb-card").contains(document.activeElement);
+    clearTimeout(infoTimer);
+    inMenu(".nb-card").hidden = true;
+    // Nothing private stays on the page.
+    inMenu(".nb-card-facts").textContent = "";
+    inMenu(".nb-me").setAttribute("aria-expanded", "false");
+    if (hadFocus) inMenu(".nb-me").focus({ preventScroll: true });
   }
 
   function buildWidgetToggles() {
@@ -2393,6 +2620,7 @@
 
   function syncToggles() {
     inMenu(".nb-glass-toggle").checked = settings.glass;
+    showGlassLook(settings.glassLook);
     inMenu(".nb-wall-sides-toggle").checked = settings.wallSides;
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
     inMenu(".nb-throttle-toggle").disabled = settings.performance;
@@ -2441,6 +2669,16 @@
   var MENU_ACTIONS = {
     "nb-tab": function (button) { showTab(button.dataset.id); },
     "nb-win-close": function () { menuPopover.close(); },
+    "nb-me": function () {
+      if (isProfileCardOpen()) closeProfileCard();
+      else openProfileCard();
+    },
+    "nb-card-close": closeProfileCard,
+    "nb-glass-reset": function () {
+      clearTimeout(glassSettleTimer);
+      showGlassLook(GLASS_DEFAULTS);
+      saveGlassLook(GLASS_DEFAULTS.slice());
+    },
     "nb-wall-choose": function () { inMenu(".nb-wall-file").click(); },
     "nb-wall-remove": function () { send("background-clear"); },
     "nb-opt": function (button) {
@@ -2777,6 +3015,7 @@
     inMenu(".nb-glass-toggle").addEventListener("change", function (event) {
       setGlass(event.target.checked);
     });
+    wireGlassSliders();
     inMenu(".nb-wall-sides-toggle").addEventListener("change", function (event) {
       setWallSides(event.target.checked);
     });
@@ -2807,6 +3046,7 @@
     inMenu(".nb-blur").addEventListener("change", function () { send("background-blur:" + settings.blur); });
     // The area around the window counts as outside it.
     menuPanel.addEventListener("mousedown", function (event) {
+      if (!event.target.closest(".nb-card, .nb-me")) closeProfileCard();
       if (event.target === menuPanel) menuPopover.close();
     });
     // A click on the button leaves the focus where it was, to be given back on closing.
@@ -2827,6 +3067,7 @@
         inMenu(".nb-win").focus({ preventScroll: true });
       },
       onClose: function () {
+        closeProfileCard();
         syncInert();
         revertPreview();
         resetConfirmations();
@@ -3268,6 +3509,7 @@
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
     applyBlur();
+    applyGlassLook();
     retheme(true);
     applyTheme(currentTheme, false);
     renderThemeList();
@@ -3290,7 +3532,7 @@
   function followPointerOnGlassButtons() {
     document.addEventListener("pointermove", function (event) {
       if (settings.performance) return;
-      var button = event.target.closest && event.target.closest(".nb-gbtn");
+      var button = event.target.closest && event.target.closest(".nb-gbtn, #nb-titlebar button");
       if (!button) return;
       var box = button.getBoundingClientRect();
       button.style.setProperty("--mx", (event.clientX - box.left) + "px");
@@ -3333,6 +3575,8 @@
     customThemeStyle = addStyle("nb-custom-css", currentTheme.id === "custom" ? themeRule(currentTheme) : "");
     nestedThemeStyle = addStyle("nb-nested-css", "");
     cursorStyle = addStyle("nb-cursor-css", "");
+    glassStyle = addStyle("nb-glass-css", "");
+    applyGlassLook();
     rootElement.setAttribute("data-nb-theme", currentTheme.id);
     markRoot();
 

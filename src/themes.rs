@@ -3,7 +3,7 @@ use std::{io, path::Path};
 use serde_json::{json, Value};
 use wry::RGBA;
 
-use crate::userdata;
+use crate::{prefs, userdata};
 
 const THEMES: [(&str, RGBA); 12] = [
     ("nebula", (0x0d, 0x0a, 0x1f, 255)),
@@ -64,7 +64,11 @@ pub fn parse_palette(text: &str) -> Option<String> {
     let accent = normalize_hex(v.get("accent")?.as_str()?)?;
     let bg = normalize_hex(v.get("bg")?.as_str()?)?;
     let glass = v.get("glass")?.as_bool()?;
-    Some(json!({ "accent": accent, "bg": bg, "glass": glass }).to_string())
+    let look: [u32; 4] = serde_json::from_value(v.get("look")?.clone()).ok()?;
+    if !prefs::is_glass_look(&look) {
+        return None;
+    }
+    Some(json!({ "accent": accent, "bg": bg, "glass": glass, "look": look }).to_string())
 }
 
 fn hex_to_rgba(hex: &str) -> Option<RGBA> {
@@ -161,23 +165,37 @@ mod tests {
     }
 
     #[test]
-    fn palette_needs_two_hex_colors_and_a_glass_flag() {
+    fn palette_needs_two_hex_colors_and_the_glass_settings() {
         assert_eq!(
-            parse_palette(r##"{"accent":"#A78BFA","bg":"#0d0a1f","glass":true}"##),
-            Some(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":true}"##.to_owned())
+            parse_palette(
+                r##"{"accent":"#A78BFA","bg":"#0d0a1f","glass":true,"look":[24,50,100,100]}"##
+            ),
+            Some(
+                r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":true,"look":[24,50,100,100]}"##
+                    .to_owned()
+            )
         );
         assert_eq!(
             parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f"}"##),
             None
         );
         assert_eq!(
-            parse_palette(r##"{"accent":"red","bg":"#0d0a1f","glass":false}"##),
+            parse_palette(
+                r##"{"accent":"red","bg":"#0d0a1f","glass":false,"look":[24,50,100,100]}"##
+            ),
             None
         );
         assert_eq!(
-            parse_palette(r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":"yes"}"##),
+            parse_palette(
+                r##"{"accent":"#a78bfa","bg":"#0d0a1f","glass":"yes","look":[24,50,100,100]}"##
+            ),
             None
         );
+        for look in ["[24,50,100]", "[24,101,100,100]", "[-1,0,0,0]", "\"x\""] {
+            let text =
+                format!(r##"{{"accent":"#a78bfa","bg":"#0d0a1f","glass":true,"look":{look}}}"##);
+            assert_eq!(parse_palette(&text), None, "{look}");
+        }
     }
 
     #[test]

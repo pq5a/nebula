@@ -31,6 +31,8 @@ pub enum PageMessage<'a> {
     CustomTheme(&'a str),
     Palette(&'a str),
     Glass(bool),
+    /// Blur, opacity, colour and shine.
+    GlassLook([u32; 4]),
     WallSides(bool),
     Throttle(bool),
     Performance(bool),
@@ -142,6 +144,7 @@ impl<'a> PageMessage<'a> {
                     "custom" => Self::CustomTheme(value),
                     "palette" => Self::Palette(value),
                     "glass" => Self::Glass(switch(value)?),
+                    "glass-look" => Self::GlassLook(prefs::parse_glass_look(value)?),
                     "wall-sides" => Self::WallSides(switch(value)?),
                     "throttle" => Self::Throttle(switch(value)?),
                     "performance" => Self::Performance(switch(value)?),
@@ -285,6 +288,10 @@ mod tests {
     fn window_settings_are_checked() {
         for (text, message) in [
             ("zoom:125", PageMessage::Zoom(125)),
+            (
+                "glass-look:24,50,100,0",
+                PageMessage::GlassLook([24, 50, 100, 0]),
+            ),
             ("on-top:on", PageMessage::OnTop(true)),
             ("close-to-tray:off", PageMessage::CloseToTray(false)),
             ("startup:on", PageMessage::Startup(true)),
@@ -299,6 +306,8 @@ mod tests {
         }
         for text in [
             "zoom:20",
+            "glass-look:24,50",
+            "glass-look:99,50,100,100",
             "zoom:x",
             "on-top:yes",
             "clock-hours:13",
