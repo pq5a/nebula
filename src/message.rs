@@ -56,6 +56,7 @@ pub enum PageMessage<'a> {
     UpdateCheck,
     Cursor(&'a str),
     HomeColor(&'a str),
+    HomeLogo(bool),
     Dock(bool),
     /// The dock cards that are switched off, like `time,weather`.
     HiddenWidgets(&'a str),
@@ -162,6 +163,7 @@ impl<'a> PageMessage<'a> {
                     "temp-unit" => Self::TempUnit(prefs::known_temp_unit(value)?),
                     "cursor" => Self::Cursor(value),
                     "home" => Self::HomeColor(value),
+                    "home-logo" => Self::HomeLogo(switch(value)?),
                     "dock" => Self::Dock(switch(value)?),
                     "hidden-widgets" => Self::HiddenWidgets(value),
                     "background-set" => Self::BackgroundSet(value),

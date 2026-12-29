@@ -14,7 +14,7 @@ with [Vencord](https://github.com/Vendicated/Vencord) injected into the page.
    can add desktop and Start menu shortcuts, and then opens the installed copy. Discord opens in
    its own window.
 
-All versions are listed on the [releases page](https://github.com/pq5a/nebula/releases).
+The newest version is always on the [releases page](https://github.com/pq5a/nebula/releases).
 Nebula runs on Windows only.
 
 > **Warning: Windows Defender may flag the download.**
@@ -158,7 +158,8 @@ The hash must match the one listed for that release.
     pointers: Cross, Dot, Ring or Corners. The custom pointers are white with
     a dark outline. Windows draws them, so they move exactly with the mouse. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
   - **Discord home button:** the Discord logo, or one of ten colours (blue, red, green, purple,
-    orange, pink, teal, yellow, white or black) for the home button in the server list.
+    orange, pink, teal, yellow, white or black) for the home button in the server list. **Nebula logo**
+    (off by default) shows Nebula's moon there instead, in the colour you picked.
   - **Window:** zoom from 50% to 200% (also **Ctrl+=**, **Ctrl+-** and **Ctrl+0**), **Always on top**,
     **Close to tray** (the close button hides Nebula beside the clock instead of quitting),
     **Start with Windows** (adds Nebula to your sign-in apps through the registry's `Run` key),

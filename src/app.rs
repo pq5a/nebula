@@ -1377,6 +1377,13 @@ impl App {
                     self.sync_other_panes(pane);
                 }
             }
+            PageMessage::HomeLogo(is_on) => {
+                report(
+                    "the home logo",
+                    prefs::set_switch(data_dir, "home-logo", is_on),
+                );
+                self.sync_other_panes(pane);
+            }
             PageMessage::HomeColor(id) => {
                 if let Some(id) = prefs::known_home_color(id) {
                     report("the home colour", userdata::set(data_dir, "home-color", id));

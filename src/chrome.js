@@ -41,7 +41,7 @@
   ];
 
   var HOME_COLORS = [
-    { id: "default", name: "Discord logo" },
+    { id: "default", name: "Discord's own colour" },
     { id: "blue", name: "Blue", color: "#3b82f6", foreground: "#ffffff" },
     { id: "red", name: "Red", color: "#ef4444", foreground: "#ffffff" },
     { id: "green", name: "Green", color: "#22c55e", foreground: "#ffffff" },
@@ -158,6 +158,7 @@
       glassLook: prefs.glassLook || GLASS_DEFAULTS.slice(),
       wallSides: prefs.wallSides === true,
       homeId: prefs.home || "default",
+      homeLogo: prefs.homeLogo === true,
       dock: prefs.dock === true,
       hiddenWidgets: prefs.hiddenWidgets || [],
       blur: prefs.blur || 0,
@@ -175,7 +176,7 @@
     };
     // Full performance only covers the saved looks. They are read again once it is off.
     if (saved.performance) {
-      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, wallSides: false, cursorId: "system", homeId: "default", throttle: true });
+      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, wallSides: false, cursorId: "system", homeId: "default", homeLogo: false, throttle: true });
     }
     return saved;
   }
@@ -1126,9 +1127,14 @@
     });
   }
 
-  // ---------------------------------------------------------------- home button colour
+  // ---------------------------------------------------------------- home button
 
   var homePicker = null;
+
+  function applyHomeLogo(isOn) {
+    settings.homeLogo = isOn;
+    rootElement.classList.toggle("nb-home-moon", isOn);
+  }
 
   function applyHomeColor(id) {
     var home = findById(HOME_COLORS, id);
@@ -2279,7 +2285,7 @@
           '<button class="nb-glass-reset nb-gbtn" type="button">Reset glass</button>' +
           hint("The example follows as you drag. Let go and everything made of liquid glass changes, the right dock too. This window always keeps some blur and tint, so you can read it."), "liquid glass default preview example"))) +
       group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer")]) +
-      group("Discord home button", [item('<div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>', "colour color logo")]) },
+      group("Discord home button", [switchItem("nb-home-logo-toggle", "Nebula logo", "Shows Nebula's moon on the button that opens your direct messages. It takes the colour you pick below.", "discord home moon icon dms colour color"), item('<div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>', "colour color logo")]) },
     { id: "widgets", name: "Widgets", icon: ICONS.widgets, html:
       group("Right dock", [switchItem("nb-dock-toggle", "Show the right dock", "A panel on the right side of the window. Drag its widgets to reorder them.", "sidebar")]) +
       group("Widgets", ['<div class="nb-m-widgets"></div>' + hint("With every widget off, the dock is an empty panel.")]) +
@@ -2740,6 +2746,7 @@
     inMenu(".nb-glass-toggle").checked = settings.glass;
     showGlassLook(settings.glassLook);
     inMenu(".nb-wall-sides-toggle").checked = settings.wallSides;
+    inMenu(".nb-home-logo-toggle").checked = settings.homeLogo;
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
     inMenu(".nb-throttle-toggle").disabled = settings.performance;
     inMenu(".nb-fast-toggle").checked = settings.performance;
@@ -3136,6 +3143,10 @@
     wireGlassSliders();
     inMenu(".nb-wall-sides-toggle").addEventListener("change", function (event) {
       setWallSides(event.target.checked);
+    });
+    inMenu(".nb-home-logo-toggle").addEventListener("change", function (event) {
+      applyHomeLogo(event.target.checked);
+      send("home-logo:" + (settings.homeLogo ? "on" : "off"));
     });
     inMenu(".nb-throttle-toggle").addEventListener("change", function (event) {
       settings.throttle = event.target.checked;
@@ -3626,6 +3637,7 @@
     noteInput();
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
+    applyHomeLogo(settings.homeLogo);
     applyBlur();
     applyGlassLook();
     retheme(true);
@@ -3665,6 +3677,7 @@
       if (rootElement.className === lastClassName) return;
       markRoot();
       applyHomeColor(settings.homeId);
+      applyHomeLogo(settings.homeLogo);
       lastClassName = rootElement.className;
       queueRescan();
     }).observe(rootElement, { attributes: true, attributeFilter: ["class"] });
@@ -3707,6 +3720,7 @@
     wireCursorDrag();
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
+    applyHomeLogo(settings.homeLogo);
     wirePopoverDismissal();
     followPointerOnGlassButtons();
     watchInput();

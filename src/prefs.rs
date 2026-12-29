@@ -113,6 +113,11 @@ pub fn cursor(data_dir: &Path) -> &'static str {
         .unwrap_or(CURSORS[0])
 }
 
+/// Whether the home button shows Nebula's logo instead of Discord's.
+fn home_logo(data_dir: &Path) -> bool {
+    userdata::get(data_dir, "home-logo").is_some_and(|value| value == "on")
+}
+
 fn home_color(data_dir: &Path) -> &'static str {
     userdata::get(data_dir, "home-color")
         .and_then(|id| known_home_color(&id))
@@ -184,6 +189,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "glassLook": glass_look(data_dir),
         "wallSides": wall_sides(data_dir),
         "home": home_color(data_dir),
+        "homeLogo": home_logo(data_dir),
         "dock": dock_on,
         "hiddenWidgets": dock::hidden(data_dir),
         "blur": background::blur(data_dir),
@@ -272,6 +278,7 @@ mod tests {
             ("glass", "on"),
             ("cursor", "ring"),
             ("home-color", "teal"),
+            ("home-logo", "on"),
             ("dock", "on"),
         ] {
             userdata::set(&dir, key, value).unwrap();

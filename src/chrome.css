@@ -1948,15 +1948,28 @@ html.nb-glass #nb-accounts .nb-acc-save {
 }
 
 html.nb-home [data-list-item-id="guildsnav___home"] :is(div, a):has(> svg),
-html.nb-home a[href="/channels/@me"]:has(> svg) {
+html.nb-home [class*="guilds_"] a[href="/channels/@me"]:has(> svg) {
   background: var(--nb-home) !important;
   border-radius: 16px !important;
 }
 
 html.nb-home [data-list-item-id="guildsnav___home"] svg,
-html.nb-home a[href="/channels/@me"] svg {
+html.nb-home [class*="guilds_"] a[href="/channels/@me"] svg {
   color: var(--nb-home-fg) !important;
   fill: var(--nb-home-fg) !important;
+}
+
+/* Nebula's moon in place of Discord's logo. It is cut out of the logo's own colour, so it follows
+   the colour of the button, hovered and selected too. */
+html.nb-home-moon [data-list-item-id="guildsnav___home"] svg {
+  background: currentColor;
+  -webkit-mask: var(--nb-moon) center / contain no-repeat;
+  mask: var(--nb-moon) center / contain no-repeat;
+  --nb-moon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='170 266 1400 1400'%3E%3Cpath fill-rule='evenodd' d='M1322 397A670.5 670.5 0 1 0 1368 1502A566.5 566.5 0 0 1 1322 397ZM536 598a107 107 0 1 0 214 0a107 107 0 1 0 -214 0ZM628 945a107 107 0 1 0 214 0a107 107 0 1 0 -214 0ZM444 969a64 64 0 1 0 128 0a64 64 0 1 0 -128 0ZM545 1260a129 129 0 1 0 258 0a129 129 0 1 0 -258 0Z'/%3E%3Cg fill-opacity='.65'%3E%3Ccircle cx='643' cy='598' r='107'/%3E%3Ccircle cx='735' cy='945' r='107'/%3E%3Ccircle cx='508' cy='969' r='64'/%3E%3Ccircle cx='674' cy='1260' r='129'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+html.nb-home-moon [data-list-item-id="guildsnav___home"] svg > * {
+  display: none;
 }
 
 #nb-menu .nb-m-homes {
