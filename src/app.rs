@@ -64,16 +64,17 @@ const TRIM_LOOK_EVERY: Duration = Duration::from_secs(5);
 /// What Discord really needs can be more than that, and must not be let go of over and over.
 const TRIM_REST: Duration = Duration::from_secs(45);
 /// Going through many chats at once gets here within seconds, nearly all of it left over. That is
-/// let go of without waiting for a pause, for as long as the mouse or keyboard is in use.
-const TRIM_BUSY_ABOVE_BYTES: u64 = 340 * 1024 * 1024;
-const TRIM_BUSY_REST: Duration = Duration::from_millis(1000);
+/// let go of without waiting for a pause, for as long as the mouse or keyboard is in use. Discord
+/// has to load some of it again each time, so more often than this makes scrolling cost more.
+const TRIM_BUSY_ABOVE_BYTES: u64 = 420 * 1024 * 1024;
+const TRIM_BUSY_REST: Duration = Duration::from_secs(3);
 const TRIM_BUSY_LOOK_EVERY: Duration = Duration::from_millis(250);
 const TRIM_BUSY_IDLE: Duration = Duration::from_secs(5);
 /// When it fills up again at once this many times in a row, Discord really needs that much. Then
 /// it is only let go of now and then, until it has once stayed low for a while.
 const TRIM_BUSY_MOST: usize = 40;
-const TRIM_BUSY_LONG_REST: Duration = Duration::from_secs(5);
-const TRIM_BUSY_CALM: Duration = Duration::from_secs(3);
+const TRIM_BUSY_LONG_REST: Duration = Duration::from_secs(10);
+const TRIM_BUSY_CALM: Duration = Duration::from_secs(5);
 /// Later ones wait for a pause this long in what the user is doing, so they do not get in the way.
 const TRIM_PAUSE: Duration = Duration::from_secs(3);
 /// Someone who hardly stops only gets a short pause.

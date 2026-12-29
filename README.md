@@ -99,7 +99,7 @@ The hash must match the one listed for that release.
 - **Memory:** the dock shares Discord's browser process instead of running its own. After 20
   seconds in the background, or 5 when minimized or closed to the tray, Nebula asks WebView2 to give
   back memory it can load again. It also does so in front: three
-  times in the first minute, whenever Nebula goes over about 340 MB while you use it, and otherwise
+  times in the first minute, whenever Nebula goes over about 420 MB while you use it, and otherwise
   about every 5 minutes. During a call or stream it does so at most every 5 seconds while you leave
   Nebula alone. Pages keep running, so calls, streams and notifications are not affected.
 - **Streams:** once a stream or camera has shown that your upload is fast enough, later ones start at
