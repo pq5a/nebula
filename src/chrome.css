@@ -1771,7 +1771,8 @@ html.nb-glass #nb-ambient {
   background: radial-gradient(closest-side, var(--nb-accent), transparent);
   opacity: .75;
   will-change: transform;
-  animation: nb-drift 24s ease-in-out infinite alternate;
+  /* chrome.js moves it, far less often than the screen is drawn. */
+  animation: nb-drift 24s ease-in-out infinite alternate paused;
 }
 
 #nb-ambient i:nth-child(2) {

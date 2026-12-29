@@ -47,6 +47,8 @@ pub enum PageMessage<'a> {
     PageFullscreen(bool),
     /// Video is being sent or received, or no longer is.
     Streaming(bool),
+    /// Discord opened a connection for a call, or closed the last one.
+    Call(bool),
     /// F11.
     ToggleFullscreen,
     ClockHours(&'static str),
@@ -155,6 +157,7 @@ impl<'a> PageMessage<'a> {
                     "badge" => Self::Badge(switch(value)?),
                     "fullscreen" => Self::PageFullscreen(switch(value)?),
                     "streaming" => Self::Streaming(switch(value)?),
+                    "call" => Self::Call(switch(value)?),
                     "clock-hours" => Self::ClockHours(prefs::known_clock_hours(value)?),
                     "temp-unit" => Self::TempUnit(prefs::known_temp_unit(value)?),
                     "cursor" => Self::Cursor(value),
@@ -278,6 +281,11 @@ mod tests {
             PageMessage::parse("streaming:on"),
             Some(PageMessage::Streaming(true))
         );
+        assert_eq!(
+            PageMessage::parse("call:off"),
+            Some(PageMessage::Call(false))
+        );
+        assert_eq!(PageMessage::parse("call:yes"), None);
         assert_eq!(
             PageMessage::parse("performance:on"),
             Some(PageMessage::Performance(true))

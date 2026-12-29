@@ -23,6 +23,7 @@ use crate::{
     flavor, foreground, instance,
     links::{self, Sender as PageSender},
     lookup::{self, Avatar},
+    memory,
     message::{PageMessage, WindowCommand},
     pane,
     places::{self, Place},
@@ -47,6 +48,43 @@ const OPEN_RETRY_DELAY: Duration = Duration::from_millis(150);
 const OPEN_RETRIES: u32 = 20;
 /// Switching away briefly should not cost anything on the way back.
 const LOW_MEMORY_DELAY: Duration = Duration::from_secs(20);
+/// A window that is minimized or beside the clock is not about to be looked at again.
+const HIDDEN_LOW_MEMORY_DELAY: Duration = Duration::from_secs(5);
+/// Starting Discord leaves a lot of memory behind, so that is given back soon after. More than
+/// once, as on a slow PC or connection Discord is still starting the first time.
+const STARTUP_TRIMS: [Duration; 3] = [
+    Duration::from_secs(8),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+];
+const TRIM_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Opening many chats fills it up sooner than that, so it is also measured now and then.
+const TRIM_ABOVE_BYTES: u64 = 420 * 1024 * 1024;
+const TRIM_LOOK_EVERY: Duration = Duration::from_secs(5);
+/// What Discord really needs can be more than that, and must not be let go of over and over.
+const TRIM_REST: Duration = Duration::from_secs(45);
+/// Going through many chats at once gets here within seconds, nearly all of it left over. That is
+/// let go of without waiting for a pause, for as long as the mouse or keyboard is in use.
+const TRIM_BUSY_ABOVE_BYTES: u64 = 340 * 1024 * 1024;
+const TRIM_BUSY_REST: Duration = Duration::from_millis(1000);
+const TRIM_BUSY_LOOK_EVERY: Duration = Duration::from_millis(250);
+const TRIM_BUSY_IDLE: Duration = Duration::from_secs(5);
+/// When it fills up again at once this many times in a row, Discord really needs that much. Then
+/// it is only let go of now and then, until it has once stayed low for a while.
+const TRIM_BUSY_MOST: usize = 40;
+const TRIM_BUSY_LONG_REST: Duration = Duration::from_secs(5);
+const TRIM_BUSY_CALM: Duration = Duration::from_secs(3);
+/// Later ones wait for a pause this long in what the user is doing, so they do not get in the way.
+const TRIM_PAUSE: Duration = Duration::from_secs(3);
+/// Someone who hardly stops only gets a short pause.
+const TRIM_PATIENCE: Duration = Duration::from_secs(60);
+const TRIM_SHORT_PAUSE: Duration = Duration::from_secs(1);
+/// How long the browser gets to let go of memory before it may use it freely again.
+const TRIM_TIME: Duration = Duration::from_secs(12);
+/// A call or stream fills it up by itself, so there it also happens while nobody touches anything.
+/// Sound and video keep running, but it is done less often than for someone opening chats.
+const TRIM_CALL_REST: Duration = Duration::from_secs(5);
+const TRIM_CALL_LOOK_EVERY: Duration = Duration::from_secs(1);
 /// The window reports every step of a drag, so its place is saved once it rests.
 const SAVE_WINDOW_DELAY: Duration = Duration::from_secs(1);
 
@@ -110,6 +148,10 @@ pub enum AppEvent {
     StillInBackground {
         switch: u32,
     },
+    /// Time to see whether to give memory back.
+    TrimCheck,
+    /// The browser had its time to let go of memory.
+    Trimmed(usize),
     /// A user ID typed into the dock.
     Lookup(String),
     SaveAvatar(Avatar),
@@ -182,6 +224,7 @@ struct PaneState {
     unread: u32,
     /// Whether its page is sending or showing live video.
     is_streaming: bool,
+    is_in_call: bool,
 }
 
 impl PaneState {
@@ -192,6 +235,7 @@ impl PaneState {
             failed_url: None,
             unread: 0,
             is_streaming: false,
+            is_in_call: false,
         }
     }
 
@@ -242,6 +286,13 @@ pub struct App {
     is_foreground: bool,
     /// Counts every switch to or from Nebula, so a late timer can tell it is out of date.
     foreground_switches: u32,
+    /// When memory was last given back, and how often.
+    last_trim: Instant,
+    trims: usize,
+    /// How many times in a row memory was let go of and soon filled up again.
+    quick_trims: usize,
+    /// Since when it should be given back again, while that waits for a pause.
+    due_since: Option<Instant>,
     has_background: bool,
     /// Counts picture changes, so one that loaded too late can be dropped.
     background_changes: u32,
@@ -453,6 +504,10 @@ impl App {
             weather: Weather::new(places::saved(&data_dir, places::WEATHER_KEY)),
             is_foreground: true,
             foreground_switches: 0,
+            last_trim: Instant::now(),
+            trims: 0,
+            quick_trims: 0,
+            due_since: None,
             has_background: background::is_wanted(&data_dir),
             background_changes: 0,
             pending_backup: None,
@@ -488,6 +543,7 @@ impl App {
         siblings::watch(app.window_handle(), app.proxy.clone());
         app.sync_tray();
         foreground::watch(app.proxy.clone());
+        app.check_trim_in(STARTUP_TRIMS[0]);
         Ok(app)
     }
 
@@ -951,6 +1007,7 @@ impl App {
         // Nor does it say that its video ended.
         if let Some(pane) = self.pane_of(view) {
             self.set_streaming(pane, false);
+            self.states[pane].is_in_call = false;
         }
     }
 
@@ -1087,6 +1144,14 @@ impl App {
                 let is_streaming = self.states.iter().any(|state| state.is_streaming);
                 if !self.is_foreground && switch == self.foreground_switches && !is_streaming {
                     self.set_low_memory(true);
+                }
+            }
+            AppEvent::TrimCheck => self.on_trim_check(),
+            AppEvent::Trimmed(trims) => {
+                // In the background it stays low, as it would be soon anyway. Video is the exception.
+                let is_streaming = self.states.iter().any(|state| state.is_streaming);
+                if (self.is_foreground || is_streaming) && trims == self.trims {
+                    self.set_low_memory(false);
                 }
             }
             AppEvent::Lookup(id) => self.call_page(0, "__nebulaLookup", &js_string(&id)),
@@ -1267,6 +1332,12 @@ impl App {
                 }
             }
             PageMessage::Streaming(is_on) => self.set_streaming(pane, is_on),
+            PageMessage::Call(is_on) => {
+                self.states[pane].is_in_call = is_on;
+                if is_on && self.is_foreground {
+                    self.set_low_memory(false);
+                }
+            }
             PageMessage::ToggleFullscreen => self.toggle_fullscreen(),
             PageMessage::ClockHours(hours) => {
                 report(
@@ -1504,25 +1575,130 @@ impl App {
     fn free_memory_later(&self) {
         let switch = self.foreground_switches;
         let proxy = self.proxy.clone();
+        let is_hidden = self.window.is_minimized() || !self.window.is_visible();
+        let delay = if is_hidden && !self.is_in_call() {
+            HIDDEN_LOW_MEMORY_DELAY
+        } else {
+            LOW_MEMORY_DELAY
+        };
         thread::spawn(move || {
-            thread::sleep(LOW_MEMORY_DELAY);
+            thread::sleep(delay);
             let _ = proxy.send_event(AppEvent::StillInBackground { switch });
         });
     }
 
-    /// Giving memory back makes the browser drop what live video is about to need again, so that
-    /// waits until the video is over.
+    fn is_in_call(&self) -> bool {
+        self.states.iter().any(|state| state.is_in_call)
+    }
+
+    /// Whether a call or a stream is running.
+    fn is_live(&self) -> bool {
+        self.is_in_call() || self.states.iter().any(|state| state.is_streaming)
+    }
+
+    fn check_trim_in(&self, delay: Duration) {
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            thread::sleep(delay);
+            let _ = proxy.send_event(AppEvent::TrimCheck);
+        });
+    }
+
+    /// How long a pause to wait for before giving memory back, or nothing if it is not time yet.
+    fn due_trim_pause(&mut self) -> Option<Duration> {
+        let rested = self.last_trim.elapsed();
+        let startup = STARTUP_TRIMS.get(self.trims);
+        if startup.is_some_and(|wait| rested >= *wait) {
+            return Some(Duration::ZERO);
+        }
+        // Nothing is left over yet while Discord is still loading for the first time.
+        let is_busy = foreground::idle_time() < TRIM_BUSY_IDLE;
+        let busy_rest = if self.quick_trims >= TRIM_BUSY_MOST {
+            TRIM_BUSY_LONG_REST
+        } else if is_busy {
+            TRIM_BUSY_REST
+        } else {
+            TRIM_CALL_REST
+        };
+        let used = if rested < busy_rest || self.trims == 0 {
+            0
+        } else {
+            self.memory_in_use()
+        };
+        if used > TRIM_BUSY_ABOVE_BYTES && (is_busy || self.is_live()) {
+            return Some(Duration::ZERO);
+        }
+        if startup.is_some() {
+            return None;
+        }
+        if rested < TRIM_EVERY && (rested < TRIM_REST || used <= TRIM_ABOVE_BYTES) {
+            self.due_since = None;
+            return None;
+        }
+        let since = *self.due_since.get_or_insert_with(Instant::now);
+        Some(if since.elapsed() < TRIM_PATIENCE {
+            TRIM_PAUSE
+        } else {
+            TRIM_SHORT_PAUSE
+        })
+    }
+
+    /// What Task Manager shows for Nebula and its browser together.
+    fn memory_in_use(&self) -> u64 {
+        let browser = self.panes.first().and_then(pane::browser_process);
+        browser.map_or(0, memory::in_use)
+    }
+
+    /// Gives memory back every now and then, in front and during calls too.
+    fn on_trim_check(&mut self) {
+        let look_every = if foreground::idle_time() < TRIM_BUSY_IDLE {
+            TRIM_BUSY_LOOK_EVERY
+        } else if self.is_live() {
+            TRIM_CALL_LOOK_EVERY
+        } else {
+            TRIM_LOOK_EVERY
+        };
+        let Some(pause) = self.due_trim_pause() else {
+            return self.check_trim_in(look_every);
+        };
+        // Nobody notices it in the background.
+        let idle = foreground::idle_time();
+        if self.is_foreground && idle < pause {
+            return self.check_trim_in(pause - idle);
+        }
+        // Memory is only let go of on the way to low, and in the background it is there already.
+        self.set_low_memory(false);
+        self.set_low_memory(true);
+        self.trims += 1;
+        let (proxy, trims) = (self.proxy.clone(), self.trims);
+        thread::spawn(move || {
+            thread::sleep(TRIM_TIME);
+            let _ = proxy.send_event(AppEvent::Trimmed(trims));
+        });
+        self.quick_trims = if self.last_trim.elapsed() < TRIM_BUSY_CALM {
+            self.quick_trims + 1
+        } else {
+            0
+        };
+        self.last_trim = Instant::now();
+        self.due_since = None;
+        self.check_trim_in(look_every);
+    }
+
+    /// Staying low makes the browser drop what live video is about to need again, so with video on
+    /// memory is only given back in short goes.
     fn set_streaming(&mut self, pane: usize, is_on: bool) {
         if self.states[pane].is_streaming == is_on {
             return;
         }
         self.states[pane].is_streaming = is_on;
+        if is_on {
+            self.set_low_memory(false);
+        }
         if self.is_foreground {
             return;
         }
-        if is_on {
-            self.set_low_memory(false);
-        } else {
+        if !is_on {
             self.free_memory_later();
         }
     }

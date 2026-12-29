@@ -16,6 +16,7 @@ mod foreground;
 mod instance;
 mod links;
 mod lookup;
+mod memory;
 mod message;
 mod pane;
 mod places;

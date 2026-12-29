@@ -104,6 +104,7 @@
   // How long after the last input the glass colours come to rest, and how gently.
   var DRIFT_REST_MS = 8000;
   var DRIFT_EASE_MS = 1200;
+  var DRIFT_STEP_MS = 33;
   var IDLE_CHECK_MS = 1000;
   var PROFILE_POLL_MS = 3000;
   var DISCORD_BRAND = "#5865f2";
@@ -241,7 +242,8 @@
   }
 
   window.requestAnimationFrame = function (callback) {
-    if (!isSlowed) return nativeRequestFrame(callback);
+    // While the page is hidden the browser holds frames back by itself, at no cost.
+    if (!isSlowed || document.hidden) return nativeRequestFrame(callback);
     // Negative ids keep slowed frames apart from the browser's own.
     var id = --frameSequence;
     waitingFrames.set(id, callback);
@@ -255,6 +257,56 @@
     // One callback may cancel another that is due in the same round.
     runningFrames.delete(id);
   };
+
+  // ---------------------------------------------------------------- wiping blank canvases
+
+  // Discord keeps wiping canvases that are blank already, such as the ones that glow under the
+  // pointer, in every frame. Each time the whole window is drawn again, glass and all. Wiping the
+  // same part twice in a row changes nothing, so only the first one is let through.
+  function skipRepeatedWipes(proto) {
+    var states = new WeakMap();
+
+    function stateOf(context) {
+      var state = states.get(context);
+      if (!state) states.set(context, state = { wiped: null, isClipped: false, saved: [] });
+      return state;
+    }
+
+    function before(name, run) {
+      var native = proto[name];
+      if (!native) return;
+      proto[name] = function () {
+        run(stateOf(this));
+        return native.apply(this, arguments);
+      };
+    }
+
+    ["fill", "fillRect", "stroke", "strokeRect", "fillText", "strokeText", "drawImage",
+      "putImageData", "drawFocusIfNeeded", "reset"].forEach(function (name) {
+      before(name, function (state) { state.wiped = null; });
+    });
+    // While only part of the canvas can be drawn on, a wipe may leave the rest as it is.
+    before("clip", function (state) { state.isClipped = true; });
+    before("save", function (state) { state.saved.push(state.isClipped); });
+    before("restore", function (state) {
+      if (state.saved.length) state.isClipped = state.saved.pop();
+    });
+
+    var nativeClear = proto.clearRect;
+    proto.clearRect = function (x, y, width, height) {
+      if (arguments.length < 4) return nativeClear.apply(this, arguments);
+      var state = stateOf(this);
+      var at = this.getTransform();
+      var wipe = [x, y, width, height, at.a, at.b, at.c, at.d, at.e, at.f].join();
+      if (state.wiped === wipe) return;
+      state.wiped = state.isClipped ? null : wipe;
+      nativeClear.call(this, x, y, width, height);
+    };
+  }
+
+  skipRepeatedWipes(CanvasRenderingContext2D.prototype);
+
+  // ---------------------------------------------------------------- slowing down animations
 
   // CSS animations never ask for frames, so they are stopped and moved on by hand instead.
   // Pausing them would make the browser ignore `animation-play-state` on them from then on, so
@@ -612,17 +664,33 @@
   var PAGE_QUERIES = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)", "(forced-colors: active)",
     "(prefers-reduced-motion: reduce)"].map(function (query) { return window.matchMedia(query); });
 
+  // Whether a value is plainly a size or a time. Bare numbers and percentages can be part of a colour.
+  function isMeasure(value) {
+    value = value.trim();
+    if (/^-?[\d.]+(px|rem|em|vh|vw|ms|s)$/.test(value)) return true;
+    return /^(calc|min|max|clamp)\(/.test(value) && /[\d.](px|rem|em|vh|vw|ms|s)\b/.test(value);
+  }
+
+  function declaresColors(rule) {
+    return Array.prototype.some.call(rule.style, function (name) {
+      if (name === "color-scheme") return true;
+      if (name.indexOf("--") !== 0 || name.indexOf("--nb-") === 0) return false;
+      return name in originalColors || !isMeasure(rule.style.getPropertyValue(name));
+    });
+  }
+
+  // Discord loads sheets that only add sizes all the time, and reading its colours again for
+  // those would restyle the whole page for nothing.
   function setsRootVariables(rules) {
     return Array.prototype.some.call(rules, function (rule) {
       if (rule instanceof CSSStyleRule) {
         var isOnRoot = true;
         try { isOnRoot = rootElement.matches(rule.selectorText); } catch (error) { /* assume it is */ }
         if (!isOnRoot) return false;
-        return (rule.cssRules && rule.cssRules.length > 0) || Array.prototype.some.call(rule.style, function (name) {
-          return name === "color-scheme" || (name.indexOf("--") === 0 && name.indexOf("--nb-") !== 0);
-        });
+        return (rule.cssRules && rule.cssRules.length > 0) || declaresColors(rule);
       }
       if (rule instanceof CSSKeyframesRule || rule instanceof CSSFontFaceRule) return false;
+      if (window.CSSPropertyRule && rule instanceof CSSPropertyRule) return /color|image|\*/.test(rule.syntax);
       if (rule.cssRules) return setsRootVariables(rule.cssRules);
       return true;
     });
@@ -636,10 +704,45 @@
     // The first sheets are covered by the first read, so they are not looked through.
     return {
       mark: mark,
-      setsColors: !knownSheets || !rules || setsRootVariables(rules),
+      setsColors: !rules || (knownSheets ? setsRootVariables(rules) : "unknown"),
       // An import can finish loading later without the sheet itself changing.
       hasImport: !!rules && Array.prototype.some.call([0, 1, 2, 3], function (i) { return rules[i] instanceof CSSImportRule; })
     };
+  }
+
+  // The first sheets are only looked through if they go away, as most of them stay.
+  function didSetColors(sheet, entry) {
+    if (entry.setsColors !== "unknown") return entry.setsColors;
+    try { return setsRootVariables(sheet.cssRules); } catch (error) { return true; }
+  }
+
+  // Discord marks the root while its window has the focus. That only counts if a sheet sets
+  // colours by it, or every switch to another window would have them read again.
+  var FOCUS_MARK = "app-focused";
+
+  function followsFocus(rules) {
+    return Array.prototype.some.call(rules, function (rule) {
+      if (rule instanceof CSSStyleRule && rule.selectorText.indexOf(FOCUS_MARK) >= 0) {
+        if (!declaresColors(rule) && !(rule.cssRules && rule.cssRules.length)) return false;
+        var selector = rule.selectorText.split(":not(." + FOCUS_MARK + ")").join("").split("." + FOCUS_MARK).join("");
+        try {
+          if (selector.trim() && !rootElement.matches(selector)) return false;
+        } catch (error) { /* it may be about the root */ }
+        return true;
+      }
+      return !!rule.cssRules && followsFocus(rule.cssRules);
+    });
+  }
+
+  function doColorsFollowFocus() {
+    var follows = false;
+    knownSheets.forEach(function (entry, sheet) {
+      if (entry.followsFocus === undefined) {
+        try { entry.followsFocus = followsFocus(sheet.cssRules); } catch (error) { entry.followsFocus = true; }
+      }
+      follows = follows || entry.followsFocus;
+    });
+    return follows;
   }
 
   // "same", "other" when sheets changed without touching the colours now, or "colors".
@@ -656,7 +759,7 @@
       else if (entry !== old && change === "same") change = "other";
     });
     before.forEach(function (entry, sheet) {
-      if (!now.has(sheet) && entry.setsColors) change = "colors";
+      if (!now.has(sheet) && didSetColors(sheet, entry)) change = "colors";
     });
     knownSheets = now;
     return change;
@@ -666,7 +769,9 @@
   function pageState() {
     var parts = [window.innerWidth, window.innerHeight, window.devicePixelRatio];
     PAGE_QUERIES.forEach(function (query) { parts.push(query.matches); });
-    parts.push(Array.from(rootElement.classList).filter(function (name) { return name.indexOf("nb-") !== 0; }).sort().join(" "));
+    parts.push(Array.from(rootElement.classList).filter(function (name) {
+      return name.indexOf("nb-") !== 0 && (name !== FOCUS_MARK || doColorsFollowFocus());
+    }).sort().join(" "));
     Array.from(rootElement.attributes).forEach(function (attribute) {
       if (["class", "style", "data-nb-theme", "data-nb-light"].indexOf(attribute.name) < 0) parts.push(attribute.name + "=" + attribute.value);
     });
@@ -1098,6 +1203,7 @@
     var isFullscreen = !!document.fullscreenElement;
     if (isFullscreen === isPageFullscreen) return;
     isPageFullscreen = isFullscreen;
+    updateDrift();
     send("fullscreen:" + (isFullscreen ? "on" : "off"));
   }
 
@@ -1239,7 +1345,7 @@
     rootElement.classList.toggle("nb-glass", isOn);
     applyGlassLook();
     showGlassLook(settings.glassLook);
-    restartDrift();
+    noteInput();
     send("glass:" + (isOn ? "on" : "off"));
     retheme(true);
   }
@@ -1252,27 +1358,45 @@
 
   // Glass blurs what drifts behind it, over and over, so the colours only drift while Nebula is
   // being used. Their speed eases in and out, as stopping dead would show.
+  // They move a few pixels a second, so they are moved by hand at a pace that looks the same as the
+  // screen's own and lets the glass be drawn far less often.
   var isDriftWanted = false;
   var driftSpeed = 1;
-  var driftFrame = 0;
+  var driftTimer = 0;
+  var driftSteppedAt = 0;
   var driftRestTimer = 0;
   var lastInputAt = 0;
 
-  function setDriftSpeed(speed) {
-    driftSpeed = speed;
-    ambientLayer.getAnimations({ subtree: true }).forEach(function (animation) { animation.playbackRate = speed; });
+  function moveDrift(elapsed) {
+    ambientLayer.getAnimations({ subtree: true }).forEach(function (animation) { animation.currentTime += elapsed; });
+  }
+
+  function stopDrift() {
+    clearInterval(driftTimer);
+    driftTimer = 0;
+  }
+
+  function stepDrift() {
+    var now = performance.now();
+    // A late step must not turn into a jump.
+    var elapsed = Math.min(50, Math.max(0, now - driftSteppedAt));
+    driftSteppedAt = now;
+    var change = elapsed / DRIFT_EASE_MS;
+    driftSpeed = Math.min(1, Math.max(0, driftSpeed + (isDriftWanted ? change : -change)));
+    if (driftSpeed) moveDrift(elapsed * driftSpeed);
+    if (!driftSpeed && !isDriftWanted) stopDrift();
   }
 
   function easeDrift() {
-    if (driftFrame) return;
-    var last = performance.now();
-    driftFrame = nativeRequestFrame(function step(now) {
-      // A late frame must not turn into a jump.
-      var change = Math.min(50, Math.max(0, now - last)) / DRIFT_EASE_MS;
-      last = now;
-      setDriftSpeed(Math.min(1, Math.max(0, driftSpeed + (isDriftWanted ? change : -change))));
-      driftFrame = driftSpeed === (isDriftWanted ? 1 : 0) ? 0 : nativeRequestFrame(step);
-    });
+    if (driftTimer) return;
+    driftSteppedAt = performance.now();
+    driftTimer = setInterval(stepDrift, DRIFT_STEP_MS);
+  }
+
+  // Behind something full screen nobody sees the colours.
+  function isDriftSeen() {
+    var full = document.fullscreenElement;
+    return isForeground && !document.hidden && (!full || full.contains(ambientLayer));
   }
 
   function restDriftWhenIdle() {
@@ -1287,7 +1411,7 @@
   }
 
   function noteInput() {
-    if (!ambientLayer || !settings.glass || hasWall || !isForeground || document.hidden) return;
+    if (!ambientLayer || !settings.glass || hasWall || !isDriftSeen()) return;
     lastInputAt = performance.now();
     if (!driftRestTimer) driftRestTimer = setTimeout(restDriftWhenIdle, DRIFT_REST_MS);
     if (isDriftWanted) return;
@@ -1298,18 +1422,12 @@
   // In the background the drift stops at once, as nobody sees it slow down.
   function updateDrift() {
     if (!ambientLayer) return;
-    if (isForeground && !document.hidden) return noteInput();
+    if (isDriftSeen()) return noteInput();
     clearTimeout(driftRestTimer);
-    nativeCancelFrame(driftFrame);
-    driftRestTimer = driftFrame = 0;
+    driftRestTimer = 0;
     isDriftWanted = false;
-    setDriftSpeed(0);
-  }
-
-  // The colours' animations start anew at full speed whenever they come on screen.
-  function restartDrift() {
-    setDriftSpeed(driftSpeed);
-    noteInput();
+    driftSpeed = 0;
+    stopDrift();
   }
 
   function watchInput() {
@@ -1381,7 +1499,7 @@
     hasWall = !!wallUrl;
     wallImage.style.backgroundImage = hasWall ? 'url("' + wallUrl + '")' : "";
     rootElement.classList.toggle("nb-has-wall", hasWall);
-    restartDrift();
+    noteInput();
     showWallStatus("");
     syncWallControls();
     retheme(false);
@@ -3505,7 +3623,7 @@
     currentTheme = themeById(settings.themeId);
     markRoot();
     if (settings.performance !== wasFast) announceMotion();
-    restartDrift();
+    noteInput();
     applyCursor(findById(CURSORS, settings.cursorId));
     applyHomeColor(settings.homeId);
     applyBlur();

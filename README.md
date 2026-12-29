@@ -97,8 +97,11 @@ The hash must match the one listed for that release.
   (off by default) also shows it behind the server list, channel and message lists, your user
   panel and profile panels, with one even tint across the whole window.
 - **Memory:** the dock shares Discord's browser process instead of running its own. After 20
-  seconds in the background, Nebula asks WebView2 to give back memory it can load again. Pages
-  keep running, so calls and notifications are not affected. It waits while you stream or watch video.
+  seconds in the background, or 5 when minimized or closed to the tray, Nebula asks WebView2 to give
+  back memory it can load again. It also does so in front: three
+  times in the first minute, whenever Nebula goes over about 340 MB while you use it, and otherwise
+  about every 5 minutes. During a call or stream it does so at most every 5 seconds while you leave
+  Nebula alone. Pages keep running, so calls, streams and notifications are not affected.
 - **Streams:** once a stream or camera has shown that your upload is fast enough, later ones start at
   a higher bitrate, so viewers get a sharp picture sooner. Discord's own bitrate limit is not raised.
   The measured upload speed is kept in the browser profile and is not sent anywhere.

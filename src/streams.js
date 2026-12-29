@@ -25,6 +25,14 @@
   var connections = new Set();
   var checkTimer = 0;
   var wasLive = false;
+  var wasInCall = false;
+
+  function reportCall() {
+    var isInCall = connections.size > 0;
+    if (isInCall === wasInCall) return;
+    wasInCall = isInCall;
+    if (window.ipc) window.ipc.postMessage("call:" + (isInCall ? "on" : "off"));
+  }
 
   // Discord's limit is never raised, so this only changes how a stream begins.
   function withStartBitrate(sdp) {
@@ -53,13 +61,20 @@
     });
   }
 
+  // Only which side of the limit it is on matters later, so a new number alone is not written.
+  function saveUpload() {
+    if (!storage) return;
+    var saved = Number(storage.getItem(UPLOAD_KEY)) || 0;
+    if ((saved >= FAST_UPLOAD_KBPS) !== (uploadKbps >= FAST_UPLOAD_KBPS)) storage.setItem(UPLOAD_KEY, String(uploadKbps));
+  }
+
   // The newest estimate counts, so a connection that got worse is noticed too.
   function measureUpload(connection) {
     connection.getStats().then(function (stats) {
       stats.forEach(function (stat) {
         if (stat.type !== "candidate-pair" || !stat.nominated || !stat.availableOutgoingBitrate) return;
         uploadKbps = Math.round(stat.availableOutgoingBitrate / 1000);
-        if (storage) storage.setItem(UPLOAD_KEY, String(uploadKbps));
+        saveUpload();
       });
     }).catch(function () { /* it closed meanwhile, or storage is full */ });
   }
@@ -75,6 +90,7 @@
       wasLive = isLive;
       if (window.ipc) window.ipc.postMessage("streaming:" + (isLive ? "on" : "off"));
     }
+    reportCall();
     if (!connections.size) {
       clearInterval(checkTimer);
       checkTimer = 0;
@@ -91,6 +107,7 @@
         args[0] = { type: description.type, sdp: withStartBitrate(description.sdp) };
       }
       connections.add(this);
+      reportCall();
       if (!checkTimer) checkTimer = setInterval(check, CHECK_MS);
     } catch (error) {
       args[0] = description;

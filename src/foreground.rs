@@ -5,14 +5,15 @@
 
 #[cfg(target_os = "windows")]
 mod hook {
-    use std::{cell::RefCell, ptr};
+    use std::{cell::RefCell, mem::size_of, ptr, time::Duration};
 
     use tao::event_loop::EventLoopProxy;
     use windows_sys::Win32::{
         Foundation::HWND,
-        System::Threading::GetCurrentProcessId,
+        System::{SystemInformation::GetTickCount, Threading::GetCurrentProcessId},
         UI::{
             Accessibility::{SetWinEventHook, HWINEVENTHOOK},
+            Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
             WindowsAndMessaging::{
                 GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
                 EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_SWITCHSTART,
@@ -41,6 +42,23 @@ mod hook {
             GetWindowThreadProcessId(window, &mut process);
             process == GetCurrentProcessId() || (process != 0 && browsers.contains(&process))
         }
+    }
+
+    /// How long ago the mouse or keyboard was last used, in any program.
+    pub fn idle_time() -> Duration {
+        let mut info = LASTINPUTINFO {
+            cbSize: size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: `info` says its own size and outlives the call.
+        let millis = unsafe {
+            if GetLastInputInfo(&mut info) == 0 {
+                return Duration::ZERO;
+            }
+            // Both count from when Windows started, and start over after 49 days.
+            GetTickCount().wrapping_sub(info.dwTime)
+        };
+        Duration::from_millis(millis.into())
     }
 
     unsafe extern "system" fn on_change(
@@ -97,7 +115,11 @@ mod hook {
         true
     }
 
+    pub fn idle_time() -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     pub fn watch(_: EventLoopProxy<AppEvent>) {}
 }
 
-pub use hook::{is_foreground, watch};
+pub use hook::{idle_time, is_foreground, watch};
