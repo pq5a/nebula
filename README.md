@@ -287,3 +287,5 @@ The build does not download anything.
 ## License
 
 Nebula is licensed under the GNU General Public License v3.0 (see `LICENSE`). The vendored Vencord and third-party files keep their own licenses, listed in `vendor/vencord.browser.js.LEGAL.txt`.
+
+[![Buy me AI tokens](https://buymeatokens.com/api/badge/god)](https://buymeatokens.com/god?ref=badge)
