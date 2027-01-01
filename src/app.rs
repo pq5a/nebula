@@ -1,6 +1,7 @@
 //! The window, its panes and dock, and everything that happens to them.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::mpsc::Sender,
     thread,
@@ -22,6 +23,7 @@ use crate::{
     dock::{self, Dock},
     flavor, foreground, instance,
     links::{self, Sender as PageSender},
+    lock,
     lookup::{self, Avatar},
     memory,
     message::{PageMessage, WindowCommand},
@@ -42,6 +44,8 @@ use crate::{
 const RIGHT_PANE_PROFILE: &str = "right-pane";
 /// Gives Discord time to forget the old session before the login page loads.
 const SIGN_OUT_DELAY: Duration = Duration::from_millis(1500);
+/// A little longer than `FLUSH_LIMIT` in vencord_data.js.
+const VENCORD_FLUSH_DELAY: Duration = Duration::from_millis(2300);
 const EXPORT_NAME: &str = "nebula-export.json";
 /// A client that was just closed holds its profile for a moment, so opening one is retried.
 const OPEN_RETRY_DELAY: Duration = Duration::from_millis(150);
@@ -197,6 +201,27 @@ pub enum AppEvent {
         result: Result<String, String>,
     },
     SetupFinished(Result<PathBuf, String>),
+    /// A message from lock screen number `cover`.
+    Cover {
+        cover: u64,
+        body: String,
+    },
+    PinChecked {
+        cover: u64,
+        result: lock::Check,
+    },
+    PinSaved {
+        cover: u64,
+        result: Result<(), String>,
+    },
+    /// Resetting the lock waits for the pages, then for the browser.
+    ResetLock(ResetStep),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ResetStep {
+    Clear,
+    Restart,
 }
 
 /// Which views a background picture is for.
@@ -204,7 +229,31 @@ pub enum AppEvent {
 pub enum BackgroundTarget {
     Pane(usize),
     Dock,
+    Cover,
     All,
+}
+
+/// The lock screen. It lies where the Discord panes are, which are hidden meanwhile.
+struct Cover {
+    // Declared first so the view is dropped before the context it uses.
+    view: WebView,
+    _context: WebContext,
+    number: u64,
+    mode: lock::Mode,
+    /// A PIN is being checked or saved.
+    is_busy: bool,
+    /// The right PIN was entered, or a new one saved.
+    is_passed: bool,
+    is_resetting: bool,
+}
+
+impl Cover {
+    fn call(&self, function: &str, argument: &str) {
+        run_script(
+            Some(&self.view),
+            &format!("window.{function} && window.{function}({argument});"),
+        );
+    }
 }
 
 /// A login that is filled in once the login page Nebula opens for it has loaded.
@@ -317,6 +366,11 @@ pub struct App {
     dock_profile: Option<String>,
     pub dock_weather: Option<String>,
     dock_palette: Option<String>,
+
+    /// Over the panes while Nebula is locked, or while the user sets a PIN.
+    cover: Option<Cover>,
+    /// Locked without a lock screen yet, which cannot be made while the window is minimized.
+    awaits_cover: bool,
 
     is_in_setup: bool,
     installed_exe: Option<PathBuf>,
@@ -523,6 +577,8 @@ impl App {
             dock_profile: None,
             dock_weather: None,
             dock_palette: None,
+            cover: None,
+            awaits_cover: false,
             is_in_setup,
             installed_exe: None,
             saved_accounts,
@@ -536,6 +592,13 @@ impl App {
         };
         if !is_in_setup {
             app.zoom_pane(0);
+            // A window opened beside an unlocked one belongs to the same session.
+            let is_open = is_extra && lock::is_any_unlocked();
+            if lock::is_set(&app.data_dir) && !is_open {
+                app.cover(lock::Mode::Unlock)?;
+            } else {
+                lock::set_unlocked(true);
+            }
         }
         if dock_on {
             app.open_dock();
@@ -642,9 +705,32 @@ impl App {
         self.settle_minimized();
         self.window.set_visible(false);
         self.on_foreground_changed();
+        // For the user this closed Nebula, so it asks when it comes back.
+        if lock::is_set(&self.data_dir) {
+            lock::set_unlocked(false);
+            self.follow_lock();
+        }
+    }
+
+    /// Locks or unlocks this window, which was hidden, to match the ones that are still open.
+    fn follow_lock(&mut self) {
+        if self.is_in_setup || self.is_wiped || !lock::is_set(&self.data_dir) {
+            return;
+        }
+        if !lock::is_any_unlocked() {
+            if let Err(e) = self.cover(lock::Mode::Unlock) {
+                eprintln!("{e}");
+            }
+        } else if self.is_locked() {
+            self.uncover();
+        }
     }
 
     fn show_window(&mut self) {
+        if !self.window.is_visible() {
+            self.follow_lock();
+            lock::set_unlocked(!self.is_locked());
+        }
         self.window.set_visible(true);
         if self.window.is_minimized() {
             self.window.set_minimized(false);
@@ -731,7 +817,8 @@ impl App {
         }
         if pane != old_pane {
             for (index, view) in self.panes.iter().enumerate() {
-                let _ = view.set_visible(pane.is_none_or(|pane| pane == index));
+                let is_shown = pane.is_none_or(|pane| pane == index);
+                let _ = view.set_visible(is_shown && !self.is_covered());
             }
             if let Some(dock) = &self.dock {
                 let _ = dock.view.set_visible(pane.is_none());
@@ -813,6 +900,9 @@ impl App {
         if let Some(dock) = &self.dock {
             let _ = dock.view.set_bounds(pane::dock_rect(&self.window));
         }
+        if let Some(cover) = &self.cover {
+            let _ = cover.view.set_bounds(self.pane_bounds(0, 1));
+        }
         self.send_edges();
         self.send_spans();
     }
@@ -830,6 +920,11 @@ impl App {
     fn send_edges(&self) {
         for pane in 0..self.panes.len() {
             self.call_page(pane, "__nebulaEdges", &self.edges(pane).to_string());
+        }
+        if let Some(cover) = &self.cover {
+            let (left, right) = pane::window_edges(0, 1, self.dock.is_some());
+            let edges = json!({ "left": left, "right": right, "fullscreen": self.covers_screen() });
+            cover.call("__nebulaEdges", &edges.to_string());
         }
         self.send_dock_maximized();
     }
@@ -863,6 +958,9 @@ impl App {
             let bounds = pane::dock_rect(&self.window);
             dock.call("__nebulaSpan", &span(&bounds, dock_scale));
         }
+        if let Some(cover) = &self.cover {
+            cover.call("__nebulaSpan", &span(&self.pane_bounds(0, 1), dock_scale));
+        }
     }
 
     /// Shows the saved picture, or none. A picture can be megabytes, so it is read and prepared
@@ -887,7 +985,7 @@ impl App {
     fn show_background(&self, target: BackgroundTarget, image: &str) {
         let panes = match target {
             BackgroundTarget::Pane(pane) => pane..pane + 1,
-            BackgroundTarget::Dock => 0..0,
+            BackgroundTarget::Dock | BackgroundTarget::Cover => 0..0,
             BackgroundTarget::All => 0..self.panes.len(),
         };
         for pane in panes {
@@ -895,6 +993,11 @@ impl App {
         }
         if let (BackgroundTarget::Dock | BackgroundTarget::All, Some(dock)) = (target, &self.dock) {
             dock.call("__nebulaBackground", image);
+        }
+        if let (BackgroundTarget::Cover | BackgroundTarget::All, Some(cover)) =
+            (target, &self.cover)
+        {
+            cover.call("__nebulaBackground", image);
         }
     }
 
@@ -923,6 +1026,11 @@ impl App {
         let is_maximized = self.window.is_maximized();
         let has_changed = is_maximized != self.is_maximized;
         self.is_maximized = is_maximized;
+        if self.awaits_cover {
+            if let Err(e) = self.cover(lock::Mode::Unlock) {
+                eprintln!("{e}");
+            }
+        }
         self.layout();
         self.remember_window();
         if !has_changed {
@@ -930,13 +1038,18 @@ impl App {
         }
         let script =
             format!("window.__nebulaMaximized && window.__nebulaMaximized({is_maximized});");
-        for view in &self.panes {
+        let cover = self.cover.as_ref().map(|cover| &cover.view);
+        for view in self.panes.iter().chain(cover) {
             run_script(Some(view), &script);
         }
     }
 
     /// Child web views do not take keyboard focus back by themselves after Alt+Tab.
     fn focus_view(&self) {
+        if let Some(cover) = &self.cover {
+            let _ = cover.view.focus();
+            return;
+        }
         let view = match (self.focused, &self.dock) {
             (Focused::Dock, Some(dock)) => Some(&dock.view),
             (Focused::Pane(pane), _) => self.panes.get(pane).or(self.panes.first()),
@@ -977,6 +1090,9 @@ impl App {
     /// Puts a new view in place of the one in pane number `pane`.
     fn replace_pane(&mut self, pane: usize, view: WebView, state: PaneState) {
         self.show_all_panes();
+        if self.is_covered() {
+            let _ = view.set_visible(false);
+        }
         self.panes[pane] = view;
         self.states[pane] = state;
         self.focused = Focused::Pane(pane);
@@ -1031,10 +1147,11 @@ impl App {
             return;
         };
         match PageMessage::parse(body) {
+            Some(message) if self.is_covered() && !message.works_while_locked() => {}
             Some(message) if message.is_allowed_from(sender) => {
                 self.on_message(pane, message, control_flow);
             }
-            None if sender == PageSender::Discord && !self.is_in_setup => {
+            None if sender == PageSender::Discord && !self.is_in_setup && !self.is_covered() => {
                 flavor::on_message(self, pane, body, control_flow);
             }
             _ => {}
@@ -1101,6 +1218,8 @@ impl App {
                 }
             }
             AppEvent::DockReady => self.fill_dock(),
+            // Nothing in the dock can be used then, so the keyboard goes back to the PIN.
+            AppEvent::DockFocused if self.is_covered() => self.focus_view(),
             AppEvent::DockFocused => self.focused = Focused::Dock,
             AppEvent::DockResize(edge) => self.start_resize(edge),
             AppEvent::DockFullscreen => self.toggle_fullscreen(),
@@ -1215,16 +1334,21 @@ impl App {
             }
             AppEvent::WipeCommand { pane, result } => self.show_wipe_command(pane, result),
             AppEvent::SetupFinished(result) => self.on_setup_finished(result),
+            AppEvent::Cover { cover, body } => self.on_cover(cover, &body, control_flow),
+            AppEvent::PinChecked { cover, result } => self.on_pin_checked(cover, result),
+            AppEvent::PinSaved { cover, result } => self.on_pin_saved(cover, result),
+            AppEvent::ResetLock(step) => self.reset_lock(step, control_flow),
         }
     }
 
     fn on_message(&mut self, pane: usize, message: PageMessage, control_flow: &mut ControlFlow) {
-        // The setup page only gets window controls and its own two messages.
+        // The setup page only gets window controls, place search and its own two messages.
         if self.is_in_setup {
             match message {
                 PageMessage::Window(command) => self.on_window_command(command, control_flow),
                 PageMessage::SetupFinish(choices) => self.finish_setup(choices),
                 PageMessage::SetupClose => self.close_setup(control_flow),
+                PageMessage::PlaceSearch(request) => self.search_places(pane, request),
                 _ => {}
             }
             return;
@@ -1446,15 +1570,7 @@ impl App {
                     dock.call("__nebulaLookupResult", &result);
                 }
             }
-            PageMessage::PlaceSearch(request) => {
-                let request = request.to_owned();
-                let proxy = self.proxy.clone();
-                thread::spawn(move || {
-                    if let Some(answer) = places::answer(&request) {
-                        let _ = proxy.send_event(AppEvent::PlacesFound { pane, answer });
-                    }
-                });
-            }
+            PageMessage::PlaceSearch(request) => self.search_places(pane, request),
             PageMessage::WeatherPlace(choice) => {
                 let place = Place::parse(choice);
                 if place.is_some() || choice == "auto" {
@@ -1498,6 +1614,8 @@ impl App {
             }
             PageMessage::Account(request) => self.on_account(pane, request),
             PageMessage::VencordData(copy) => self.save_vencord_data(pane, copy),
+            PageMessage::Lock => self.lock(),
+            PageMessage::LockSetup(mode) => self.set_up_lock(mode),
             PageMessage::WipeAll => self.wipe(pane),
             PageMessage::WipeClose => *control_flow = ControlFlow::Exit,
             PageMessage::SetupRestart => self.restart_setup(),
@@ -1920,6 +2038,18 @@ impl App {
                     dock.send_cards(&self.data_dir);
                 }
             }
+            News::Lock => {
+                if lock::is_set(&self.data_dir) {
+                    self.lock_window();
+                }
+            }
+            // A hidden window asks by itself when it comes back.
+            News::Unlock => {
+                if self.window.is_visible() && self.is_locked() && lock::is_any_unlocked() {
+                    lock::set_unlocked(true);
+                    self.uncover();
+                }
+            }
             News::Quit => {}
         }
     }
@@ -2062,7 +2192,13 @@ impl App {
         self.show_all_panes();
         if self.dock.is_none() {
             let background = background_color(&self.data_dir);
-            match Dock::open(&self.window, &self.data_dir, background, self.proxy.clone()) {
+            match Dock::open(
+                &self.window,
+                &self.data_dir,
+                background,
+                self.is_covered(),
+                self.proxy.clone(),
+            ) {
                 Ok(dock) => self.dock = Some(dock),
                 Err(e) => eprintln!("could not open the dock: {e}"),
             }
@@ -2131,8 +2267,8 @@ impl App {
 
     /// Opens a second client beside the first, unless there already is one.
     fn split(&mut self, retries_left: u32) {
-        // Setup may have been opened between retries.
-        if self.is_in_setup || self.panes.len() != 1 {
+        // Setup or the lock may have been opened between retries.
+        if self.is_in_setup || self.is_covered() || self.panes.len() != 1 {
             return;
         }
         self.show_all_panes();
@@ -2322,6 +2458,8 @@ impl App {
                 Err(e) => return self.show_update_error(&e),
             },
         };
+        // The new version reads the copy of Vencord's data as soon as it starts.
+        self.vencord_writer.flush();
         match setup::launch(&exe) {
             Ok(()) => {
                 // Every window has to move to the new version.
@@ -2432,6 +2570,310 @@ impl App {
                 self.layout();
             }
         }
+    }
+
+    fn is_locked(&self) -> bool {
+        self.awaits_cover
+            || self
+                .cover
+                .as_ref()
+                .is_some_and(|cover| cover.mode == lock::Mode::Unlock)
+    }
+
+    /// Whether the lock screen is there, for whatever reason, or should be.
+    fn is_covered(&self) -> bool {
+        self.cover.is_some() || self.awaits_cover
+    }
+
+    /// Hides Discord behind the lock screen. Calls in it keep running.
+    fn cover(&mut self, mode: lock::Mode) -> Result<(), String> {
+        if self.is_locked() && !self.awaits_cover {
+            return Ok(());
+        }
+        self.show_all_panes();
+        for view in &self.panes {
+            let _ = view.set_visible(false);
+        }
+        self.cover = None;
+        // Also stays like this if the lock screen cannot be made, so Discord stays hidden.
+        self.awaits_cover = mode == lock::Mode::Unlock;
+        if self.window.is_minimized() {
+            self.send_dock_locked();
+            return Ok(());
+        }
+        let number = self.next_view();
+        let config = lock::page_config(&self.data_dir, mode, self.has_background);
+        let background = background_color(&self.data_dir);
+        let bounds = self.pane_bounds(0, 1);
+        let mut context = WebContext::new(Some(self.data_dir.clone()));
+        let built = open_with_retries(|| {
+            pane::build_lock(
+                &self.window,
+                &mut context,
+                number,
+                &config,
+                background,
+                self.proxy.clone(),
+                bounds,
+            )
+        });
+        match built {
+            Ok(view) => {
+                self.awaits_cover = false;
+                self.cover = Some(Cover {
+                    view,
+                    _context: context,
+                    number,
+                    mode,
+                    is_busy: false,
+                    is_passed: false,
+                    is_resetting: false,
+                });
+                self.send_dock_locked();
+                self.layout();
+                if self.window.is_focused() {
+                    self.focus_view();
+                }
+                Ok(())
+            }
+            Err(e) => Err(webview_error(&e)),
+        }
+    }
+
+    fn uncover(&mut self) {
+        self.cover = None;
+        self.awaits_cover = false;
+        for view in &self.panes {
+            let _ = view.set_visible(true);
+        }
+        self.send_dock_locked();
+        self.layout();
+        if self.window.is_focused() {
+            self.focus_view();
+        }
+    }
+
+    fn send_dock_locked(&self) {
+        if let Some(dock) = &self.dock {
+            dock.call("__nebulaLocked", &self.is_covered().to_string());
+        }
+    }
+
+    /// Locks every window, or lets the user choose a PIN first.
+    fn lock(&mut self) {
+        if !lock::is_set(&self.data_dir) {
+            return self.set_up_lock(lock::Mode::Set);
+        }
+        self.lock_window();
+        siblings::tell(News::Lock);
+    }
+
+    fn lock_window(&mut self) {
+        lock::set_unlocked(false);
+        if let Err(e) = self.cover(lock::Mode::Unlock) {
+            // Discord stays hidden. Only the window's taskbar menu is left then.
+            updater::show_error(&e);
+        }
+    }
+
+    fn set_up_lock(&mut self, mode: lock::Mode) {
+        // The page may not know yet what another window changed.
+        if lock::is_set(&self.data_dir) != (mode != lock::Mode::Set) {
+            return self.sync_settings();
+        }
+        if let Err(e) = self.cover(mode) {
+            self.uncover();
+            updater::show_error(&e);
+        }
+    }
+
+    /// Tells every page, and the other windows, whether there is a PIN now.
+    fn sync_settings(&self) {
+        for pane in 0..self.panes.len() {
+            self.sync_pane(pane);
+        }
+        siblings::tell(News::Settings);
+    }
+
+    fn on_cover(&mut self, number: u64, body: &str, control_flow: &mut ControlFlow) {
+        let Some(cover) = self.cover.as_mut().filter(|cover| cover.number == number) else {
+            return;
+        };
+        match PageMessage::parse(body) {
+            Some(PageMessage::Window(command)) => {
+                return self.on_window_command(command, control_flow);
+            }
+            Some(PageMessage::ToggleFullscreen) => return self.toggle_fullscreen(),
+            _ => {}
+        }
+        match body {
+            "cover:ready" => {
+                let maximized = self.is_maximized.to_string();
+                cover.call("__nebulaMaximized", &maximized);
+                if self.has_background {
+                    self.send_background(BackgroundTarget::Cover);
+                }
+                self.send_edges();
+                self.send_spans();
+            }
+            "cover:done" if cover.is_passed => self.uncover(),
+            "cover:cancel" if cover.mode != lock::Mode::Unlock && !cover.is_busy => self.uncover(),
+            "cover:reset" if cover.mode == lock::Mode::Unlock && !cover.is_busy => {
+                cover.is_busy = true;
+                cover.is_resetting = true;
+                self.start_reset();
+            }
+            _ if cover.is_busy || cover.is_passed => {}
+            _ => {
+                let data_dir = self.data_dir.clone();
+                let proxy = self.proxy.clone();
+                // Hashing a PIN is slow on purpose.
+                if let Some(pin) = body.strip_prefix("pin:") {
+                    cover.is_busy = true;
+                    let pin = pin.to_owned();
+                    thread::spawn(move || {
+                        let result = lock::check(&data_dir, &pin);
+                        let cover = number;
+                        let _ = proxy.send_event(AppEvent::PinChecked { cover, result });
+                    });
+                } else if let Some(pin) = body.strip_prefix("pin-new:") {
+                    if cover.mode != lock::Mode::Set || !lock::is_valid_pin(pin) {
+                        return;
+                    }
+                    cover.is_busy = true;
+                    let pin = pin.to_owned();
+                    thread::spawn(move || {
+                        let result = lock::save_pin(&data_dir, &pin)
+                            .map_err(|e| format!("The PIN could not be saved: {e}"));
+                        let cover = number;
+                        let _ = proxy.send_event(AppEvent::PinSaved { cover, result });
+                    });
+                }
+            }
+        }
+    }
+
+    fn on_pin_checked(&mut self, number: u64, result: lock::Check) {
+        let Some(cover) = self.cover.as_mut().filter(|cover| cover.number == number) else {
+            return;
+        };
+        cover.is_busy = false;
+        if let lock::Check::Wrong { wait } = result {
+            return cover.call("__nebulaWrong", &wait.to_string());
+        }
+        match cover.mode {
+            lock::Mode::Unlock => {
+                cover.is_passed = true;
+                cover.call("__nebulaPassed", "");
+                lock::set_unlocked(true);
+                siblings::tell(News::Unlock);
+            }
+            // From here on it is the same as choosing the first PIN.
+            lock::Mode::Change => {
+                cover.mode = lock::Mode::Set;
+                cover.call("__nebulaChoose", "");
+            }
+            lock::Mode::Remove => match lock::remove_pin(&self.data_dir) {
+                Ok(()) => {
+                    cover.is_passed = true;
+                    cover.call("__nebulaPassed", "");
+                    self.sync_settings();
+                }
+                Err(e) => {
+                    let error = js_string(&format!("The PIN could not be removed: {e}"));
+                    cover.call("__nebulaLockError", &error);
+                }
+            },
+            lock::Mode::Set => {}
+        }
+    }
+
+    fn on_pin_saved(&mut self, number: u64, result: Result<(), String>) {
+        if let Some(cover) = self.cover.as_mut().filter(|cover| cover.number == number) {
+            cover.is_busy = false;
+            match &result {
+                Ok(()) => {
+                    cover.is_passed = true;
+                    cover.call("__nebulaPassed", "");
+                }
+                Err(e) => cover.call("__nebulaLockError", &js_string(e)),
+            }
+        }
+        if result.is_ok() {
+            self.sync_settings();
+        }
+    }
+
+    /// For a forgotten PIN. Whoever does this must not get at what the lock kept private, so it
+    /// signs out of Discord and removes the saved accounts and notes before the PIN.
+    fn start_reset(&self) {
+        // The other windows share this login. Left open, they would save emptied data.
+        siblings::tell(News::Quit);
+        for pane in 0..self.panes.len() {
+            self.call_page(pane, "__nebulaVencordFlush", "window.__nebulaVencordStop");
+        }
+        self.reset_later(ResetStep::Clear, VENCORD_FLUSH_DELAY);
+    }
+
+    fn reset_later(&self, step: ResetStep, delay: Duration) {
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            thread::sleep(delay);
+            let _ = proxy.send_event(AppEvent::ResetLock(step));
+        });
+    }
+
+    fn reset_lock(&mut self, step: ResetStep, control_flow: &mut ControlFlow) {
+        if !self.cover.as_ref().is_some_and(|cover| cover.is_resetting) {
+            return;
+        }
+        let result = match step {
+            ResetStep::Clear => self.clear_private_data(),
+            ResetStep::Restart => lock::reset(&self.data_dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| std::env::current_exe().map_err(|e| e.to_string()))
+                .and_then(|exe| setup::launch(&exe)),
+        };
+        match (result, step) {
+            (Ok(()), ResetStep::Clear) => self.reset_later(ResetStep::Restart, SIGN_OUT_DELAY),
+            (Ok(()), ResetStep::Restart) => *control_flow = ControlFlow::Exit,
+            (Err(e), _) => {
+                if let Some(cover) = &mut self.cover {
+                    cover.is_busy = false;
+                    cover.is_resetting = false;
+                    let error = js_string(&format!("The lock could not be reset: {e}"));
+                    cover.call("__nebulaLockError", &error);
+                }
+            }
+        }
+    }
+
+    /// Signs every client out. Vencord's data is put back from Nebula's copy.
+    fn clear_private_data(&self) -> Result<(), String> {
+        for pane in 0..self.panes.len() {
+            self.call_page(pane, "__nebulaVencordStop", "");
+        }
+        self.vencord_writer.flush();
+        for view in &self.panes {
+            view.clear_all_browsing_data().map_err(|e| e.to_string())?;
+        }
+        // The second client's login is still there while it is closed.
+        let closed = profile_dir(&self.data_dir, 1).join("EBWebView");
+        if self.panes.len() == 1 && closed.exists() {
+            fs::remove_dir_all(closed).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The search waits for the network, so it happens off the UI thread.
+    fn search_places(&self, pane: usize, request: &str) {
+        let request = request.to_owned();
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            if let Some(answer) = places::answer(&request) {
+                let _ = proxy.send_event(AppEvent::PlacesFound { pane, answer });
+            }
+        });
     }
 
     /// Installing runs PowerShell, so it happens off the UI thread.

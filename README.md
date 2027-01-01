@@ -10,7 +10,8 @@ with [Vencord](https://github.com/Vendicated/Vencord) injected into the page.
    and click the download button, or open the [latest release](https://github.com/pq5a/nebula/releases/latest)
    directly.
 2. Download `Nebula.exe` from the release and save it to a folder of your choice.
-3. Run `Nebula.exe`. The first run opens setup. It copies `Nebula.exe` to a folder you choose,
+3. Run `Nebula.exe`. The first run opens setup, which goes through themes, looks, widgets, the window,
+   speed and mods, and shows the shortcuts. **Skip to install** leaves the rest as it is. Setup copies `Nebula.exe` to a folder you choose,
    can add desktop and Start menu shortcuts, and then opens the installed copy. Discord opens in
    its own window.
 
@@ -58,9 +59,11 @@ The hash must match the one listed for that release.
   themes and most plugin data. It is in `%APPDATA%\Nebula\vencord-data.json` (the second
   client's is in the `right-pane` folder) and is not encrypted, just like the browser
   profile it comes from. If the browser loses that data in an update, a restart or a
-  sign-out, Nebula puts it back before Vencord starts. Changes reach the copy within moments, and
-  an older one (`vencord-data.backup.json`) is kept in case the newest cannot be read. Both are only
-  deleted with Nebula itself, by the command **Wipe all data** gives you.
+  sign-out, Nebula puts it back before Vencord starts. Changed settings are copied at once, and
+  QuickCSS, themes and plugin data within a few seconds. A copy the disk refuses is tried again, and
+  windows that are open side by side keep each other's changes. An older copy
+  (`vencord-data.backup.json`) is kept in case the newest cannot be read. Both are only deleted
+  with Nebula itself, by the command **Wipe all data** gives you.
 - Nebula checks GitHub for a newer release each time it starts. If one exists, the prompt
   appears once Discord has loaded, with that release's notes. Choosing **Update now**
   downloads `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
@@ -125,6 +128,14 @@ The hash must match the one listed for that release.
   buttons, drawn as rounded buttons that turn to glass with liquid glass on. Close turns red on hover. While the window is maximized, the maximize
   button shows a restore icon. Double-clicking the bar toggles maximize.
 - **Window memory:** Nebula opens at the place, size and maximized state it had when it was last closed.
+- **App lock:** the lock in the title bar, or **Alt+Shift+L**, hides Discord behind a lock screen with your theme and
+  background picture. The first time, it lets you choose a PIN of 4 to 64 characters of any kind. Nebula then asks for it
+  each time it is opened, also from beside the clock, but not after minimizing, and not for a second window while the first is
+  unlocked. Locking or unlocking one window does the same to all. Until then messages, accounts and settings are out of
+  reach and the dock is blurred; calls keep running. After five wrong PINs in a row, each further try has to wait, from 30 seconds up to
+  5 minutes. Change the PIN or turn it off on the Window tab of the settings. **Forgot PIN?** signs out of Discord, deletes the saved accounts
+  and dock notes, and keeps the rest. The PIN is saved as a salted PBKDF2 hash and is never exported. The lock keeps out people
+  at your keyboard; it does not encrypt Nebula's files.
 - **Several windows:** starting Nebula again opens another window. So do **Alt+Shift+N**, the button on the
   Window tab of the settings, and **New window** on the icon beside the clock. If Nebula is hidden beside the clock,
   starting it again brings it back instead. All windows share one Discord login, and settings changed in one
@@ -228,6 +239,7 @@ The hash must match the one listed for that release.
 | Alt+Shift+S | Open or close settings |
 | Alt+Shift+D | Show or hide the right dock |
 | Alt+Shift+T | Always on top |
+| Alt+Shift+L | Lock Nebula |
 
 ### Wipe all data
 
@@ -260,6 +272,7 @@ The build does not download anything.
 - `src/accounts.rs` — saved accounts, DPAPI encryption, and account requests from the page.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
 - `src/vencord_data.rs`, `src/vencord_data.js` — the copy of Vencord's settings, themes and data.
+- `src/lock.rs`, `src/lock.html` — the app lock, its PIN and its screen.
 - `src/places.rs` — city search, and the places chosen for weather and time.
 - `src/backup.rs`, `src/dialogs.rs` — export and import, and the Windows file dialogs.
 - `src/background.rs` — the background picture and its blur.

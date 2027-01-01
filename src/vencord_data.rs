@@ -2,6 +2,10 @@
 //!
 //! Vencord keeps those in the browser profile, which can lose them: signing out clears it, and
 //! the newest changes may not be written yet when an update restarts Nebula.
+//!
+//! A copy has two parts, each with a stamp of its own: the settings (`stamp`), and the themes and
+//! plugin data (`storesStamp`). The page sends the parts that changed. Several windows can share
+//! one profile, so each part only ever replaces an older one.
 
 use std::{
     collections::BTreeMap,
@@ -19,16 +23,26 @@ use crate::userdata;
 const FILE_NAME: &str = "vencord-data.json";
 /// An older copy, for when the newest one cannot be read.
 const BACKUP_NAME: &str = "vencord-data.backup.json";
+/// The next copy, until all of it is on the disk. It is left behind if Nebula ends before that.
+const STAGED_NAME: &str = "vencord-data.tmp";
 const BACKUP_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SCRIPT: &str = include_str!("vencord_data.js");
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// A disk that hangs must not keep Nebula from closing.
 const FLUSH_LIMIT: Duration = Duration::from_secs(5);
+/// How long to wait before writing again what could not be written.
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+/// Virus scanners and backup programs can keep a file to themselves for a moment.
+const READ_RETRIES: u32 = 10;
+const READ_RETRY_DELAY: Duration = Duration::from_millis(50);
 
-/// The newest copy of each profile that is still to be written.
+const SETTINGS_PART: [&str; 2] = ["stamp", "settings"];
+const STORES_PART: [&str; 3] = ["storesStamp", "themes", "data"];
+
+/// What is still to be written for each profile, oldest first.
 #[derive(Default)]
 struct Queue {
-    waiting: BTreeMap<PathBuf, String>,
+    waiting: BTreeMap<PathBuf, Vec<String>>,
     is_writing: bool,
     is_closed: bool,
 }
@@ -46,7 +60,7 @@ impl Shared {
 
     fn write_forever(&self) {
         loop {
-            let (profile_dir, text) = {
+            let (profile_dir, texts) = {
                 let mut queue = self
                     .changed
                     .wait_while(self.lock(), |queue| queue.waiting.is_empty())
@@ -57,11 +71,24 @@ impl Shared {
                 queue.is_writing = true;
                 next
             };
-            if let Err(e) = save(&profile_dir, &text) {
-                eprintln!("could not save Vencord's data: {e}");
+            let copy = combine(&texts);
+            let result = copy
+                .as_ref()
+                .map_or(Ok(()), |copy| save(&profile_dir, copy));
+            let mut queue = self.lock();
+            queue.is_writing = false;
+            if let (Err(e), Some(copy)) = (&result, copy) {
+                eprintln!("could not save Vencord's data yet: {e}");
+                if !queue.is_closed {
+                    let waiting = queue.waiting.entry(profile_dir).or_default();
+                    waiting.insert(0, copy.to_string());
+                }
             }
-            self.lock().is_writing = false;
+            drop(queue);
             self.changed.notify_all();
+            if result.is_err() {
+                thread::sleep(RETRY_DELAY);
+            }
         }
     }
 }
@@ -77,11 +104,11 @@ impl Writer {
         Self(shared)
     }
 
-    /// Replaces a copy of the same profile that is still waiting.
+    /// Keeps trying if the disk refuses it.
     pub fn save(&self, profile_dir: PathBuf, text: String) {
         let mut queue = self.0.lock();
         if !queue.is_closed {
-            queue.waiting.insert(profile_dir, text);
+            queue.waiting.entry(profile_dir).or_default().push(text);
             self.0.changed.notify_all();
         }
     }
@@ -110,38 +137,91 @@ impl Writer {
     }
 }
 
-/// Whether `text` is a copy the page script made, with settings Vencord can read.
-fn is_valid(text: &str) -> bool {
+/// Reads a copy the page script made, if it has settings Vencord can read.
+fn parse(text: &str) -> Option<Value> {
     if text.len() > MAX_BYTES {
-        return false;
+        return None;
     }
-    let Ok(copy) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
+    let copy = serde_json::from_str::<Value>(text).ok()?;
     let has_settings = copy["settings"]
         .as_str()
         .and_then(|settings| serde_json::from_str::<Value>(settings).ok())
         .is_some_and(|settings| settings.is_object());
     let is_store = |key: &str| copy.get(key).is_none_or(Value::is_object);
-    has_settings && copy["stamp"].is_u64() && is_store("themes") && is_store("data")
+    let is_valid = has_settings && copy["stamp"].is_u64() && is_store("themes") && is_store("data");
+    is_valid.then_some(copy)
+}
+
+/// Puts the parts of `newer` into `copy`, except those `copy` has a later version of.
+fn merge(copy: &mut Value, newer: &Value) {
+    for part in [&SETTINGS_PART[..], &STORES_PART[..]] {
+        let stamp = |copy: &Value| copy[part[0]].as_u64().unwrap_or(0);
+        let has_part = part[1..].iter().any(|key| newer.get(key).is_some());
+        if !has_part || stamp(newer) < stamp(copy) {
+            continue;
+        }
+        for key in part {
+            if let Some(value) = newer.get(key) {
+                copy[*key] = value.clone();
+            }
+        }
+    }
+}
+
+/// Makes one copy of several. Anything the page script did not make is left out.
+fn combine(texts: &[String]) -> Option<Value> {
+    let mut copies = texts.iter().filter_map(|text| parse(text));
+    let mut combined = copies.next()?;
+    copies.for_each(|copy| merge(&mut combined, &copy));
+    Some(combined)
 }
 
 /// Saves the copy for the client whose browser profile is in `profile_dir`.
-fn save(profile_dir: &Path, text: &str) -> io::Result<()> {
-    if !is_valid(text) {
-        return Err(io::Error::other("the page sent something else"));
-    }
+fn save(profile_dir: &Path, copy: &Value) -> io::Result<()> {
     fs::create_dir_all(profile_dir)?;
     let file = profile_dir.join(FILE_NAME);
     let _lock = userdata::lock(&file)?;
+    let mut merged = load(profile_dir)?.unwrap_or_else(|| copy.clone());
+    merge(&mut merged, copy);
     if let Err(e) = back_up(profile_dir) {
         eprintln!("could not back up Vencord's data: {e}");
     }
-    userdata::replace_file(&file, &file.with_extension("tmp"), text.as_bytes())
+    let text = merged.to_string();
+    userdata::replace_file(&file, &profile_dir.join(STAGED_NAME), text.as_bytes())
 }
 
-fn read(file: &Path) -> Option<String> {
-    fs::read_to_string(file).ok().filter(|text| is_valid(text))
+/// Reads one saved copy. A missing or damaged one is `None`. One that cannot be read right now is
+/// an error, as it must not be mistaken for a missing one and replaced.
+fn read(file: &Path) -> io::Result<Option<Value>> {
+    let mut retries_left = READ_RETRIES;
+    loop {
+        match fs::read(file) {
+            Ok(bytes) => return Ok(std::str::from_utf8(&bytes).ok().and_then(parse)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) if retries_left > 0 => {
+                retries_left -= 1;
+                thread::sleep(READ_RETRY_DELAY);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The newest copy that can be used.
+fn load(profile_dir: &Path) -> io::Result<Option<Value>> {
+    let saved = match read(&profile_dir.join(FILE_NAME))? {
+        Some(copy) => Some(copy),
+        None => read(&profile_dir.join(BACKUP_NAME))?,
+    };
+    // Half of one is damaged, which counts as missing. An outdated one has older stamps.
+    let staged = read(&profile_dir.join(STAGED_NAME)).ok().flatten();
+    Ok(match (saved, staged) {
+        (Some(mut copy), Some(staged)) => {
+            merge(&mut copy, &staged);
+            Some(copy)
+        }
+        (saved, staged) => saved.or(staged),
+    })
 }
 
 /// Keeps the copy that is about to be replaced, at most once a day.
@@ -153,8 +233,9 @@ fn back_up(profile_dir: &Path) -> io::Result<()> {
     if is_recent {
         return Ok(());
     }
-    match read(&profile_dir.join(FILE_NAME)) {
-        Some(text) => {
+    match read(&profile_dir.join(FILE_NAME))? {
+        Some(copy) => {
+            let text = copy.to_string();
             userdata::replace_file(&backup, &backup.with_extension("tmp"), text.as_bytes())
         }
         None => Ok(()),
@@ -163,49 +244,128 @@ fn back_up(profile_dir: &Path) -> io::Result<()> {
 
 /// The script that puts the copy back and keeps it current. Must run before Vencord.
 pub fn script(profile_dir: &Path) -> String {
-    let saved = read(&profile_dir.join(FILE_NAME)).or_else(|| read(&profile_dir.join(BACKUP_NAME)));
+    let saved = load(profile_dir).unwrap_or_else(|e| {
+        eprintln!("could not read Vencord's data: {e}");
+        read(&profile_dir.join(BACKUP_NAME)).ok().flatten()
+    });
+    let text = saved.map(|copy| copy.to_string());
     format!(
         "window.__nebulaVencordSaved = {};\n{SCRIPT}",
-        Value::from(saved)
+        Value::from(text)
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
-    const COPY: &str =
-        r#"{"stamp":5,"settings":"{\"plugins\":{}}","themes":{},"data":{"VencordQuickCss":"a{}"}}"#;
-
-    fn scratch(name: &str) -> std::path::PathBuf {
+    fn scratch(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("nebula-vencord-data-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
 
+    /// Settings that say which copy they came from.
+    fn settings(stamp: u64) -> Value {
+        json!({ "stamp": stamp, "settings": format!(r#"{{"plugins":{{}},"from":{stamp}}}"#) })
+    }
+
+    fn stores(stamp: u64, css: &str) -> Value {
+        json!({ "storesStamp": stamp, "themes": { "a.css": css }, "data": { "VencordQuickCss": css } })
+    }
+
+    fn whole(stamp: u64) -> Value {
+        let mut copy = settings(stamp);
+        merge(&mut copy, &stores(stamp, &format!("a{{}}/*{stamp}*/")));
+        copy
+    }
+
+    fn saved(dir: &Path) -> Value {
+        parse(&fs::read_to_string(dir.join(FILE_NAME)).unwrap()).unwrap()
+    }
+
+    /// What the next page is given.
+    fn given(dir: &Path) -> Option<Value> {
+        let script = script(dir);
+        let first = script.lines().next().unwrap();
+        let text = first
+            .strip_prefix("window.__nebulaVencordSaved = ")
+            .and_then(|rest| rest.strip_suffix(';'))
+            .unwrap();
+        serde_json::from_str::<Option<String>>(text)
+            .unwrap()
+            .map(|copy| parse(&copy).unwrap())
+    }
+
     #[test]
     fn a_saved_copy_reaches_the_next_page() {
         let dir = scratch("round-trip");
-        assert!(script(&dir).starts_with("window.__nebulaVencordSaved = null;"));
-        save(&dir, COPY).unwrap();
-        let expected = format!("window.__nebulaVencordSaved = {};", Value::from(COPY));
-        assert!(script(&dir).starts_with(&expected));
+        assert_eq!(given(&dir), None);
+        save(&dir, &whole(5)).unwrap();
+        assert_eq!(given(&dir), Some(whole(5)));
+    }
+
+    #[test]
+    fn saving_settings_keeps_the_themes_and_plugin_data() {
+        let dir = scratch("parts");
+        save(&dir, &whole(5)).unwrap();
+        save(&dir, &settings(6)).unwrap();
+        let copy = saved(&dir);
+        assert_eq!(copy["settings"], settings(6)["settings"]);
+        assert_eq!(copy["data"], whole(5)["data"]);
+        assert_eq!(copy["storesStamp"], 5);
+    }
+
+    #[test]
+    fn a_window_that_is_behind_cannot_undo_newer_parts() {
+        let dir = scratch("behind");
+        save(&dir, &whole(5)).unwrap();
+        let mut late = settings(7);
+        merge(&mut late, &stores(4, "old{}"));
+        save(&dir, &late).unwrap();
+        save(&dir, &settings(6)).unwrap();
+        let copy = saved(&dir);
+        assert_eq!(copy["settings"], settings(7)["settings"]);
+        assert_eq!(copy["data"], whole(5)["data"]);
+    }
+
+    #[test]
+    fn a_copy_from_before_there_were_two_stamps_is_still_used() {
+        let dir = scratch("old-format");
+        let old = json!({ "stamp": 5, "settings": "{}", "themes": {}, "data": { "a": 1 } });
+        save(&dir, &old).unwrap();
+        save(&dir, &settings(6)).unwrap();
+        assert_eq!(saved(&dir)["data"], old["data"]);
+        save(&dir, &whole(7)).unwrap();
+        assert_eq!(saved(&dir), whole(7));
     }
 
     #[test]
     fn an_older_copy_is_used_when_the_newest_is_damaged() {
         let dir = scratch("backup");
         for stamp in 1..=3 {
-            save(&dir, &copy(stamp)).unwrap();
+            save(&dir, &whole(stamp)).unwrap();
         }
         fs::write(dir.join(FILE_NAME), "").unwrap();
         // Only the first copy was kept, as the others came on the same day.
-        let expected = format!("window.__nebulaVencordSaved = {};", Value::from(copy(1)));
-        assert!(script(&dir).starts_with(&expected));
-        save(&dir, &copy(4)).unwrap();
-        let expected = format!("window.__nebulaVencordSaved = {};", Value::from(copy(4)));
-        assert!(script(&dir).starts_with(&expected));
+        assert_eq!(given(&dir), Some(whole(1)));
+        save(&dir, &whole(4)).unwrap();
+        assert_eq!(given(&dir), Some(whole(4)));
+    }
+
+    #[test]
+    fn a_copy_that_was_still_being_written_is_used() {
+        let dir = scratch("staged");
+        save(&dir, &whole(5)).unwrap();
+        fs::write(dir.join(STAGED_NAME), whole(6).to_string()).unwrap();
+        assert_eq!(given(&dir), Some(whole(6)));
+        fs::write(dir.join(STAGED_NAME), whole(4).to_string()).unwrap();
+        assert_eq!(given(&dir), Some(whole(5)));
+        fs::write(dir.join(STAGED_NAME), &whole(7).to_string()[..40]).unwrap();
+        assert_eq!(given(&dir), Some(whole(5)));
     }
 
     #[test]
@@ -213,26 +373,38 @@ mod tests {
         let dir = scratch("backup-damaged");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(FILE_NAME), "").unwrap();
-        save(&dir, COPY).unwrap();
+        save(&dir, &whole(5)).unwrap();
         assert!(!dir.join(BACKUP_NAME).exists());
-    }
-
-    fn copy(stamp: usize) -> String {
-        COPY.replacen('5', &stamp.to_string(), 1)
     }
 
     #[test]
     fn the_writer_keeps_the_newest_copy_of_each_profile() {
         let (left, right) = (scratch("writer-left"), scratch("writer-right"));
         let writer = Writer::start();
-        for stamp in 1..=50 {
-            writer.save(left.clone(), copy(stamp));
+        writer.save(left.clone(), whole(1).to_string());
+        for stamp in 2..=50 {
+            writer.save(left.clone(), settings(stamp).to_string());
         }
-        writer.save(right.clone(), copy(7));
+        writer.save(right.clone(), whole(7).to_string());
         writer.flush();
-        let read = |dir: &Path| fs::read_to_string(dir.join(FILE_NAME)).unwrap();
-        assert_eq!(read(&left), copy(50));
-        assert_eq!(read(&right), copy(7));
+        assert_eq!(saved(&left)["settings"], settings(50)["settings"]);
+        assert_eq!(saved(&left)["data"], whole(1)["data"]);
+        assert_eq!(saved(&right), whole(7));
+    }
+
+    #[test]
+    fn a_copy_the_disk_refuses_is_written_later() {
+        let dir = scratch("writer-retry");
+        // A file where the folder belongs makes every write fail.
+        fs::write(&dir, "").unwrap();
+        let writer = Writer::start();
+        writer.save(dir.clone(), whole(1).to_string());
+        thread::sleep(Duration::from_millis(100));
+        writer.save(dir.clone(), settings(2).to_string());
+        fs::remove_file(&dir).unwrap();
+        writer.flush();
+        assert_eq!(saved(&dir)["settings"], settings(2)["settings"]);
+        assert_eq!(saved(&dir)["data"], whole(1)["data"]);
     }
 
     #[test]
@@ -240,11 +412,11 @@ mod tests {
         let dir = scratch("writer-closed");
         let writer = Writer::start();
         for stamp in 1..=20 {
-            writer.save(dir.clone(), copy(stamp));
+            writer.save(dir.clone(), whole(stamp).to_string());
         }
         writer.close();
         let _ = fs::remove_file(dir.join(FILE_NAME));
-        writer.save(dir.clone(), copy(21));
+        writer.save(dir.clone(), whole(21).to_string());
         writer.flush();
         thread::sleep(Duration::from_millis(50));
         assert!(!dir.join(FILE_NAME).exists());
@@ -253,7 +425,8 @@ mod tests {
     #[test]
     fn a_bad_copy_never_replaces_a_good_one() {
         let dir = scratch("bad");
-        save(&dir, COPY).unwrap();
+        let writer = Writer::start();
+        writer.save(dir.clone(), whole(5).to_string());
         for bad in [
             "",
             "null",
@@ -262,16 +435,18 @@ mod tests {
             r#"{"stamp":6,"settings":"{}","themes":[]}"#,
             r#"{"settings":"{}"}"#,
         ] {
-            assert!(save(&dir, bad).is_err(), "{bad}");
+            assert!(parse(bad).is_none(), "{bad}");
+            writer.save(dir.clone(), bad.to_owned());
         }
-        assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), COPY);
+        writer.flush();
+        assert_eq!(saved(&dir), whole(5));
     }
 
     #[test]
     fn a_damaged_file_is_ignored() {
         let dir = scratch("damaged");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(FILE_NAME), &COPY[..30]).unwrap();
-        assert!(script(&dir).starts_with("window.__nebulaVencordSaved = null;"));
+        fs::write(dir.join(FILE_NAME), &whole(5).to_string()[..30]).unwrap();
+        assert_eq!(given(&dir), None);
     }
 }

@@ -12,7 +12,7 @@ use crate::{
     lookup::{self, Avatar},
     message, pane, places, prefs,
     siblings::{self, News},
-    userdata,
+    themes, userdata,
 };
 
 const HTML: &str = include_str!("dock.html");
@@ -213,21 +213,34 @@ pub struct Dock {
     _context: WebContext,
 }
 
+/// The saved colours, as Discord's page sends them once it has loaded.
+fn first_palette(data_dir: &Path) -> Value {
+    let (bg, accent) = themes::colors(data_dir);
+    json!({
+        "bg": bg,
+        "accent": accent,
+        "glass": prefs::glass(data_dir),
+        "look": prefs::glass_look(data_dir),
+    })
+}
+
 impl Dock {
     pub fn open(
         window: &Window,
         data_dir: &Path,
         background: RGBA,
+        is_locked: bool,
         proxy: EventLoopProxy<AppEvent>,
     ) -> wry::Result<Self> {
         // The same profile and arguments as Discord's pane, so both share one browser.
         let mut context = WebContext::new(Some(data_dir.to_path_buf()));
         let startup = format!(
-            "window.__nebulaCursor = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaHidden = {};\nwindow.__nebulaClockPlace = {};",
+            "window.__nebulaCursor = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaHidden = {};\nwindow.__nebulaClockPlace = {};\nwindow.__nebulaIsLocked = {is_locked};\nwindow.__nebulaFirstPalette = {};",
             Value::from(prefs::cursor(data_dir)),
             Value::from(saved_order(data_dir)),
             Value::from(hidden(data_dir)),
             clock_json(data_dir),
+            first_palette(data_dir),
         ) + &cards_startup(data_dir);
         let save_dir = data_dir.to_path_buf();
         let builder = WebViewBuilder::with_web_context(&mut context)

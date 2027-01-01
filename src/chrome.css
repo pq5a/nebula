@@ -99,6 +99,7 @@
 
 #nb-titlebar button.nb-settings,
 #nb-titlebar button.nb-unsplit,
+#nb-titlebar button.nb-lock,
 #nb-titlebar button.nb-message,
 #nb-titlebar button.nb-account {
   width: 40px;
@@ -201,6 +202,7 @@
 
   #nb-titlebar button.nb-settings,
   #nb-titlebar button.nb-unsplit,
+  #nb-titlebar button.nb-lock,
   #nb-titlebar button.nb-message,
   #nb-titlebar button.nb-account,
   #nb-titlebar button.nb-wc {
@@ -1610,7 +1612,7 @@ html.nb-has-wall #nb-titlebar {
   stroke-linejoin: round;
 }
 
-#nb-titlebar .nb-message svg {
+#nb-titlebar :is(.nb-lock, .nb-message) svg {
   width: 16px;
   height: 16px;
   fill: none;

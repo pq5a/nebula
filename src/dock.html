@@ -523,6 +523,17 @@
     opacity: 0.73;
   }
 
+  /* Unreadable behind Nebula's lock screen. */
+  .nb-locked .stack {
+    filter: blur(26px);
+    opacity: .8;
+    pointer-events: none;
+  }
+
+  .nb-locked #wall::after {
+    opacity: .66;
+  }
+
   .empty {
     color: var(--muted);
     font-size: 13px;
@@ -1312,6 +1323,13 @@
       wallImage.style.setProperty("--span-width", span.width + "px");
     };
 
+    window.__nebulaLocked = function (isLocked) {
+      root.classList.toggle("nb-locked", isLocked);
+      // Neither the keyboard nor a screen reader gets past the blur.
+      stack.inert = isLocked;
+    };
+    window.__nebulaLocked(window.__nebulaIsLocked === true);
+
     // Blur, opacity, colour and shine, each divided by its untouched value. See GLASS_SLIDERS in chrome.js.
     function setGlassLook(look) {
       var opacity = look[1] / 50;
@@ -1328,6 +1346,8 @@
       root.classList.toggle("nb-flat", palette.glass === false);
       if (palette.look) setGlassLook(palette.look);
     };
+    // The saved colours, until Discord's page has loaded and sends its own.
+    window.__nebulaPalette(window.__nebulaFirstPalette);
 
     // ------------------------------------------------------------ resting in the background
 

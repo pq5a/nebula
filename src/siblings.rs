@@ -12,14 +12,20 @@ pub enum News {
     Cards,
     /// Every other window has to close, such as before the shared login is cleared.
     Quit,
+    /// The user locked Nebula.
+    Lock,
+    /// The right PIN was entered.
+    Unlock,
 }
 
-const ALL: [News; 5] = [
+const ALL: [News; 7] = [
     News::Settings,
     News::Background,
     News::WeatherPlace,
     News::Cards,
     News::Quit,
+    News::Lock,
+    News::Unlock,
 ];
 
 impl News {

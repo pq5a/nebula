@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nebula</title>
+<style>
+  :root {
+    --bg: #0d0a1f;
+    --accent: #a78bfa;
+    --text: #f1f0f7;
+    --muted: color-mix(in srgb, var(--text) 72%, var(--bg));
+    --display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --moon: clamp(104px, 27vh, 208px);
+  }
+
+  :root.light { --text: #15151a; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+
+  body {
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+    cursor: default;
+  }
+
+  /* The background picture, continued into the right dock. */
+  #wall {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity .25s;
+  }
+
+  .has-wall #wall { opacity: 1; }
+
+  #wall i {
+    position: absolute;
+    top: calc(var(--blur, 0px) * -2);
+    bottom: calc(var(--blur, 0px) * -2);
+    left: calc(var(--span-x, 0px) - var(--blur, 0px) * 2);
+    width: calc(var(--span-width, 100vw) + var(--blur, 0px) * 4);
+    background: center / cover no-repeat;
+    filter: blur(var(--blur, 0px));
+  }
+
+  /* Keeps the text readable on any picture. The locked dock has the same, so there is no seam. */
+  #wall::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--bg);
+    opacity: .66;
+  }
+
+  .has-wall { --muted: color-mix(in srgb, var(--text) 88%, var(--bg)); }
+
+  /* ------------------------------------------------------------ title bar */
+
+  button {
+    all: unset;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  #titlebar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 1;
+    height: 32px;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  #titlebar button {
+    width: 42px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+  }
+
+  #titlebar button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 14%, transparent); }
+  #titlebar button:focus-visible { outline-offset: -3px; }
+  #titlebar [data-send="close"]:hover { color: #fff; background: #d92f3f; }
+
+  #titlebar svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+  }
+
+  .edge { position: fixed; z-index: 2; }
+
+  /* ------------------------------------------------------------ lock */
+
+  main {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px 20px;
+    text-align: center;
+    transition: opacity .2s .22s;
+  }
+
+  .open main { opacity: 0; }
+
+  #moon {
+    flex: none;
+    width: var(--moon);
+    height: var(--moon);
+    margin-bottom: clamp(16px, 4vh, 32px);
+    overflow: visible;
+  }
+
+  #moon .dark { fill: color-mix(in srgb, var(--accent) 15%, var(--bg)); }
+  #moon .lit { fill: var(--accent); }
+  #moon .crater { fill: var(--bg); opacity: .13; }
+
+  .wrong #moon { animation: shake .36s; }
+
+  @keyframes shake {
+    20% { transform: translateX(-9px); }
+    45% { transform: translateX(7px); }
+    70% { transform: translateX(-4px); }
+  }
+
+  h1 {
+    margin: 0;
+    font: 600 26px/1.2 var(--display);
+  }
+
+  #about {
+    max-width: 340px;
+    margin: 6px 0 0;
+    color: var(--muted);
+    text-wrap: balance;
+  }
+
+  form {
+    width: min(300px, 100%);
+    margin-top: 20px;
+    display: grid;
+    gap: 10px;
+  }
+
+  input {
+    width: 100%;
+    height: 44px;
+    padding: 0 16px;
+    border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+    border-radius: 12px;
+    outline: none;
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+    color: var(--text);
+    caret-color: var(--accent);
+    font: inherit;
+    font-size: 15px;
+    text-align: center;
+    user-select: text;
+  }
+
+  input::placeholder { color: var(--muted); }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  input::-ms-reveal { display: none; }
+
+  .main-button {
+    height: 44px;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--on-accent, #15151a);
+    font-weight: 600;
+  }
+
+  .main-button:hover { background: color-mix(in srgb, var(--accent) 86%, var(--text)); }
+  .main-button[aria-disabled="true"] { opacity: .45; }
+
+  #status {
+    min-height: 21px;
+    max-width: 340px;
+    margin: 12px 0 6px;
+    text-wrap: balance;
+  }
+
+  .link {
+    padding: 4px 10px;
+    border-radius: 8px;
+    color: var(--muted);
+  }
+
+  .link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+  /* A short window keeps the field in view before anything else. */
+  @media (max-height: 400px) {
+    #moon { display: none; }
+  }
+
+  .still *, .still { transition: none !important; animation: none !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div id="wall" aria-hidden="true"><i></i></div>
+<div id="titlebar">
+  <button type="button" data-send="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg></button>
+  <button type="button" data-send="maximize" title="Maximize" aria-label="Maximize"></button>
+  <button type="button" data-send="close" title="Close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+</div>
+<main>
+  <svg id="moon" viewBox="-100 -100 200 200" aria-hidden="true">
+    <clipPath id="lit-part"><path class="phase"/></clipPath>
+    <circle class="dark" r="100"/>
+    <path class="lit phase"/>
+    <g clip-path="url(#lit-part)">
+      <circle class="crater" cx="-44" cy="-30" r="16"/>
+      <circle class="crater" cx="-56" cy="18" r="8"/>
+      <circle class="crater" cx="-20" cy="46" r="22"/>
+      <circle class="crater" cx="14" cy="-46" r="12"/>
+      <circle class="crater" cx="48" cy="12" r="19"/>
+      <circle class="crater" cx="36" cy="66" r="8"/>
+    </g>
+  </svg>
+  <h1 id="title"></h1>
+  <p id="about"></p>
+  <form id="form" novalidate>
+    <input id="pin" type="password" autocomplete="off" spellcheck="false" aria-describedby="status">
+    <input id="repeat" type="password" autocomplete="off" spellcheck="false" placeholder="Same PIN again" aria-label="Same PIN again" aria-describedby="status" hidden>
+    <button class="main-button" id="go" type="submit"></button>
+  </form>
+  <p id="status" role="status"></p>
+  <button class="link" id="other" type="button"></button>
+</main>
+<script>
+(function () {
+  "use strict";
+  var config = window.__nebulaLock || { mode: "unlock", bg: "#0d0a1f", accent: "#a78bfa", min: 4, max: 64, wait: 0 };
+  var root = document.documentElement;
+  var byId = function (id) { return document.getElementById(id); };
+  var pin = byId("pin"), repeat = byId("repeat"), go = byId("go"), other = byId("other"), status = byId("status");
+  var mode = config.mode;
+  var isBusy = false;
+  var isStill = config.isStill || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function send(message) {
+    if (window.ipc) window.ipc.postMessage(message);
+  }
+
+  // ------------------------------------------------------------ colours
+
+  function brightness(color) {
+    var part = function (start) { return parseInt(color.slice(start, start + 2), 16); };
+    return part(1) * 0.299 + part(3) * 0.587 + part(5) * 0.114;
+  }
+
+  root.style.setProperty("--bg", config.bg);
+  root.style.setProperty("--accent", config.accent);
+  root.style.setProperty("--on-accent", brightness(config.accent) > 125 ? "#15151a" : "#ffffff");
+  root.classList.toggle("light", brightness(config.bg) > 150);
+  root.classList.toggle("still", isStill);
+
+  // The same shapes as CURSOR_SHAPES in chrome.js.
+  var CURSOR_SHAPES = {
+    cross: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>',
+    dot: '<circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/>',
+    ring: '<circle cx="16" cy="16" r="9"/>',
+    corners: '<path d="M5 12V5h7M20 5h7v7M27 20v7h-7M12 27H5v-7"/>'
+  };
+  var shape = !config.isStill && CURSOR_SHAPES[config.cursor];
+  if (shape) {
+    var cursorStyle = document.createElement("style");
+    cursorStyle.textContent = "body, body :not(.edge) { cursor: url(\"data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke-linecap="square">' +
+      '<g stroke="#000" color="#000" stroke-width="4" stroke-opacity=".75">' + shape.replace(' stroke="none"', "") + "</g>" +
+      '<g stroke="#fff" color="#fff" stroke-width="2">' + shape + "</g></svg>") + "\") 16 16, crosshair !important; }";
+    document.head.appendChild(cursorStyle);
+  }
+
+  // ------------------------------------------------------------ background picture
+
+  var wallImage = document.querySelector("#wall i");
+  var wallUrl = "";
+
+  window.__nebulaBackground = function (dataUrl) {
+    if (wallUrl) URL.revokeObjectURL(wallUrl);
+    wallUrl = "";
+    if (!dataUrl) return root.classList.remove("has-wall");
+    var parts = dataUrl.split(",");
+    var binary = atob(parts[1]);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    var url = wallUrl = URL.createObjectURL(new Blob([bytes], { type: parts[0].slice(5).split(";")[0] }));
+    // Shown once it is ready, so it fades in whole.
+    var image = new Image();
+    image.onload = function () {
+      if (url !== wallUrl) return;
+      wallImage.style.backgroundImage = 'url("' + url + '")';
+      root.classList.add("has-wall");
+    };
+    image.src = url;
+  };
+
+  window.__nebulaBlur = function (pixels) {
+    wallImage.style.setProperty("--blur", pixels + "px");
+    wallImage.style.filter = pixels ? "" : "none";
+  };
+  window.__nebulaBlur(config.blur || 0);
+
+  window.__nebulaSpan = function (span) {
+    wallImage.style.setProperty("--span-x", -span.x + "px");
+    wallImage.style.setProperty("--span-width", span.width + "px");
+  };
+
+  // ------------------------------------------------------------ moon
+
+  // It is lit from the left, like Nebula's logo. Every character lights some of what is still dark.
+  var NEW_MOON = 0.16;
+  var lit = NEW_MOON, litTarget = NEW_MOON, litFrame = 0;
+  var phases = document.querySelectorAll(".phase");
+
+  function drawMoon() {
+    var edge = 100 * (1 - 2 * lit);
+    var path = "M0-100A100 100 0 0 0 0 100A" + Math.abs(edge).toFixed(2) + " 100 0 0 " + (edge > 0 ? 1 : 0) + " 0-100Z";
+    phases.forEach(function (phase) { phase.setAttribute("d", path); });
+  }
+
+  function lightMoon(target) {
+    litTarget = target;
+    if (isStill) {
+      lit = target;
+      return drawMoon();
+    }
+    if (!litFrame) litFrame = requestAnimationFrame(stepMoon);
+  }
+
+  function stepMoon() {
+    lit += (litTarget - lit) * 0.2;
+    if (Math.abs(litTarget - lit) < 0.002) lit = litTarget;
+    drawMoon();
+    litFrame = lit === litTarget ? 0 : requestAnimationFrame(stepMoon);
+  }
+
+  function lightForText(text) {
+    lightMoon(1 - (1 - NEW_MOON) * Math.pow(0.82, Array.from(text).length));
+  }
+
+  // ------------------------------------------------------------ what it asks for
+
+  var PIN_RULE = "Use " + config.min + " to " + config.max + " characters. Letters, numbers and symbols all work.";
+  var VIEWS = {
+    unlock: { title: "Nebula is locked", about: "", hint: "Enter your PIN", go: "Unlock", other: "Forgot PIN?" },
+    set: { title: "Choose a PIN", about: PIN_RULE, hint: "New PIN", go: "Save PIN", other: "Cancel", isNew: true },
+    change: { title: "Change your PIN", about: "Enter the one you use now first.", hint: "Current PIN", go: "Continue", other: "Cancel" },
+    remove: { title: "Turn off app lock", about: "Nebula will open without asking for a PIN.", hint: "Enter your PIN", go: "Turn off", other: "Cancel" },
+    reset: {
+      title: "Reset without your PIN",
+      about: "This signs you out of Discord and deletes your saved accounts and dock notes from this PC. Your settings, themes and plugins stay. Nebula then restarts without a PIN.",
+      go: "Sign out and reset", other: "Back"
+    }
+  };
+
+  function show(name) {
+    mode = name;
+    var view = VIEWS[name];
+    byId("title").textContent = view.title;
+    byId("about").textContent = view.about;
+    byId("about").hidden = !view.about;
+    pin.hidden = !view.hint;
+    pin.placeholder = view.hint || "";
+    pin.setAttribute("aria-label", view.hint || "");
+    repeat.hidden = !view.isNew;
+    go.textContent = view.go;
+    other.textContent = view.other;
+    pin.value = repeat.value = "";
+    status.textContent = "";
+    lightMoon(NEW_MOON);
+    if (waitUntil > Date.now()) tickWait();
+    syncButton();
+    (pin.hidden ? other : pin).focus();
+  }
+
+  function setBusy(isNowBusy) {
+    isBusy = isNowBusy;
+    pin.readOnly = repeat.readOnly = isNowBusy;
+    syncButton();
+  }
+
+  function syncButton() {
+    var isWaiting = mode !== "set" && mode !== "reset" && waitUntil > Date.now();
+    go.setAttribute("aria-disabled", String(isBusy || isWaiting));
+  }
+
+  // ------------------------------------------------------------ waiting after wrong tries
+
+  var waitUntil = 0, waitTimer = 0;
+
+  function startWait(seconds) {
+    waitUntil = Date.now() + seconds * 1000;
+    clearInterval(waitTimer);
+    waitTimer = setInterval(tickWait, 1000);
+    tickWait();
+    syncButton();
+  }
+
+  function tickWait() {
+    var left = Math.ceil((waitUntil - Date.now()) / 1000);
+    if (left <= 0) {
+      clearInterval(waitTimer);
+      if (mode !== "reset") status.textContent = "You can try again now.";
+      return syncButton();
+    }
+    if (mode === "reset" || mode === "set") return;
+    status.textContent = "Too many wrong PINs. Try again in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + ".";
+  }
+
+  // ------------------------------------------------------------ typing
+
+  // Counted as Nebula counts them, where an emoji is not two.
+  function lengthOf(text) {
+    return Array.from(text).length;
+  }
+
+  function ask(field, text) {
+    status.textContent = text;
+    field.focus();
+    field.select();
+  }
+
+  function submit() {
+    if (isBusy || go.getAttribute("aria-disabled") === "true") return;
+    if (mode === "reset") {
+      setBusy(true);
+      other.hidden = true;
+      status.textContent = "Signing out…";
+      return send("cover:reset");
+    }
+    if (!pin.value) return ask(pin, mode === "set" ? "Type a PIN first." : "Type your PIN first.");
+    if (mode === "set") {
+      if (lengthOf(pin.value) < config.min) return ask(pin, "That is too short. Use at least " + config.min + " characters.");
+      if (lengthOf(pin.value) > config.max) return ask(pin, "That is too long. Use at most " + config.max + " characters.");
+      if (!repeat.value) return ask(repeat, "Type the same PIN once more.");
+      if (repeat.value !== pin.value) return ask(repeat, "The two PINs are different. Type the same one again.");
+    }
+    setBusy(true);
+    status.textContent = "";
+    send((mode === "set" ? "pin-new:" : "pin:") + pin.value);
+  }
+
+  byId("form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    submit();
+  });
+
+  [pin, repeat].forEach(function (field) {
+    field.addEventListener("input", function () {
+      lightForText(field.value);
+      if (waitUntil <= Date.now()) status.textContent = "";
+    });
+    field.addEventListener("keyup", function (event) {
+      if (!event.getModifierState || status.textContent && status.textContent !== CAPS_TEXT) return;
+      status.textContent = event.getModifierState("CapsLock") ? CAPS_TEXT : "";
+    });
+  });
+  var CAPS_TEXT = "Caps Lock is on.";
+
+  other.addEventListener("click", function () {
+    if (isBusy) return;
+    if (mode === "unlock") show("reset");
+    else if (mode === "reset") show("unlock");
+    else send("cover:cancel");
+  });
+
+  // ------------------------------------------------------------ answers from Nebula
+
+  window.__nebulaWrong = function (wait) {
+    setBusy(false);
+    pin.value = "";
+    lightMoon(NEW_MOON);
+    status.textContent = "That PIN is wrong. Try again.";
+    if (wait) startWait(wait);
+    root.classList.remove("wrong");
+    void root.offsetWidth;
+    root.classList.add("wrong");
+    pin.focus();
+  };
+
+  window.__nebulaPassed = function () {
+    lightMoon(1);
+    root.classList.add("open");
+    setTimeout(function () { send("cover:done"); }, isStill ? 0 : 420);
+  };
+
+  window.__nebulaChoose = function () {
+    setBusy(false);
+    show("set");
+  };
+
+  window.__nebulaLockError = function (text) {
+    setBusy(false);
+    other.hidden = false;
+    status.textContent = text;
+  };
+
+  // ------------------------------------------------------------ window
+
+  var titlebar = byId("titlebar");
+  titlebar.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (button) send(button.dataset.send);
+  });
+  titlebar.addEventListener("mousedown", function (event) {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    send(event.detail === 2 ? "maximize" : "drag");
+  });
+
+  window.__nebulaMaximized = function (isMaximized) {
+    var button = titlebar.querySelector('[data-send="maximize"]');
+    button.innerHTML = isMaximized
+      ? '<svg viewBox="0 0 12 12"><path d="M4.4 1.8h4a1.8 1.8 0 0 1 1.8 1.8v4"/><rect x="1.8" y="4" width="6.2" height="6.2" rx="1.6"/></svg>'
+      : '<svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="2"/></svg>';
+    button.title = isMaximized ? "Restore" : "Maximize";
+    button.setAttribute("aria-label", button.title);
+  };
+  window.__nebulaMaximized(false);
+
+  window.addEventListener("keydown", function (event) {
+    if (event.key === "F11") {
+      event.preventDefault();
+      if (!event.repeat) send("fullscreen:toggle");
+    } else if (event.key === "Escape" && !event.isComposing && mode !== "unlock") {
+      other.click();
+    }
+  });
+
+  // Typing goes into the PIN wherever the keyboard was.
+  window.addEventListener("focus", function () {
+    if (document.activeElement === document.body && !pin.hidden) pin.focus();
+  });
+  document.addEventListener("mousedown", function (event) {
+    if (!event.target.closest("input, button")) event.preventDefault();
+  });
+  document.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+  var strips = [
+    ["n", "ns", "top:0;left:0;right:0;height:5px"], ["s", "ns", "bottom:0;left:0;right:0;height:5px"],
+    ["w", "ew", "top:0;bottom:0;left:0;width:5px"], ["e", "ew", "top:0;bottom:0;right:0;width:5px"],
+    ["nw", "nwse", "top:0;left:0;width:10px;height:10px"], ["se", "nwse", "bottom:0;right:0;width:10px;height:10px"],
+    ["ne", "nesw", "top:0;right:0;width:10px;height:10px"], ["sw", "nesw", "bottom:0;left:0;width:10px;height:10px"]
+  ].map(function (edge) {
+    var strip = document.createElement("div");
+    strip.className = "edge";
+    strip.style.cssText = edge[2] + ";cursor:" + edge[1] + "-resize";
+    strip.addEventListener("mousedown", function (event) {
+      if (event.button === 0) send("resize:" + edge[0]);
+    });
+    document.body.appendChild(strip);
+    return { direction: edge[0], element: strip };
+  });
+
+  // Only the sides that lie on the window's own edge can be dragged.
+  window.__nebulaEdges = function (edges) {
+    strips.forEach(function (strip) {
+      strip.element.hidden = edges.fullscreen || (/w$/.test(strip.direction) && !edges.left) || (/e$/.test(strip.direction) && !edges.right);
+    });
+  };
+
+  drawMoon();
+  show(mode);
+  if (config.wait) startWait(config.wait);
+  send("cover:ready");
+})();
+</script>
+</body>
+</html>

@@ -11,7 +11,11 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{dock, instance, prefs, themes, updater, userdata};
+use crate::{
+    background, dock, instance,
+    places::{self, Place},
+    prefs, startup, themes, updater, userdata,
+};
 
 pub const HTML: &str = include_str!("setup.html");
 const EXE_NAME: &str = "Nebula.exe";
@@ -102,10 +106,17 @@ pub fn reopen(data_dir: &Path) -> io::Result<()> {
 #[derive(Debug, PartialEq)]
 pub struct Choices {
     pub theme: String,
-    pub glass: bool,
-    pub sidebar: bool,
-    pub low_power: bool,
+    /// Settings as they are saved, by key.
+    pub values: Vec<(&'static str, String)>,
     pub vencord: bool,
+    pub startup: bool,
+    /// The dock's switched-off cards. In this and the fields below, `None` keeps what is saved.
+    pub hidden_widgets: Option<Vec<&'static str>>,
+    /// Places by key. An inner `None` means automatic.
+    pub places: Vec<(&'static str, Option<Place>)>,
+    /// A picture as a data URL, or empty to remove the saved one.
+    pub background: Option<String>,
+    pub home_picture: Option<String>,
     pub desktop_shortcut: bool,
     pub start_menu: bool,
     pub dir: PathBuf,
@@ -127,6 +138,87 @@ fn location(choice: &str, custom: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// On-off settings: the page's name, the saved key, and whether a new user has it on.
+const SWITCHES: [(&str, &str, bool); 9] = [
+    ("glass", "glass", false),
+    ("wallSides", "wall-sides", false),
+    ("homeLogo", "home-logo", false),
+    ("dock", "dock", false),
+    ("performance", prefs::PERFORMANCE_KEY, false),
+    ("throttle", "throttle", true),
+    ("onTop", prefs::ON_TOP_KEY, false),
+    ("closeToTray", prefs::CLOSE_TO_TRAY_KEY, false),
+    ("badge", prefs::BADGE_KEY, true),
+];
+
+/// Reads the settings with more than two values. One the page left out keeps what is saved.
+fn parse_values(v: &Value) -> Result<Vec<(&'static str, String)>, String> {
+    type Check = fn(&str) -> Option<String>;
+    let checks: [(&str, &'static str, Check); 7] = [
+        ("cursor", "cursor", |t| {
+            prefs::known_cursor(t).map(str::to_owned)
+        }),
+        ("home", "home-color", |t| {
+            prefs::known_home_color(t).map(str::to_owned)
+        }),
+        ("clockHours", prefs::CLOCK_HOURS_KEY, |t| {
+            prefs::known_clock_hours(t).map(str::to_owned)
+        }),
+        ("tempUnit", prefs::TEMP_UNIT_KEY, |t| {
+            prefs::known_temp_unit(t).map(str::to_owned)
+        }),
+        ("zoom", prefs::ZOOM_KEY, |t| {
+            prefs::parse_zoom(t).map(|zoom| zoom.to_string())
+        }),
+        ("blur", background::BLUR_KEY, |t| {
+            background::parse_blur(t).map(|blur| blur.to_string())
+        }),
+        ("glassLook", prefs::GLASS_LOOK_KEY, |t| {
+            prefs::parse_glass_look(t).map(|look| look.map(|n| n.to_string()).join(","))
+        }),
+    ];
+    let mut values = Vec::new();
+    for (name, key, check) in checks {
+        if let Some(text) = v.get(name).and_then(Value::as_str) {
+            let value = check(text).ok_or_else(|| format!("Unknown setting for {name}."))?;
+            values.push((key, value));
+        }
+    }
+    Ok(values)
+}
+
+fn parse_places(v: &Value) -> Result<Vec<(&'static str, Option<Place>)>, String> {
+    let mut chosen = Vec::new();
+    for (name, key) in [
+        ("weatherPlace", places::WEATHER_KEY),
+        ("clockPlace", places::CLOCK_KEY),
+    ] {
+        match v.get(name) {
+            None => {}
+            Some(Value::Null) => chosen.push((key, None)),
+            Some(place) => {
+                let place = Place::parse(&place.to_string()).ok_or("Unknown location.")?;
+                chosen.push((key, Some(place)));
+            }
+        }
+    }
+    Ok(chosen)
+}
+
+/// Reads a picture the page encoded. Empty means it was removed.
+fn parse_picture(
+    v: &Value,
+    name: &str,
+    is_picture: impl Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
+    match v.get(name).and_then(Value::as_str) {
+        Some(picture) if !picture.is_empty() && !is_picture(picture) => {
+            Err("That picture could not be used. Choose another one.".into())
+        }
+        picture => Ok(picture.map(str::to_owned)),
+    }
+}
+
 pub fn parse_choices(
     text: &str,
     known_theme: impl Fn(&str) -> Option<&'static str>,
@@ -145,12 +237,25 @@ pub fn parse_choices(
             .unwrap_or("default"),
         v.get("customDir").and_then(Value::as_str).unwrap_or(""),
     )?;
+    let mut values = parse_values(&v)?;
+    values.extend(SWITCHES.map(|(name, key, default)| {
+        let value = if flag(name, default) { "on" } else { "off" };
+        (key, value.to_owned())
+    }));
+    let hidden_widgets = v
+        .get("hiddenWidgets")
+        .and_then(Value::as_str)
+        .map(|list| dock::parse_hidden(list).ok_or("Unknown widget."))
+        .transpose()?;
     Ok(Choices {
         theme: theme.to_string(),
-        glass: flag("glass", false),
-        sidebar: flag("sidebar", false),
-        low_power: flag("lowPower", true),
+        values,
         vencord: flag("vencord", true),
+        startup: flag("startup", false),
+        hidden_widgets,
+        places: parse_places(&v)?,
+        background: parse_picture(&v, "background", background::is_image)?,
+        home_picture: parse_picture(&v, "homePicture", prefs::is_home_picture)?,
         desktop_shortcut: flag("desktopShortcut", true),
         start_menu: flag("startMenu", true),
         dir,
@@ -525,6 +630,36 @@ fn start(exe: &Path, variable: &str) -> Result<(), String> {
         .map_err(|e| format!("could not start {}: {e}", exe.display()))
 }
 
+fn save_settings(choices: &Choices, data_dir: &Path) -> Result<(), String> {
+    let err = |e: io::Error| format!("could not save settings: {e}");
+    fs::create_dir_all(data_dir).map_err(err)?;
+    match choices.background.as_deref() {
+        None => {}
+        Some("") => background::remove(data_dir).map_err(err)?,
+        Some(picture) => background::save(data_dir, picture)?,
+    }
+    if let Some(picture) = &choices.home_picture {
+        prefs::save_home_picture(data_dir, picture).map_err(err)?;
+    }
+    themes::save_theme(data_dir, &choices.theme).map_err(err)?;
+    for (key, value) in &choices.values {
+        userdata::set(data_dir, key, value).map_err(err)?;
+    }
+    if let Some(hidden) = &choices.hidden_widgets {
+        dock::save_hidden(data_dir, hidden).map_err(err)?;
+    }
+    for (key, place) in &choices.places {
+        places::save(data_dir, key, place.as_ref()).map_err(err)?;
+    }
+    if choices.vencord {
+        userdata::remove(data_dir, "no-vencord").map_err(err)?;
+    } else {
+        userdata::set(data_dir, "no-vencord", "yes").map_err(err)?;
+    }
+    userdata::set(data_dir, DIR_KEY, &choices.dir.display().to_string()).map_err(err)?;
+    mark_done(data_dir).map_err(err)
+}
+
 pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
     let mut known = known_exes(&choices.dir.join(EXE_NAME));
@@ -570,21 +705,15 @@ pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
         remove_old_install(&old.exe);
     }
 
-    let err = |e: io::Error| format!("could not save settings: {e}");
-    fs::create_dir_all(data_dir).map_err(err)?;
-    themes::save_theme(data_dir, &choices.theme).map_err(err)?;
-    prefs::set_switch(data_dir, "glass", choices.glass).map_err(err)?;
-    dock::save(data_dir, choices.sidebar).map_err(err)?;
-    prefs::set_switch(data_dir, "throttle", choices.low_power).map_err(err)?;
-    if choices.vencord {
-        userdata::remove(data_dir, "no-vencord").map_err(err)?;
-    } else {
-        userdata::set(data_dir, "no-vencord", "yes").map_err(err)?;
-    }
-    userdata::set(data_dir, DIR_KEY, &choices.dir.display().to_string()).map_err(err)?;
-    mark_done(data_dir).map_err(err)?;
+    save_settings(choices, data_dir)?;
 
-    // Last, so that a shortcut Windows refuses does not leave setup unfinished.
+    // Last, so that something Windows refuses does not leave setup unfinished.
+    startup::set_for(choices.startup.then_some(exe.as_path())).map_err(|e| {
+        format!(
+            "Nebula is installed in {}, but Start with Windows could not be changed: {e}. Try again, or change that switch under Window.",
+            choices.dir.display()
+        )
+    })?;
     create_shortcuts(&exe, choices.desktop_shortcut, choices.start_menu).map_err(|e| {
         format!(
             "Nebula is installed in {}, but {e}. Try again, or untick a shortcut in Install options.",
@@ -596,6 +725,8 @@ pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn theme(id: &str) -> Option<&'static str> {
@@ -610,12 +741,94 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.theme, "rose");
-        assert!(c.glass);
-        assert!(!c.sidebar);
-        assert!(c.low_power);
+        let value = |key: &str| {
+            let found = c.values.iter().find(|(k, _)| *k == key);
+            found.map(|(_, value)| value.as_str())
+        };
+        assert_eq!(value("glass"), Some("on"));
+        assert_eq!(value("dock"), Some("off"));
+        assert_eq!(value("throttle"), Some("on"));
+        assert_eq!(value("badge"), Some("on"));
+        // Left out by the page, so what is saved stays.
+        assert_eq!(value("cursor"), None);
+        assert_eq!((&c.background, &c.hidden_widgets), (&None, &None));
         assert!(c.vencord);
+        assert!(!c.startup);
         assert!(c.desktop_shortcut);
         assert!(c.start_menu);
+    }
+
+    #[test]
+    fn every_choice_is_saved_where_nebula_reads_it() {
+        let dir = std::env::temp_dir().join(format!("nebula-setup-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let c = parse_choices(
+            r##"{"theme":"rose","glass":true,"wallSides":true,"homeLogo":true,"dock":true,
+            "performance":false,"throttle":false,"onTop":true,"closeToTray":true,"badge":false,
+            "cursor":"ring","home":"teal","clockHours":"24","tempUnit":"f","zoom":"120",
+            "blur":"12","glassLook":"10,80,150,0","hiddenWidgets":"lookup,timer",
+            "weatherPlace":{"name":"Leeds","region":"England","country":"UK","latitude":53.8,"longitude":-1.5,"timezone":"Europe/London"},
+            "clockPlace":null,"vencord":false,
+            "background":"data:image/webp;base64,UklGRg==","homePicture":"data:image/webp;base64,UklGRg=="}"##,
+            theme,
+        )
+        .unwrap();
+        save_settings(&c, &dir).unwrap();
+        let settings = prefs::page_settings(&dir, dock::is_wanted(&dir));
+        for (key, value) in [
+            ("theme", json!("rose")),
+            ("glass", json!(true)),
+            ("wallSides", json!(true)),
+            ("homeLogo", json!(true)),
+            ("dock", json!(true)),
+            ("performance", json!(false)),
+            ("throttle", json!(false)),
+            ("onTop", json!(true)),
+            ("closeToTray", json!(true)),
+            ("badge", json!(false)),
+            ("cursor", json!("ring")),
+            ("home", json!("teal")),
+            ("clockHours", json!("24")),
+            ("tempUnit", json!("f")),
+            ("zoom", json!(120)),
+            ("blur", json!(12)),
+            ("glassLook", json!([10, 80, 150, 0])),
+            ("hiddenWidgets", json!(["lookup", "timer"])),
+            ("clockPlace", json!(null)),
+            ("homePicture", json!("data:image/webp;base64,UklGRg==")),
+        ] {
+            assert_eq!(settings[key], value, "{key}");
+        }
+        assert_eq!(settings["weatherPlace"]["name"], "Leeds");
+        assert!(background::exists(&dir) && !prefs::vencord(&dir) && is_done(&dir));
+
+        // Setup run again without touching the pictures keeps them, and removing them works.
+        let again = parse_choices(r#"{"theme":"nebula"}"#, theme).unwrap();
+        save_settings(&again, &dir).unwrap();
+        assert!(background::exists(&dir) && prefs::vencord(&dir));
+        assert_eq!(prefs::cursor(&dir), "ring");
+        let text = r#"{"theme":"nebula","background":"","homePicture":""}"#;
+        save_settings(&parse_choices(text, theme).unwrap(), &dir).unwrap();
+        assert!(!background::exists(&dir));
+        assert_eq!(userdata::get(&dir, prefs::HOME_PICTURE_KEY), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_values_are_rejected() {
+        for extra in [
+            r#""cursor":"../evil""#,
+            r##""home":"#ff0000""##,
+            r#""zoom":"900""#,
+            r#""glassLook":"1,2""#,
+            r#""hiddenWidgets":"evil""#,
+            r#""weatherPlace":{"name":"x"}"#,
+            r#""background":"https://example.com/a.png""#,
+            r#""homePicture":"nonsense""#,
+        ] {
+            let text = format!(r#"{{"theme":"nebula",{extra}}}"#);
+            assert!(parse_choices(&text, theme).is_err(), "{extra}");
+        }
     }
 
     #[test]

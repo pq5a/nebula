@@ -23,7 +23,7 @@ fn lock() -> MutexGuard<'static, ()> {
     FILE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn is_image(data_url: &str) -> bool {
+pub fn is_image(data_url: &str) -> bool {
     is_image_within(data_url, MAX_BYTES)
 }
 

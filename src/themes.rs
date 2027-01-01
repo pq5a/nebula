@@ -20,6 +20,21 @@ const THEMES: [(&str, RGBA); 12] = [
     ("mocha", (0x14, 0x10, 0x0d, 255)),
 ];
 
+const ACCENTS: [(&str, &str); 12] = [
+    ("nebula", "#a78bfa"),
+    ("midnight", "#38bdf8"),
+    ("ember", "#fb923c"),
+    ("aurora", "#34d399"),
+    ("rose", "#f472b6"),
+    ("forest", "#84cc16"),
+    ("solar", "#fbbf24"),
+    ("graphite", "#94a3b8"),
+    ("eclipse", "#e5e5e5"),
+    ("crimson", "#ff5c6c"),
+    ("orchid", "#e879f9"),
+    ("mocha", "#dcb999"),
+];
+
 const CUSTOM: &str = "custom";
 const DEFAULT: &str = "nebula";
 
@@ -101,6 +116,27 @@ pub fn save_custom(data_dir: &Path, custom: &Custom) -> io::Result<()> {
 /// The window's colour under full performance, where Discord wears its own dark theme.
 pub const PLAIN_BACKGROUND: RGBA = (0x12, 0x12, 0x14, 255);
 
+const PLAIN_ACCENT: &str = "#5865f2";
+
+/// The background and the accent of what Nebula wears now, as `#rrggbb`.
+pub fn colors(data_dir: &Path) -> (String, String) {
+    let hex = |(red, green, blue, _): RGBA| format!("#{red:02x}{green:02x}{blue:02x}");
+    if prefs::performance(data_dir) {
+        return (hex(PLAIN_BACKGROUND), PLAIN_ACCENT.to_owned());
+    }
+    let theme = saved_theme(data_dir);
+    match saved_custom(data_dir) {
+        Some(custom) if theme == CUSTOM => (custom.bg, custom.accent),
+        _ => {
+            let accent = ACCENTS
+                .iter()
+                .find(|(id, _)| *id == theme)
+                .map_or(ACCENTS[0].1, |(_, accent)| *accent);
+            (hex(window_background(&theme, None)), accent.to_owned())
+        }
+    }
+}
+
 pub fn window_background(theme: &str, custom: Option<&Custom>) -> RGBA {
     if theme == CUSTOM {
         if let Some(rgba) = custom.and_then(|c| hex_to_rgba(&c.bg)) {
@@ -128,7 +164,7 @@ mod tests {
 
     /// The page draws the themes from its own list, which has to name the same ones.
     #[test]
-    fn the_page_has_every_theme_with_the_same_background() {
+    fn the_page_has_every_theme_with_the_same_colours() {
         let page = include_str!("chrome.js");
         for (id, (r, g, b, _)) in THEMES {
             let line = page
@@ -139,6 +175,8 @@ mod tests {
                 line.contains(&format!("bg: \"#{r:02x}{g:02x}{b:02x}\"")),
                 "{line}"
             );
+            let accent = ACCENTS.iter().find(|(name, _)| *name == id).unwrap().1;
+            assert!(line.contains(&format!("accent: \"{accent}\"")), "{line}");
         }
     }
 

@@ -60,6 +60,7 @@
     restore: '<svg viewBox="0 0 12 12"><path d="M4.4 1.8h4a1.8 1.8 0 0 1 1.8 1.8v4"/><rect x="1.8" y="4" width="6.2" height="6.2" rx="1.6"/></svg>',
     close: '<svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>',
     message: '<svg viewBox="0 0 16 16"><path d="M4 2.8h8a1.8 1.8 0 0 1 1.8 1.8v4.8a1.8 1.8 0 0 1-1.8 1.8H7.6L4.6 13.6v-2.4H4a1.8 1.8 0 0 1-1.8-1.8V4.6A1.8 1.8 0 0 1 4 2.8Z"/><path d="M5.2 5.8h5.6M5.2 8.2h3.6"/></svg>',
+    lock: '<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="6.8" rx="1.8"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2M8 9.6v1.6"/></svg>',
     user: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 14c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4"/></svg>',
     settings: '<svg viewBox="0 0 16 16"><path d="M2 4.6h6M12.4 4.6H14M2 11.4h1.6M8 11.4h6"/><circle cx="10.2" cy="4.6" r="2.1"/><circle cx="5.8" cy="11.4" r="2.1"/></svg>',
     info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.9"/><path d="M8 7.4v3.7M8 4.9h.01"/></svg>',
@@ -177,6 +178,7 @@
       badge: prefs.badge !== false,
       clockHours: String(prefs.clockHours || "auto"),
       tempUnit: prefs.tempUnit || "c",
+      hasPin: prefs.hasPin === true,
       version: prefs.version || "",
       canUpdate: prefs.canUpdate === true
     };
@@ -1868,7 +1870,7 @@
     }
     if (event.altKey && event.shiftKey && !event.ctrlKey) {
       var letter = /^[a-z]$/.test(key) ? key : event.code.replace("Key", "").toLowerCase();
-      return { s: "settings", d: "dock", t: "on-top", n: "new-window" }[letter] || "";
+      return { s: "settings", d: "dock", t: "on-top", n: "new-window", l: "lock" }[letter] || "";
     }
     return "";
   }
@@ -1882,6 +1884,7 @@
     "zoom-reset": function () { setZoom(100); },
     "settings": function () { menuPopover.toggle(); },
     "dock": function () { setDock(!settings.dock); },
+    "lock": function () { send("lock"); },
     "on-top": function () { setSwitch("onTop", !settings.onTop); }
   };
 
@@ -2309,7 +2312,8 @@
     { keys: ["Ctrl", "0"], name: "Reset zoom" },
     { keys: ["Alt", "Shift", "S"], name: "Open or close settings" },
     { keys: ["Alt", "Shift", "D"], name: "Show or hide the right dock" },
-    { keys: ["Alt", "Shift", "T"], name: "Always on top" }
+    { keys: ["Alt", "Shift", "T"], name: "Always on top" },
+    { keys: ["Alt", "Shift", "L"], name: "Lock Nebula" }
   ];
 
   // Tabs whose settings have no effect under full performance.
@@ -2367,6 +2371,9 @@
         '<span class="nb-blur-value nb-zoom-value"></span><button class="nb-zoom-reset nb-gbtn" type="button" aria-label="Reset zoom">Reset</button></div>', "size scale text bigger smaller")]) +
       group("Windows", [item('<button class="nb-new-window nb-gbtn" type="button">Open another window</button>' +
         hint("Every window uses the same Discord login and settings. Starting Nebula again opens one too."), "new multiple second instance")]) +
+      group("App lock", [item('<div class="nb-data-btns"><button class="nb-pin-set nb-gbtn" type="button">Set a PIN</button>' +
+        '<button class="nb-pin-change nb-gbtn" type="button" hidden>Change PIN</button><button class="nb-pin-remove nb-gbtn" type="button" hidden>Turn off</button></div>' +
+        hint("Nebula asks for your PIN each time you open it, and when you press the lock in the title bar."), "pin password privacy security lock screen")]) +
       group("Behaviour", [
         switchItem("nb-top-toggle", "Always on top", "Keeps Nebula above other windows.", "pin behavior"),
         switchItem("nb-tray-toggle", "Close to tray", "The close button hides Nebula beside the clock instead of quitting.", "minimize background quit exit behavior"),
@@ -2841,6 +2848,8 @@
       page.querySelectorAll(".nb-group").forEach(function (section) { section.inert = settings.performance; });
     });
     WINDOW_SWITCHES.forEach(function (entry) { inMenu(entry.control).checked = settings[entry.setting]; });
+    inMenu(".nb-pin-set").hidden = settings.hasPin;
+    inMenu(".nb-pin-change").hidden = inMenu(".nb-pin-remove").hidden = !settings.hasPin;
     showZoom(settings.zoom);
     menuPanel.querySelectorAll(".nb-seg").forEach(function (segment) {
       markSelected(segment, ".nb-seg-opt", settings[segment.dataset.setting]);
@@ -2911,6 +2920,9 @@
     },
     "nb-seg-opt": chooseSegment,
     "nb-new-window": function () { send("window:new"); },
+    "nb-pin-set": function () { send("lock:set"); },
+    "nb-pin-change": function () { send("lock:change"); },
+    "nb-pin-remove": function () { send("lock:remove"); },
     "nb-zoom-reset": function () { setZoom(100); },
     "nb-check": function () {
       showUpdateStatus({ state: "checking" });
@@ -3459,8 +3471,14 @@
       if (request.op === "remove") nameInput.focus({ preventScroll: true });
       if (request.op === "switch") {
         popover.close();
-        // Signing out clears Vencord's settings, so Nebula puts them back.
-        request.vencord = storage && storage.getItem("VencordSettings");
+        // Signing out clears what Vencord saved, so Nebula gets all of it first and puts it back.
+        var signOut = function () {
+          request.vencord = storage && storage.getItem("VencordSettings");
+          send(JSON.stringify(request));
+        };
+        if (window.__nebulaVencordFlush) window.__nebulaVencordFlush(signOut);
+        else signOut();
+        return;
       }
       send(JSON.stringify(request));
     });
@@ -3928,6 +3946,7 @@
       '<div class="nb-brand"><span class="nb-dot"></span>Nebula</div><div class="nb-spacer"></div>' +
       // Only the client that F12 opened can close itself.
       (window.__nebulaIsSplit ? titlebarButton("nb-unsplit", "unsplit", "Close split", ICONS.close) : "") +
+      titlebarButton("nb-lock", "lock", "Lock Nebula", ICONS.lock) +
       titlebarButton("nb-message", "message", "Message friends", ICONS.message) +
       titlebarButton("nb-account", "accounts", "Accounts", '<span class="nb-avatar">' + ICONS.user + "</span>") +
       '<span class="nb-sep"></span>' +
@@ -3949,7 +3968,7 @@
       if (event.button !== 0 || event.target.closest("button")) return;
       send(event.detail === 2 ? "maximize" : "drag");
     });
-    bar.querySelectorAll(".nb-wc, .nb-unsplit").forEach(function (button) {
+    bar.querySelectorAll(".nb-wc, .nb-unsplit, .nb-lock").forEach(function (button) {
       button.addEventListener("click", function () { send(button.dataset.act); });
     });
     return bar;

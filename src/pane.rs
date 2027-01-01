@@ -13,14 +13,15 @@ use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::{
     app::AppEvent,
-    badge, dock, flavor,
+    background, badge, dock, flavor,
     links::{self, NewWindow, Sender},
-    prefs, setup, themes, vencord, vencord_data,
+    prefs, setup, vencord, vencord_data,
 };
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
 const STREAMS_SCRIPT: &str = include_str!("streams.js");
 const CHROME_STYLE: &str = include_str!("chrome.css");
+const LOCK_HTML: &str = include_str!("lock.html");
 const OFFLINE_HTML: &str = include_str!("offline.html");
 pub const DISCORD_URL: &str = "https://discord.com/app";
 pub const LOGIN_URL: &str = "https://discord.com/login";
@@ -242,6 +243,35 @@ pub fn build_discord(
     builder.build_as_child(window)
 }
 
+/// The lock screen. It is a page of its own, so nothing in Discord's page can reach it.
+/// `cover` names it in every event.
+pub fn build_lock(
+    window: &Window,
+    context: &mut WebContext,
+    cover: u64,
+    config: &Value,
+    background: RGBA,
+    proxy: EventLoopProxy<AppEvent>,
+    bounds: Rect,
+) -> wry::Result<WebView> {
+    let builder = WebViewBuilder::with_web_context(context)
+        .with_html(html_with_startup(
+            LOCK_HTML,
+            &format!("window.__nebulaLock = {config};"),
+        ))
+        .with_bounds(bounds)
+        .with_background_color(background)
+        .with_devtools(flavor::HAS_DEVTOOLS)
+        // A link or file dropped on the page must not replace it.
+        .with_navigation_handler(|url| links::is_built_in(&url))
+        .with_new_window_req_handler(|_| false)
+        .with_ipc_handler(move |request| {
+            let body = request.into_body();
+            let _ = proxy.send_event(AppEvent::Cover { cover, body });
+        });
+    with_browser_args(builder).build_as_child(window)
+}
+
 /// The setup page, prefilled with whatever was chosen before.
 pub fn build_setup(
     window: &Window,
@@ -252,18 +282,13 @@ pub fn build_setup(
     proxy: EventLoopProxy<AppEvent>,
     bounds: Rect,
 ) -> wry::Result<WebView> {
-    let custom = themes::saved_custom(data_dir);
     let (location, custom_dir) = setup::current_location(data_dir);
     let current = json!({
         "location": location,
         "customDir": custom_dir,
         "dir": setup::default_dir().display().to_string(),
-        "theme": themes::saved_theme(data_dir),
-        "customBackground": custom.as_ref().map(|colors| &colors.bg),
-        "customAccent": custom.as_ref().map(|colors| &colors.accent),
-        "glass": prefs::glass(data_dir),
-        "sidebar": dock::saved(data_dir),
-        "lowPower": prefs::throttle(data_dir),
+        "prefs": prefs::page_settings(data_dir, dock::saved(data_dir)),
+        "hasBackground": background::exists(data_dir),
         "vencord": prefs::vencord(data_dir),
     });
     let builder = WebViewBuilder::with_web_context(context)

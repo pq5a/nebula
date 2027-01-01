@@ -4,7 +4,7 @@ use std::{io, path::Path};
 
 use serde_json::{json, Value};
 
-use crate::{background, dock, flavor, places, startup, themes, userdata};
+use crate::{background, dock, flavor, lock, places, startup, themes, userdata};
 
 pub const ZOOM_KEY: &str = "zoom";
 pub const ON_TOP_KEY: &str = "on-top";
@@ -177,7 +177,7 @@ pub fn save_glass_look(data_dir: &Path, look: [u32; 4]) -> io::Result<()> {
     )
 }
 
-fn glass_look(data_dir: &Path) -> [u32; 4] {
+pub fn glass_look(data_dir: &Path) -> [u32; 4] {
     userdata::get(data_dir, GLASS_LOOK_KEY)
         .and_then(|text| parse_glass_look(&text))
         .unwrap_or(DEFAULT_GLASS_LOOK)
@@ -224,6 +224,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "badge": badge(data_dir),
         "clockHours": clock_hours(data_dir),
         "tempUnit": temp_unit(data_dir),
+        "hasPin": lock::is_set(data_dir),
         "version": env!("CARGO_PKG_VERSION"),
         "canUpdate": flavor::CHECKS_FOR_UPDATES,
     })

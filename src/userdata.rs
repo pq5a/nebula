@@ -143,8 +143,13 @@ fn update(data_dir: &Path, change: impl FnOnce(&mut BTreeMap<String, String>)) -
 }
 
 pub fn get(data_dir: &Path, key: &str) -> Option<String> {
+    try_get(data_dir, key).ok()?
+}
+
+/// Like `get`, but tells a value that is missing from a file that cannot be read.
+pub fn try_get(data_dir: &Path, key: &str) -> io::Result<Option<String>> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    load(data_dir).ok()?.remove(key)
+    Ok(load(data_dir)?.remove(key))
 }
 
 pub fn set(data_dir: &Path, key: &str, value: &str) -> io::Result<()> {

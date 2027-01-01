@@ -175,7 +175,12 @@ pub fn is_enabled() -> bool {
 
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     let exe = enabled.then(current_exe).transpose()?;
-    set_in(RUN_KEY, VALUE, exe.as_deref())
+    set_for(exe.as_deref())
+}
+
+/// Starts `exe` with Windows, or nothing. Setup uses it, as it runs from another copy.
+pub fn set_for(exe: Option<&Path>) -> Result<(), String> {
+    set_in(RUN_KEY, VALUE, exe)
 }
 
 /// Call at launch, so an entry still works after Nebula has been moved or reinstalled.

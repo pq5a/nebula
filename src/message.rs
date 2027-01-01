@@ -2,7 +2,7 @@
 
 use tao::window::ResizeDirection;
 
-use crate::{accounts, links::Sender, prefs};
+use crate::{accounts, links::Sender, lock, prefs};
 
 #[derive(Debug, PartialEq)]
 pub enum WindowCommand {
@@ -81,6 +81,10 @@ pub enum PageMessage<'a> {
     ImportCancel,
     /// A copy of everything Vencord saved, as JSON.
     VencordData(&'a str),
+    /// Lock Nebula, or choose a PIN if there is none.
+    Lock,
+    /// Open the lock screen to choose, change or remove the PIN.
+    LockSetup(lock::Mode),
     WipeAll,
     WipeClose,
     SetupRestart,
@@ -134,6 +138,10 @@ impl<'a> PageMessage<'a> {
             "background-clear" => Self::BackgroundClear,
             "import" => Self::Import,
             "import-cancel" => Self::ImportCancel,
+            "lock" => Self::Lock,
+            "lock:set" => Self::LockSetup(lock::Mode::Set),
+            "lock:change" => Self::LockSetup(lock::Mode::Change),
+            "lock:remove" => Self::LockSetup(lock::Mode::Remove),
             "wipe:all" => Self::WipeAll,
             "wipe:close" => Self::WipeClose,
             "setup:restart" => Self::SetupRestart,
@@ -188,6 +196,24 @@ impl<'a> PageMessage<'a> {
         Some(message)
     }
 
+    /// Whether Discord's page may still send this while Nebula is locked. That is only what it
+    /// reports by itself, never what someone has to click.
+    pub fn works_while_locked(&self) -> bool {
+        matches!(
+            self,
+            Self::AppReady
+                | Self::Palette(_)
+                | Self::BackgroundGet
+                | Self::PageFullscreen(false)
+                | Self::Streaming(_)
+                | Self::Call(_)
+                | Self::Profile(_)
+                | Self::LookupResult(_)
+                | Self::VencordData(_)
+                | Self::Account(accounts::Request::List | accounts::Request::LoginPage)
+        )
+    }
+
     /// Only Discord's client is trusted with settings, accounts and files.
     pub fn is_allowed_from(&self, sender: Sender) -> bool {
         match sender {
@@ -200,6 +226,7 @@ impl<'a> PageMessage<'a> {
                     | Self::Retry
                     | Self::Unsplit
                     | Self::ToggleFullscreen
+                    | Self::PlaceSearch(_)
                     | Self::SetupFinish(_)
                     | Self::SetupClose
             ),
@@ -236,6 +263,7 @@ mod tests {
         assert_eq!(allowed("resize:n"), [true, true, true]);
         assert_eq!(allowed("offline:retry"), [false, false, true]);
         assert_eq!(allowed("setup:close"), [true, false, true]);
+        assert_eq!(allowed("place-search:{}"), [true, false, true]);
         for text in [
             "wipe:all",
             "window:new",
@@ -402,6 +430,32 @@ mod tests {
         }
         assert_eq!(PageMessage::parse("zoom:50"), Some(PageMessage::Zoom(50)));
         assert_eq!(PageMessage::parse("zoom:200"), Some(PageMessage::Zoom(200)));
+    }
+
+    #[test]
+    fn a_locked_page_can_only_report() {
+        let works = |text: &str| PageMessage::parse(text).unwrap().works_while_locked();
+        for text in ["app:ready", "call:on", "streaming:off", r#"{"op":"list"}"#] {
+            assert!(works(text), "{text}");
+        }
+        for text in [
+            "lock",
+            "lock:remove",
+            "split",
+            "window:new",
+            "export:",
+            "import",
+            "theme:rose",
+            "dock:off",
+            "fullscreen:on",
+            "wipe:all",
+            "setup:restart",
+            "update:yes",
+            r#"{"op":"switch","id":"a"}"#,
+            r#"{"op":"remove","id":"a"}"#,
+        ] {
+            assert!(!works(text), "{text}");
+        }
     }
 
     #[test]
