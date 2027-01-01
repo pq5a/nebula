@@ -1,5 +1,5 @@
 // Nebula's in-page UI: title bar, settings and account menus, theming, cursor,
-// update prompt, background picture, and the profile and user lookup for the right dock.
+// update prompt, background picture, and the profile and user lookup for the dock.
 // Nebula defines `window.__nebulaPrefs` and `window.__nebulaStyle` before this runs.
 (function () {
   "use strict";
@@ -38,6 +38,20 @@
     { id: "dot", name: "Dot", shape: '<circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/>' },
     { id: "ring", name: "Ring", shape: '<circle cx="16" cy="16" r="9"/>' },
     { id: "corners", name: "Corners", shape: '<path d="M5 12V5h7M20 5h7v7M27 20v7h-7M12 27H5v-7"/>' }
+  ];
+
+  // All of these come with Windows. prefs.rs has the same ids.
+  var FONTS = [
+    { id: "default", name: "Default" },
+    { id: "sans", name: "Sans", family: "'Segoe UI Variable Text', 'Segoe UI', sans-serif" },
+    { id: "serif", name: "Serif", family: "Georgia, serif" },
+    { id: "mono", name: "Mono", family: "'Cascadia Mono', Consolas, monospace" },
+    { id: "classic", name: "Classic", family: "'Times New Roman', serif" },
+    { id: "humanist", name: "Humanist", family: "'Trebuchet MS', sans-serif" },
+    { id: "wide", name: "Wide", family: "Verdana, sans-serif" },
+    { id: "narrow", name: "Narrow", family: "'Bahnschrift SemiCondensed', Bahnschrift, 'Arial Narrow', sans-serif" },
+    { id: "comic", name: "Comic", family: "'Comic Sans MS', cursive" },
+    { id: "handwritten", name: "Handwritten", family: "'Segoe Print', cursive" }
   ];
 
   var HOME_COLORS = [
@@ -121,6 +135,8 @@
   var MAX_BACKGROUND_SIDE = 2560;
   // The home button is 40 pixels wide. This stays sharp when zoomed in or on a dense screen.
   var HOME_PICTURE_SIDE = 128;
+  // prefs.rs has the same.
+  var CURSOR_SIDE = 32;
   // How solid Discord's surfaces stay over a background picture. They stack two deep.
   var WALL_BASE_ALPHA = 0.3;
   var WALL_SURFACE_ALPHA = 0.45;
@@ -160,6 +176,10 @@
       customColors: prefs.custom || null,
       throttle: prefs.throttle !== false,
       cursorId: prefs.cursor || "system",
+      cursorPicture: prefs.cursorPicture || "",
+      // Which part of the user's own pointer clicks.
+      cursorPoint: !prefs.cursorPicture || /^0,0;/.test(prefs.cursorPicture) ? "tip" : "centre",
+      fontId: prefs.font || "default",
       glass: prefs.glass === true,
       glassLook: prefs.glassLook || GLASS_DEFAULTS.slice(),
       wallSides: prefs.wallSides === true,
@@ -167,6 +187,7 @@
       homeLogo: prefs.homeLogo === true,
       homePicture: prefs.homePicture || "",
       dock: prefs.dock === true,
+      dockSide: prefs.dockSide || "right",
       hiddenWidgets: prefs.hiddenWidgets || [],
       blur: prefs.blur || 0,
       weatherPlace: prefs.weatherPlace || null,
@@ -184,7 +205,7 @@
     };
     // Full performance only covers the saved looks. They are read again once it is off.
     if (saved.performance) {
-      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, wallSides: false, cursorId: "system", homeId: "default", homeLogo: false, homePicture: "", throttle: true });
+      Object.assign(saved, { themeId: PERFORMANCE_THEME.id, glass: false, wallSides: false, cursorId: "system", fontId: "default", homeId: "default", homeLogo: false, homePicture: "", throttle: true });
     }
     return saved;
   }
@@ -1083,13 +1104,20 @@
     return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '") 16 16, crosshair';
   }
 
+  // The user's own pointer is saved as where it points and its picture, like `0,0;data:image/…`.
+  function ownCursorValue(saved) {
+    var split = saved.indexOf(";");
+    return 'url("' + saved.slice(split + 1) + '") ' + saved.slice(0, split).replace(",", " ") + ", auto";
+  }
+
   function applyCursor(cursor) {
     settings.cursorId = cursor.id;
     isCustomCursor = cursor.id !== "system";
     document.body.classList.toggle("nb-cursor-on", isCustomCursor);
     // The window's edges keep their resize arrows, and full-screen video the system's pointer.
     cursorStyle.textContent = isCustomCursor
-      ? "body.nb-cursor-on, body.nb-cursor-on :not([data-resize]) { cursor: " + cursorValue(cursor.shape) + " !important; }\n" +
+      ? "body.nb-cursor-on, body.nb-cursor-on :not([data-resize]) { cursor: " +
+        (cursor.id === "own" ? ownCursorValue(settings.cursorPicture) : cursorValue(cursor.shape)) + " !important; }\n" +
         "body.nb-cursor-on :fullscreen, body.nb-cursor-on :fullscreen * { cursor: auto !important; }"
       : "";
     markSelected(cursorPicker, ".nb-cur", cursor.id);
@@ -1121,17 +1149,178 @@
     });
   }
 
+  // The built-in pointers, and the user's own once there is one.
+  function cursors() {
+    return settings.cursorPicture ? CURSORS.concat({ id: "own", name: "Your own" }) : CURSORS;
+  }
+
+  var shownCursorPicture = null;
+
+  function syncCursorPicture() {
+    var hasPicture = !!settings.cursorPicture;
+    inMenu(".nb-cursor-choose").textContent = hasPicture ? "Change picture" : "Use your own picture";
+    inMenu(".nb-cursor-remove").hidden = !hasPicture;
+    inMenu(".nb-cursor-point").hidden = !hasPicture;
+    if (settings.cursorPicture === shownCursorPicture) return;
+    shownCursorPicture = settings.cursorPicture;
+    renderCursorPicker();
+    markSelected(cursorPicker, ".nb-cur", settings.cursorId);
+  }
+
+  function setCursorPicture(saved) {
+    settings.cursorPicture = saved;
+    applyCursor(findById(cursors(), saved ? "own" : settings.cursorId));
+    syncCursorPicture();
+    send("cursor-picture:" + saved);
+  }
+
+  // Cuts off the empty space around the picture, so its tip is where it clicks.
+  function encodeCursor(bitmap) {
+    var canvas = document.createElement("canvas");
+    var fit = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+    var width = canvas.width = Math.max(1, Math.round(bitmap.width * fit));
+    var height = canvas.height = Math.max(1, Math.round(bitmap.height * fit));
+    var context = canvas.getContext("2d", { willReadFrequently: true });
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    var pixels = context.getImageData(0, 0, width, height).data;
+    var left = width, top = height, right = -1, bottom = -1;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3] < 24) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = y;
+      }
+    }
+    if (right < 0) throw new Error("the picture is empty");
+    var cutWidth = right - left + 1;
+    var cutHeight = bottom - top + 1;
+    var scale = Math.min(1, CURSOR_SIDE / Math.max(cutWidth, cutHeight));
+    var small = document.createElement("canvas");
+    small.width = Math.max(1, Math.round(cutWidth * scale));
+    small.height = Math.max(1, Math.round(cutHeight * scale));
+    var smallContext = small.getContext("2d");
+    smallContext.imageSmoothingQuality = "high";
+    smallContext.drawImage(canvas, left, top, cutWidth, cutHeight, 0, 0, small.width, small.height);
+    var centre = Math.floor(small.width / 2) + "," + Math.floor(small.height / 2);
+    return encodeCanvas(small, 1).then(function (dataUrl) {
+      return (settings.cursorPoint === "centre" ? centre : "0,0") + ";" + dataUrl;
+    });
+  }
+
+  function useCursorFile(file) {
+    createImageBitmap(file).then(encodeCursor).then(function (saved) {
+      showStatus(".nb-cursor-status", "");
+      setCursorPicture(saved);
+    }).catch(function () {
+      showStatus(".nb-cursor-status", "Nebula cannot read that file as a picture.", true);
+    });
+  }
+
+  function setCursorPoint(id) {
+    settings.cursorPoint = id;
+    syncToggles();
+    var saved = settings.cursorPicture;
+    var dataUrl = saved.slice(saved.indexOf(";") + 1);
+    var image = new Image();
+    image.onload = function () {
+      // Another picture or point may have been chosen while this one loaded.
+      if (settings.cursorPicture !== saved || settings.cursorPoint !== id) return;
+      setCursorPicture((id === "centre" ? Math.floor(image.width / 2) + "," + Math.floor(image.height / 2) : "0,0") + ";" + dataUrl);
+    };
+    image.src = dataUrl;
+  }
+
   function renderCursorPicker() {
     cursorPicker.textContent = "";
-    CURSORS.forEach(function (cursor) {
+    cursors().forEach(function (cursor) {
       var button = createElement("button", "nb-cur");
       button.type = "button";
       button.setAttribute("role", "radio");
       button.dataset.id = cursor.id;
       button.title = cursor.name;
-      button.innerHTML = '<svg viewBox="0 0 32 32">' + cursor.shape + "</svg>";
+      if (cursor.shape) {
+        button.innerHTML = '<svg viewBox="0 0 32 32">' + cursor.shape + "</svg>";
+      } else {
+        var picture = createElement("img");
+        picture.alt = "";
+        picture.src = settings.cursorPicture.slice(settings.cursorPicture.indexOf(";") + 1);
+        button.appendChild(picture);
+      }
       button.appendChild(createElement("span", "", cursor.name));
       cursorPicker.appendChild(button);
+    });
+  }
+
+  // ---------------------------------------------------------------- font
+
+  var fontStyle = null;
+  var fontPicker = null;
+
+  // Starts the setting when it names a font of this PC, like `own:Papyrus`.
+  var OWN_FONT = "own:";
+  var ownFontPicker = null;
+  var installedFonts = [];
+
+  function fontById(id) {
+    if (id.indexOf(OWN_FONT) !== 0) return findById(FONTS, id);
+    // One that is missing, as on another PC, shows Discord's own font.
+    return { id: id, family: '"' + id.slice(OWN_FONT.length) + "\", var(--font-primary, 'Segoe UI'), sans-serif" };
+  }
+
+  window.__nebulaFonts = function (names) {
+    if (!ownFontPicker || names.join() === installedFonts.join()) return;
+    installedFonts = names;
+    renderOwnFonts();
+  };
+
+  function renderOwnFonts() {
+    var chosen = settings.fontId.indexOf(OWN_FONT) === 0 ? settings.fontId.slice(OWN_FONT.length) : "";
+    var names = installedFonts.slice();
+    if (chosen && names.indexOf(chosen) < 0) names.unshift(chosen);
+    ownFontPicker.textContent = "";
+    var prompt = createElement("option", "", "Choose a font from this PC");
+    prompt.value = "";
+    prompt.disabled = true;
+    ownFontPicker.appendChild(prompt);
+    names.forEach(function (name) { ownFontPicker.appendChild(createElement("option", "", name)); });
+    ownFontPicker.value = chosen;
+  }
+
+  // Discord names its fonts in many places, so this covers every element. Code stays monospaced.
+  function applyFont(font) {
+    settings.fontId = font.id;
+    fontStyle.textContent = font.family
+      ? "* { font-family: " + font.family + " !important; }\n" +
+        ':is(code, pre, [class*="codeLine"], .nb-cp-hex), :is(code, pre, [class*="codeLine"]) * { font-family: var(--font-code, Consolas, monospace) !important; }'
+      : "";
+    markSelected(fontPicker, ".nb-font", font.id);
+    var isOwn = font.id.indexOf(OWN_FONT) === 0;
+    ownFontPicker.classList.toggle("active", isOwn);
+    if (isOwn && ownFontPicker.value !== font.id.slice(OWN_FONT.length)) renderOwnFonts();
+    else if (!isOwn) ownFontPicker.value = "";
+  }
+
+  function renderFontPicker() {
+    fontPicker.textContent = "";
+    FONTS.forEach(function (font) {
+      var button = createElement("button", "nb-font nb-cur");
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.dataset.id = font.id;
+      var family = font.family || "var(--font-primary, 'Segoe UI', sans-serif)";
+      ["Aa", font.name].forEach(function (text) {
+        var label = createElement("span", "", text);
+        // Each choice shows its own font, whichever one is on.
+        label.style.setProperty("font-family", family, "important");
+        button.appendChild(label);
+      });
+      button.firstChild.className = "nb-font-sample";
+      button.firstChild.setAttribute("aria-hidden", "true");
+      fontPicker.appendChild(button);
     });
   }
 
@@ -1278,9 +1467,12 @@
     syncEdges();
   };
 
-  // Until then: the split client has the first one on its left, and the dock is always rightmost.
+  // Until then: the split client has the first one on its left, and the dock is beside them both.
   function ownEdges() {
-    return knownEdges || { left: !window.__nebulaIsSplit, right: !settings.dock };
+    return knownEdges || {
+      left: !window.__nebulaIsSplit && !(settings.dock && settings.dockSide === "left"),
+      right: !(settings.dock && settings.dockSide === "right")
+    };
   }
 
   // Zooming shrinks the page's own units but not the screen's.
@@ -1585,7 +1777,7 @@
     return encodeCanvas(canvas);
   }
 
-  function encodeCanvas(canvas) {
+  function encodeCanvas(canvas, quality) {
     return new Promise(function (resolve, reject) {
       canvas.toBlob(function (blob) {
         canvas.width = canvas.height = 0;
@@ -1594,7 +1786,7 @@
         reader.onload = function () { resolve(reader.result); };
         reader.onerror = reject;
         reader.readAsDataURL(blob);
-      }, "image/webp", 0.88);
+      }, "image/webp", quality || 0.88);
     });
   }
 
@@ -2311,7 +2503,7 @@
     { keys: ["Ctrl", "-"], name: "Zoom out" },
     { keys: ["Ctrl", "0"], name: "Reset zoom" },
     { keys: ["Alt", "Shift", "S"], name: "Open or close settings" },
-    { keys: ["Alt", "Shift", "D"], name: "Show or hide the right dock" },
+    { keys: ["Alt", "Shift", "D"], name: "Show or hide the dock" },
     { keys: ["Alt", "Shift", "T"], name: "Always on top" },
     { keys: ["Alt", "Shift", "L"], name: "Lock Nebula" }
   ];
@@ -2349,8 +2541,17 @@
         }),
         item('<div class="nb-glass-demo" aria-hidden="true"><p>Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula</p><span>Example button</span></div>' +
           '<button class="nb-glass-reset nb-gbtn" type="button">Reset glass</button>' +
-          hint("The example follows as you drag. Let go and everything made of liquid glass changes, the right dock too. This window always keeps some blur and tint, so you can read it."), "liquid glass default preview example"))) +
-      group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer")]) +
+          hint("The example follows as you drag. Let go and everything made of liquid glass changes, the dock too. This window always keeps some blur and tint, so you can read it."), "liquid glass default preview example"))) +
+      group("Font", [item('<div class="nb-m-cursors nb-m-fonts" role="radiogroup" aria-label="Font"></div>' +
+        hint("Changes the text in all of Discord and the dock's widgets. Code blocks stay monospaced."), "text typeface typography serif mono sans"),
+        item('<select class="nb-font-own nb-field" aria-label="Your own font"></select>' +
+          hint("Or any font installed on this PC."), "your own font custom installed typeface")]) +
+      group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer"),
+        item('<div class="nb-data-btns"><button class="nb-cursor-choose nb-gbtn" type="button">Use your own picture</button>' +
+          '<button class="nb-cursor-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
+          '<input class="nb-cursor-file" type="file" accept="image/*,.cur" aria-label="Cursor picture" hidden>' +
+          status("nb-cursor-status") + hint("Shown at up to 32 pixels, without the empty space around it. Pictures with a see-through background work best, and animated ones stay still."), "your own cursor custom image mouse pointer"),
+        '<div class="nb-cursor-point" hidden>' + segmentItem("cursorPoint", "Clicks with", [{ id: "tip", name: "Top left" }, { id: "centre", name: "Centre" }], "cursor mouse pointer hotspot") + "</div>"]) +
       group("Discord home button", [switchItem("nb-home-logo-toggle", "Nebula logo", "Shows Nebula's moon on the button that opens your direct messages. It takes the colour you pick below.", "discord home moon icon dms colour color"),
         item('<div class="nb-data-btns nb-home-btns"><i class="nb-home-preview" aria-hidden="true" hidden></i><button class="nb-home-choose nb-gbtn" type="button">Choose picture</button>' +
           '<button class="nb-home-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
@@ -2358,7 +2559,8 @@
           status("nb-home-status") + hint("Your own picture on that button, instead of a logo. The middle is cut out to fit, and animated pictures stay still."), "custom image picture icon logo dms direct messages"),
         item('<div class="nb-m-homes" role="radiogroup" aria-label="Discord home button"></div>', "colour color logo")]) },
     { id: "widgets", name: "Widgets", icon: ICONS.widgets, html:
-      group("Right dock", [switchItem("nb-dock-toggle", "Show the right dock", "A panel on the right side of the window. Drag its widgets to reorder them.", "sidebar")]) +
+      group("Dock", [switchItem("nb-dock-toggle", "Show the dock", "A panel along the side of the window. Drag its widgets to reorder them.", "sidebar right left"),
+        segmentItem("dockSide", "Side", [{ id: "left", name: "Left" }, { id: "right", name: "Right" }], "dock position sidebar")]) +
       group("Widgets", ['<div class="nb-m-widgets"></div>' + hint("With every widget off, the dock is an empty panel.")]) +
       group("Locations", [
         item('<div class="nb-m-places"></div>', "city place weather time zone"),
@@ -2369,7 +2571,7 @@
       group("Zoom", [item(
         '<div class="nb-blur-row"><input class="nb-blur nb-zoom" type="range" min="' + MIN_ZOOM + '" max="' + MAX_ZOOM + '" step="' + ZOOM_STEP + '" aria-label="Zoom">' +
         '<span class="nb-blur-value nb-zoom-value"></span><button class="nb-zoom-reset nb-gbtn" type="button" aria-label="Reset zoom">Reset</button></div>', "size scale text bigger smaller")]) +
-      group("Windows", [item('<button class="nb-new-window nb-gbtn" type="button">Open another window</button>' +
+      group("Windows", [item('<div class="nb-data-btns"><button class="nb-new-window nb-gbtn" type="button">Open another window</button></div>' +
         hint("Every window uses the same Discord login and settings. Starting Nebula again opens one too."), "new multiple second instance")]) +
       group("App lock", [item('<div class="nb-data-btns"><button class="nb-pin-set nb-gbtn" type="button">Set a PIN</button>' +
         '<button class="nb-pin-change nb-gbtn" type="button" hidden>Change PIN</button><button class="nb-pin-remove nb-gbtn" type="button" hidden>Turn off</button></div>' +
@@ -2382,7 +2584,7 @@
       ]) },
     { id: "power", name: "Performance", icon: ICONS.power, html:
       group("Full performance", [switchItem("nb-fast-toggle", "Make everything as fast as possible",
-        "Turns off themes, colours, your background picture, liquid glass, custom cursors, the right dock and animations, in Discord too. Turn it off and they all come back as they were.",
+        "Turns off themes, colours, your background picture, liquid glass, custom fonts and cursors, the dock and animations, in Discord too. Turn it off and they all come back as they were.",
         "speed fps lag light low end gpu cpu memory animations")]) +
       group("Power", [switchItem("nb-throttle-toggle", "Slow to 10 FPS when tabbed out", "Saves CPU and GPU while Nebula is in the background.", "battery fps throttle")]) },
     { id: "keys", name: "Shortcuts", icon: ICONS.keyboard, html:
@@ -2839,6 +3041,7 @@
     inMenu(".nb-wall-sides-toggle").checked = settings.wallSides;
     inMenu(".nb-home-logo-toggle").checked = settings.homeLogo;
     syncHomePicture();
+    syncCursorPicture();
     inMenu(".nb-throttle-toggle").checked = settings.throttle;
     inMenu(".nb-throttle-toggle").disabled = settings.performance;
     inMenu(".nb-fast-toggle").checked = settings.performance;
@@ -2874,10 +3077,12 @@
     reportProfile();
   }
 
-  var SEGMENT_MESSAGES = { clockHours: "clock-hours", tempUnit: "temp-unit" };
+  var SEGMENT_MESSAGES = { clockHours: "clock-hours", tempUnit: "temp-unit", dockSide: "dock-side" };
 
   function chooseSegment(button) {
     var setting = button.parentElement.dataset.setting;
+    // Saved with the picture.
+    if (setting === "cursorPoint") return setCursorPoint(button.dataset.id);
     settings[setting] = button.dataset.id;
     syncToggles();
     placeRows.forEach(function (row) { row.sync(); });
@@ -2900,6 +3105,12 @@
     },
     "nb-wall-choose": function () { inMenu(".nb-wall-file").click(); },
     "nb-home-choose": function () { inMenu(".nb-home-file").click(); },
+    "nb-cursor-choose": function () { inMenu(".nb-cursor-file").click(); },
+    "nb-cursor-remove": function () {
+      showStatus(".nb-cursor-status", "");
+      setCursorPicture("");
+      inMenu(".nb-cursor-choose").focus();
+    },
     "nb-home-remove": function () { setHomePicture(""); },
     "nb-wall-remove": function () { send("background-clear"); },
     "nb-opt": function (button) {
@@ -2928,8 +3139,12 @@
       showUpdateStatus({ state: "checking" });
       send("update:check");
     },
+    "nb-font": function (button) {
+      applyFont(findById(FONTS, button.dataset.id));
+      send("font:" + settings.fontId);
+    },
     "nb-cur": function (button) {
-      applyCursor(findById(CURSORS, button.dataset.id));
+      applyCursor(findById(cursors(), button.dataset.id));
       send("cursor:" + settings.cursorId);
     },
     "nb-home-sw": function (button) {
@@ -3204,10 +3419,13 @@
     accentPicker = createColorField("Accent");
     inMenu(".nb-pick-bg").prepend(backgroundPicker);
     inMenu(".nb-pick-accent").prepend(accentPicker);
-    cursorPicker = inMenu(".nb-m-cursors");
+    fontPicker = inMenu(".nb-m-fonts");
+    cursorPicker = inMenu(".nb-m-cursors:not(.nb-m-fonts)");
     homePicker = inMenu(".nb-m-homes");
     renderThemeList();
-    renderCursorPicker();
+    renderFontPicker();
+    ownFontPicker = inMenu(".nb-font-own");
+    renderOwnFonts();
     renderHomePicker();
     syncColorPickers();
     buildWidgetToggles();
@@ -3267,6 +3485,15 @@
       event.target.value = "";
       if (file) useBackgroundFile(file);
     });
+    ownFontPicker.addEventListener("change", function () {
+      applyFont(fontById(OWN_FONT + ownFontPicker.value));
+      send("font:" + settings.fontId);
+    });
+    inMenu(".nb-cursor-file").addEventListener("change", function (event) {
+      var file = event.target.files[0];
+      event.target.value = "";
+      if (file) useCursorFile(file);
+    });
     inMenu(".nb-home-file").addEventListener("change", function (event) {
       var file = event.target.files[0];
       event.target.value = "";
@@ -3296,6 +3523,7 @@
         clearThemeNotes();
         // The other client may have changed the accounts, which decides what Export asks.
         send(JSON.stringify({ op: "list" }));
+        send("font-list");
         syncInert();
         moveTabGlow(true);
         inMenu(".nb-win").focus({ preventScroll: true });
@@ -3986,7 +4214,8 @@
     markRoot();
     if (settings.performance !== wasFast) announceMotion();
     noteInput();
-    applyCursor(findById(CURSORS, settings.cursorId));
+    applyCursor(findById(cursors(), settings.cursorId));
+    applyFont(fontById(settings.fontId));
     applyHomeColor(settings.homeId);
     applyHomeLogo(settings.homeLogo);
     applyHomePicture(settings.homePicture);
@@ -4059,6 +4288,7 @@
     customThemeStyle = addStyle("nb-custom-css", currentTheme.id === "custom" ? themeRule(currentTheme) : "");
     nestedThemeStyle = addStyle("nb-nested-css", "");
     cursorStyle = addStyle("nb-cursor-css", "");
+    fontStyle = addStyle("nb-font-css", "");
     glassStyle = addStyle("nb-glass-css", "");
     homePictureStyle = addStyle("nb-home-css", "");
     applyGlassLook();
@@ -4073,7 +4303,8 @@
     buildAccounts(titlebar.querySelector(".nb-account"));
     buildMessenger(titlebar.querySelector(".nb-message"));
     wireCursorDrag();
-    applyCursor(findById(CURSORS, settings.cursorId));
+    applyCursor(findById(cursors(), settings.cursorId));
+    applyFont(fontById(settings.fontId));
     applyHomeColor(settings.homeId);
     applyHomeLogo(settings.homeLogo);
     applyHomePicture(settings.homePicture);

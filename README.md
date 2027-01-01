@@ -10,7 +10,7 @@ with [Vencord](https://github.com/Vendicated/Vencord) injected into the page.
    and click the download button, or open the [latest release](https://github.com/pq5a/nebula/releases/latest)
    directly.
 2. Download `Nebula.exe` from the release and save it to a folder of your choice.
-3. Run `Nebula.exe`. The first run opens setup, which goes through themes, looks, widgets, the window,
+3. Run `Nebula.exe`. The first run opens setup, which goes through themes, looks, fonts, widgets, the window,
    speed and mods, and shows the shortcuts. **Skip to install** leaves the rest as it is. Setup copies `Nebula.exe` to a folder you choose,
    can add desktop and Start menu shortcuts, and then opens the installed copy. Discord opens in
    its own window.
@@ -75,15 +75,15 @@ The hash must match the one listed for that release.
   (`%APPDATA%\Nebula\right-pane`), so it starts signed out and can be logged in to a
   second account. The **X** next to the right client's account button
   closes it again, and F12 can then reopen it. The split is not saved, so the next launch starts with one client.
-- Right dock (off by default): turn on **Right dock** under **Widgets** in the settings menu to
-  show a panel along the right edge of the window. It has six glass-style cards that lean
+- Dock (off by default): turn on **Show the dock** under **Widgets** in the settings menu to
+  show a panel along the edge of the window. **Side** puts it on the left or the right, which is the default. It has six glass-style cards that lean
   toward the pointer: the time and date, the current temperature and conditions,
   the signed-in Discord user (with a button that copies the user ID), a user lookup, and two
   cards that are off until you switch them on, **Notes** and **Timer**. Each card can be switched
   on or off under **Widgets**; with all of them off the dock is an empty panel. The cards shrink with the window, so all six fit without scrolling. The Discord panes share the rest of the
   window. Cards can be dragged into any order, which is
   remembered. Weather comes from [Open-Meteo](https://open-meteo.com), refreshed every 30
-  minutes and only while the dock is open. Unless you pick a city under **Locations**, the
+  minutes and only while the dock is open. The card keeps the location hidden each time the dock opens, until you click it. Unless you pick a city under **Locations**, the
   approximate location comes from [ipapi.co](https://ipapi.co), looked up from your IP address. The user lookup takes a
   user ID and asks Discord, through the signed-in client, for that account's name, username and
   picture. The join date is read from the ID itself. **Download picture** saves the picture from
@@ -112,14 +112,14 @@ The hash must match the one listed for that release.
   The measured upload speed is kept in the browser profile and is not sent anywhere.
 - **Liquid glass** (Appearance tab of the settings, off by default): frosted,
   see-through panels in the current theme's colours. The title bar, settings and
-  accounts menus and the right dock get a blurred body, a light top edge and larger
+  accounts menus and the dock get a blurred body, a light top edge and larger
   corners. The server list, the channel or message list, your user panel, the message bar and the member list become rounded
   panels with a gap around each. Profile panels and Discord's menus and submenus turn to glass too. Discord's main surfaces become slightly translucent over a slowly moving
   colour layer. Turning it off restores the solid look. Four sliders under the switch set its blur,
   opacity, colour and shine, and **Reset glass** puts them back. An example button under them follows as you drag.
-  Every glass surface, the right dock too, changes once you let go. The settings and update windows always keep some blur and tint, so they stay readable. The choices are
+  Every glass surface, the dock too, changes once you let go. The settings and update windows always keep some blur and tint, so they stay readable. The choices are
   saved to `%APPDATA%\Nebula\user-data.txt`.
-- The theme also reaches the right dock, signed in or not: the page sends the theme's
+- The theme also reaches the dock, signed in or not: the page sends the theme's
   colours and the glass choice to Nebula on every change, and the dock follows them. Its
   background is the same colour as Discord's chat area.
 - Button hover/press transitions are disabled in the injected stylesheet.
@@ -169,7 +169,14 @@ The hash must match the one listed for that release.
     to try it. **Match my picture** takes both colours from your background picture.
   - **Cursor:** System (Windows' own pointer, the default), or one of four custom
     pointers: Cross, Dot, Ring or Corners. The custom pointers are white with
-    a dark outline. Windows draws them, so they move exactly with the mouse. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
+    a dark outline. **Use your own picture** makes a pointer from a picture or a `.cur` file: the empty space around it is cut off,
+    it is shrunk to at most 32 pixels, and **Clicks with** sets whether its top left corner or its centre clicks. Animated ones stay still.
+    Windows draws them all, so they move exactly with the mouse. The choice is saved to `%APPDATA%\Nebula\user-data.txt`.
+  - **Font** (Appearance tab): the font for all text in Discord, in Nebula's own bars and menus there, and in the dock's widgets.
+    Default keeps the usual fonts. The others are Sans, Serif, Mono, Classic, Humanist, Wide, Narrow, Comic and Handwritten, which all come
+    with Windows, so nothing is downloaded. The list under them has every other font installed on this PC. If a chosen font is
+    missing, as after an import on another PC, Discord's own is shown. Code blocks stay monospaced. To fill the list, Nebula hands the
+    names of your fonts to Discord's page when the settings are opened.
   - **Discord home button:** the Discord logo, or one of ten colours (blue, red, green, purple,
     orange, pink, teal, yellow, white or black) for the home button in the server list. **Nebula logo**
     (off by default) shows Nebula's moon there instead, in the colour you picked. **Choose picture** puts your own
@@ -179,8 +186,8 @@ The hash must match the one listed for that release.
     **Start with Windows** (adds Nebula to your sign-in apps through the registry's `Run` key),
     and **Unread badge** (the unread count on the taskbar button, shown as `9+` above nine).
   - **Full performance** (Performance tab, off by default): makes Discord and Nebula as light as
-    possible. It leaves out themes, the background picture, liquid glass, custom cursors, the home button
-    colour, the right dock and animations, and tells Discord that you prefer reduced motion. Nothing saved is
+    possible. It leaves out themes, the background picture, liquid glass, custom fonts and cursors, the home button
+    colour, the dock and animations, and tells Discord that you prefer reduced motion. Nothing saved is
     changed, so turning it off brings everything back. Vencord's own themes and plugins stay on.
   - **Power** (Performance tab): "Slow to 10 FPS when tabbed out", on by default. While the Nebula
     window is not the one in front, script and CSS animations run 10 times a second instead
@@ -237,7 +244,7 @@ The hash must match the one listed for that release.
 | Ctrl+= and Ctrl+- | Zoom in and out |
 | Ctrl+0 | Reset zoom |
 | Alt+Shift+S | Open or close settings |
-| Alt+Shift+D | Show or hide the right dock |
+| Alt+Shift+D | Show or hide the dock |
 | Alt+Shift+T | Always on top |
 | Alt+Shift+L | Lock Nebula |
 
@@ -277,13 +284,14 @@ The build does not download anything.
 - `src/backup.rs`, `src/dialogs.rs` — export and import, and the Windows file dialogs.
 - `src/background.rs` — the background picture and its blur.
 - `src/lookup.rs` — checks user lookups and downloads profile pictures.
+- `src/fonts.rs` — lists the fonts installed on this PC.
 - `src/foreground.rs` — notices when Nebula is tabbed out.
 - `src/updater.rs` — release check, verified download and replacement.
 - `src/setup.rs`, `src/setup.html` — first-run setup, installs and shortcuts.
 - `src/wipe.rs` — the command that removes Nebula and its data.
 - `src/chrome.js`, `src/chrome.css` — title bar, menus, cursor, theming and background throttle (injected).
 - `src/streams.js` — how streams start, and telling Nebula while one runs (injected).
-- `src/dock.rs`, `src/dock.html`, `src/weather.rs` — right dock and its weather lookup.
+- `src/dock.rs`, `src/dock.html`, `src/weather.rs` — the dock and its weather lookup.
 - `src/badge.rs` — the unread count on the taskbar button.
 - `src/tray.rs` — Nebula's icon beside the clock, and what the taskbar tells the window.
 - `src/window_state.rs` — remembers the window's place and size.

@@ -28,7 +28,7 @@
     cursor: default;
   }
 
-  /* The background picture, continued into the right dock. */
+  /* The background picture, continued into the dock. */
   #wall {
     position: fixed;
     inset: 0;
@@ -285,6 +285,15 @@
     corners: '<path d="M5 12V5h7M20 5h7v7M27 20v7h-7M12 27H5v-7"/>'
   };
   var shape = !config.isStill && CURSOR_SHAPES[config.cursor];
+  var ownCursor = !config.isStill && config.cursor === "own" && config.cursorPicture;
+  if (ownCursor) {
+    // Where it points and its picture, like `0,0;data:image/…`.
+    var split = ownCursor.indexOf(";");
+    var ownStyle = document.createElement("style");
+    ownStyle.textContent = "body, body :not(.edge) { cursor: url(\"" + ownCursor.slice(split + 1) + "\") " +
+      ownCursor.slice(0, split).replace(",", " ") + ", auto !important; }";
+    document.head.appendChild(ownStyle);
+  }
   if (shape) {
     var cursorStyle = document.createElement("style");
     cursorStyle.textContent = "body, body :not(.edge) { cursor: url(\"data:image/svg+xml," + encodeURIComponent(

@@ -191,6 +191,7 @@ pub fn page_config(data_dir: &Path, mode: Mode, has_background: bool) -> Value {
         "bg": background,
         "accent": accent,
         "cursor": prefs::cursor(data_dir),
+        "cursorPicture": prefs::cursor_picture(data_dir),
         "isStill": prefs::performance(data_dir),
         "hasBackground": has_background,
         "blur": crate::background::blur(data_dir),

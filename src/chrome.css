@@ -1488,6 +1488,48 @@ html.nb-has-wall #nb-titlebar {
   font-size: 10.5px;
 }
 
+#nb-menu .nb-m-fonts {
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+}
+
+#nb-menu .nb-font {
+  font-size: 11.5px;
+}
+
+#nb-menu .nb-font-sample {
+  font-size: 21px;
+  line-height: 1.25;
+}
+
+#nb-menu select.nb-font-own {
+  appearance: auto;
+  display: block;
+  width: calc(100% - 28px);
+  margin: 0 14px 8px;
+  color: var(--nb-text);
+  color-scheme: dark;
+  font-size: 13px;
+}
+
+#nb-menu select.nb-font-own.active {
+  border-color: var(--nb-accent);
+}
+
+#nb-menu .nb-font-own option {
+  background: var(--nb-panel);
+  color: var(--nb-text);
+}
+
+#nb-menu .nb-cursor-point[hidden] {
+  display: none;
+}
+
+#nb-menu .nb-cur img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
 #nb-menu .nb-cur svg {
   width: 22px;
   height: 22px;

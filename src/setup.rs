@@ -117,6 +117,8 @@ pub struct Choices {
     /// A picture as a data URL, or empty to remove the saved one.
     pub background: Option<String>,
     pub home_picture: Option<String>,
+    /// The user's own pointer as it is saved, or empty to remove it.
+    pub cursor_picture: Option<String>,
     pub desktop_shortcut: bool,
     pub start_menu: bool,
     pub dir: PathBuf,
@@ -154,7 +156,13 @@ const SWITCHES: [(&str, &str, bool); 9] = [
 /// Reads the settings with more than two values. One the page left out keeps what is saved.
 fn parse_values(v: &Value) -> Result<Vec<(&'static str, String)>, String> {
     type Check = fn(&str) -> Option<String>;
-    let checks: [(&str, &'static str, Check); 7] = [
+    let checks: [(&str, &'static str, Check); 9] = [
+        ("font", prefs::FONT_KEY, |t| {
+            prefs::is_font(t).then(|| t.to_owned())
+        }),
+        ("dockSide", dock::SIDE_KEY, |t| {
+            dock::Side::parse(t).map(|side| side.id().to_owned())
+        }),
         ("cursor", "cursor", |t| {
             prefs::known_cursor(t).map(str::to_owned)
         }),
@@ -256,6 +264,7 @@ pub fn parse_choices(
         places: parse_places(&v)?,
         background: parse_picture(&v, "background", background::is_image)?,
         home_picture: parse_picture(&v, "homePicture", prefs::is_home_picture)?,
+        cursor_picture: parse_picture(&v, "cursorPicture", prefs::is_cursor_picture)?,
         desktop_shortcut: flag("desktopShortcut", true),
         start_menu: flag("startMenu", true),
         dir,
@@ -641,6 +650,10 @@ fn save_settings(choices: &Choices, data_dir: &Path) -> Result<(), String> {
     if let Some(picture) = &choices.home_picture {
         prefs::save_home_picture(data_dir, picture).map_err(err)?;
     }
+    // Saved before the chosen cursor, as it also switches to the picture.
+    if let Some(picture) = &choices.cursor_picture {
+        prefs::save_cursor_picture(data_dir, picture).map_err(err)?;
+    }
     themes::save_theme(data_dir, &choices.theme).map_err(err)?;
     for (key, value) in &choices.values {
         userdata::set(data_dir, key, value).map_err(err)?;
@@ -765,7 +778,8 @@ mod tests {
         let c = parse_choices(
             r##"{"theme":"rose","glass":true,"wallSides":true,"homeLogo":true,"dock":true,
             "performance":false,"throttle":false,"onTop":true,"closeToTray":true,"badge":false,
-            "cursor":"ring","home":"teal","clockHours":"24","tempUnit":"f","zoom":"120",
+            "cursor":"ring","cursorPicture":"0,0;data:image/webp;base64,UklGRg==",
+            "font":"own:Papyrus","dockSide":"left","home":"teal","clockHours":"24","tempUnit":"f","zoom":"120",
             "blur":"12","glassLook":"10,80,150,0","hiddenWidgets":"lookup,timer",
             "weatherPlace":{"name":"Leeds","region":"England","country":"UK","latitude":53.8,"longitude":-1.5,"timezone":"Europe/London"},
             "clockPlace":null,"vencord":false,
@@ -787,6 +801,12 @@ mod tests {
             ("closeToTray", json!(true)),
             ("badge", json!(false)),
             ("cursor", json!("ring")),
+            (
+                "cursorPicture",
+                json!("0,0;data:image/webp;base64,UklGRg=="),
+            ),
+            ("font", json!("own:Papyrus")),
+            ("dockSide", json!("left")),
             ("home", json!("teal")),
             ("clockHours", json!("24")),
             ("tempUnit", json!("f")),
@@ -807,10 +827,17 @@ mod tests {
         save_settings(&again, &dir).unwrap();
         assert!(background::exists(&dir) && prefs::vencord(&dir));
         assert_eq!(prefs::cursor(&dir), "ring");
-        let text = r#"{"theme":"nebula","background":"","homePicture":""}"#;
+        assert_eq!(prefs::font(&dir), "own:Papyrus");
+        assert!(prefs::cursor_picture(&dir).is_some());
+        let text = r#"{"theme":"nebula","cursor":"own"}"#;
+        save_settings(&parse_choices(text, theme).unwrap(), &dir).unwrap();
+        assert_eq!(prefs::cursor(&dir), "own");
+        let text = r#"{"theme":"nebula","background":"","homePicture":"","cursorPicture":""}"#;
         save_settings(&parse_choices(text, theme).unwrap(), &dir).unwrap();
         assert!(!background::exists(&dir));
         assert_eq!(userdata::get(&dir, prefs::HOME_PICTURE_KEY), None);
+        assert_eq!(prefs::cursor_picture(&dir), None);
+        assert_eq!(prefs::cursor(&dir), "system");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -818,6 +845,9 @@ mod tests {
     fn unknown_values_are_rejected() {
         for extra in [
             r#""cursor":"../evil""#,
+            r#""cursorPicture":"0,0;nonsense""#,
+            r#""font":"own:a;b""#,
+            r#""dockSide":"top""#,
             r##""home":"#ff0000""##,
             r#""zoom":"900""#,
             r#""glassLook":"1,2""#,

@@ -21,7 +21,7 @@ use crate::{
     backup::{self, Backup},
     badge, dialogs,
     dock::{self, Dock},
-    flavor, foreground, instance,
+    flavor, fonts, foreground, instance,
     links::{self, Sender as PageSender},
     lock,
     lookup::{self, Avatar},
@@ -501,7 +501,7 @@ impl App {
         }
 
         let mut context = WebContext::new(Some(data_dir.clone()));
-        let bounds = pane::rects(&window, dock_on, 1).remove(0);
+        let bounds = pane::rects(&window, dock_on.then(|| dock::side(&data_dir)), 1).remove(0);
         let scripts = scripts
             .map(|scripts| scripts.join())
             .transpose()
@@ -887,18 +887,20 @@ impl App {
             return;
         }
         if let Some(view) = self.fullscreen_pane.and_then(|pane| self.panes.get(pane)) {
-            if let Some(bounds) = pane::rects(&self.window, false, 1).pop() {
+            if let Some(bounds) = pane::rects(&self.window, None, 1).pop() {
                 let _ = view.set_bounds(bounds);
             }
             self.send_edges();
             return;
         }
-        let bounds = pane::rects(&self.window, self.dock.is_some(), self.panes.len());
+        let bounds = pane::rects(&self.window, self.dock_side(), self.panes.len());
         for (view, bounds) in self.panes.iter().zip(bounds) {
             let _ = view.set_bounds(bounds);
         }
         if let Some(dock) = &self.dock {
-            let _ = dock.view.set_bounds(pane::dock_rect(&self.window));
+            let _ = dock
+                .view
+                .set_bounds(pane::dock_rect(&self.window, dock.side));
         }
         if let Some(cover) = &self.cover {
             let _ = cover.view.set_bounds(self.pane_bounds(0, 1));
@@ -907,12 +909,17 @@ impl App {
         self.send_spans();
     }
 
+    /// The side the dock is on while it is open.
+    fn dock_side(&self) -> Option<dock::Side> {
+        self.dock.as_ref().map(|dock| dock.side)
+    }
+
     /// Which of the pane's sides can be dragged to resize the window.
     fn edges(&self, pane: usize) -> Value {
         let (left, right) = if self.fullscreen_pane == Some(pane) {
             (true, true)
         } else {
-            pane::window_edges(pane, self.panes.len(), self.dock.is_some())
+            pane::window_edges(pane, self.panes.len(), self.dock_side())
         };
         json!({ "left": left, "right": right, "fullscreen": self.covers_screen() })
     }
@@ -922,7 +929,7 @@ impl App {
             self.call_page(pane, "__nebulaEdges", &self.edges(pane).to_string());
         }
         if let Some(cover) = &self.cover {
-            let (left, right) = pane::window_edges(0, 1, self.dock.is_some());
+            let (left, right) = pane::window_edges(0, 1, self.dock_side());
             let edges = json!({ "left": left, "right": right, "fullscreen": self.covers_screen() });
             cover.call("__nebulaEdges", &edges.to_string());
         }
@@ -950,12 +957,12 @@ impl App {
             let x = f64::from(bounds.position.to_physical::<i32>(dock_scale).x);
             json!({ "x": x / scale, "width": width / scale }).to_string()
         };
-        let bounds = pane::rects(&self.window, self.dock.is_some(), self.panes.len());
+        let bounds = pane::rects(&self.window, self.dock_side(), self.panes.len());
         for (pane, bounds) in bounds.iter().enumerate() {
             self.call_page(pane, "__nebulaSpan", &span(bounds, pane_scale));
         }
         if let Some(dock) = &self.dock {
-            let bounds = pane::dock_rect(&self.window);
+            let bounds = pane::dock_rect(&self.window, dock.side);
             dock.call("__nebulaSpan", &span(&bounds, dock_scale));
         }
         if let Some(cover) = &self.cover {
@@ -1071,7 +1078,7 @@ impl App {
 
     /// Where pane number `pane` goes when there are `count` of them.
     fn pane_bounds(&self, pane: usize, count: usize) -> Rect {
-        pane::rects(&self.window, self.dock.is_some(), count)
+        pane::rects(&self.window, self.dock_side(), count)
             .into_iter()
             .nth(pane)
             .unwrap_or_default()
@@ -1496,10 +1503,34 @@ impl App {
                 if let Some(id) = prefs::known_cursor(id) {
                     report("the cursor", userdata::set(data_dir, "cursor", id));
                     if let Some(dock) = &self.dock {
-                        dock.call("__nebulaSetCursor", &js_string(id));
+                        dock.send_cursor(data_dir);
                     }
                     self.sync_other_panes(pane);
                 }
+            }
+            PageMessage::CursorPicture(picture) => {
+                report(
+                    "the cursor picture",
+                    prefs::save_cursor_picture(data_dir, picture),
+                );
+                if let Some(dock) = &self.dock {
+                    dock.send_cursor(data_dir);
+                }
+                self.sync_other_panes(pane);
+            }
+            PageMessage::FontList => {
+                self.call_page(
+                    pane,
+                    "__nebulaFonts",
+                    &json!(fonts::installed()).to_string(),
+                );
+            }
+            PageMessage::Font(id) => {
+                report("the font", userdata::set(data_dir, prefs::FONT_KEY, id));
+                if let Some(dock) = &self.dock {
+                    dock.call("__nebulaSetFont", &js_string(id));
+                }
+                self.sync_other_panes(pane);
             }
             PageMessage::HomeLogo(is_on) => {
                 report(
@@ -1522,6 +1553,14 @@ impl App {
                 }
             }
             PageMessage::Dock(is_on) => self.set_dock(pane, is_on),
+            PageMessage::DockSide(side) => {
+                report(
+                    "the dock's side",
+                    userdata::set(data_dir, dock::SIDE_KEY, side.id()),
+                );
+                self.move_dock(side);
+                self.sync_other_panes(pane);
+            }
             PageMessage::HiddenWidgets(list) => {
                 if let Some(hidden) = dock::parse_hidden(list) {
                     report("the widgets", dock::save_hidden(data_dir, &hidden));
@@ -2074,9 +2113,11 @@ impl App {
             (false, true) => self.close_dock(),
             _ => {}
         }
+        self.move_dock(dock::side(&self.data_dir));
         if let Some(dock) = &self.dock {
-            let cursor = js_string(prefs::cursor(&self.data_dir));
-            dock.call("__nebulaSetCursor", &cursor);
+            dock.send_cursor(&self.data_dir);
+            let font = js_string(&prefs::font(&self.data_dir));
+            dock.call("__nebulaSetFont", &font);
             let hidden = json!(dock::hidden(&self.data_dir));
             dock.call("__nebulaSetHidden", &hidden.to_string());
             let clock = dock::clock_json(&self.data_dir);
@@ -2204,6 +2245,14 @@ impl App {
             }
         }
         self.sync_weather();
+        self.layout();
+    }
+
+    fn move_dock(&mut self, side: dock::Side) {
+        let Some(dock) = self.dock.as_mut().filter(|dock| dock.side != side) else {
+            return;
+        };
+        dock.set_side(side);
         self.layout();
     }
 

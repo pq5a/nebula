@@ -12,6 +12,7 @@ mod badge;
 mod dialogs;
 mod dock;
 mod flavor;
+mod fonts;
 mod foreground;
 #[cfg(target_os = "windows")]
 mod frame;

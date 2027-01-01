@@ -14,6 +14,7 @@ pub const CLOCK_HOURS_KEY: &str = "clock-hours";
 pub const TEMP_UNIT_KEY: &str = "temp-unit";
 pub const PERFORMANCE_KEY: &str = "performance";
 pub const GLASS_LOOK_KEY: &str = "glass-look";
+pub const FONT_KEY: &str = "font";
 
 /// Percent.
 const DEFAULT_ZOOM: u32 = 100;
@@ -25,7 +26,34 @@ const MAX_GLASS_LOOK: [u32; 4] = [60, 100, 200, 200];
 const CLOCK_HOURS: [&str; 3] = ["auto", "12", "24"];
 const TEMP_UNITS: [&str; 2] = ["c", "f"];
 
-const CURSORS: [&str; 5] = ["system", "cross", "dot", "ring", "corners"];
+/// "own" is the user's own picture, which is saved apart.
+const CURSORS: [&str; 6] = ["system", "cross", "dot", "ring", "corners", OWN_CURSOR];
+const OWN_CURSOR: &str = "own";
+
+/// The user's own pointer: where it points, in pixels from the top left, and the small data URL
+/// the page made, like `0,0;data:image/webp;base64,AA==`.
+pub const CURSOR_PICTURE_KEY: &str = "cursor-picture";
+const MAX_CURSOR_PICTURE_BYTES: usize = 32 * 1024;
+/// Pixels. `CURSOR_SIDE` in chrome.js and setup.html has the same.
+const CURSOR_SIDE: u32 = 32;
+
+/// Starts the setting when it names one of this PC's fonts, like `own:Papyrus`.
+const OWN_FONT_PREFIX: &str = "own:";
+const MAX_FONT_NAME_CHARS: usize = 64;
+
+/// "default" leaves Discord's own fonts. `FONTS` in chrome.js has the same, and so does dock.html.
+const FONTS: [&str; 10] = [
+    "default",
+    "sans",
+    "serif",
+    "mono",
+    "classic",
+    "humanist",
+    "wide",
+    "narrow",
+    "comic",
+    "handwritten",
+];
 
 /// The user's own picture for the home button, as the small data URL the page made.
 pub const HOME_PICTURE_KEY: &str = "home-picture";
@@ -44,6 +72,41 @@ fn find_known(known: &[&'static str], text: &str) -> Option<&'static str> {
 
 pub fn known_cursor(id: &str) -> Option<&'static str> {
     find_known(&CURSORS, id)
+}
+
+pub fn known_font(id: &str) -> Option<&'static str> {
+    find_known(&FONTS, id)
+}
+
+/// Whether this can name a font inside a page's styles.
+pub fn is_font_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.trim() == name
+        && name.chars().count() <= MAX_FONT_NAME_CHARS
+        // Names with an @ are the sideways versions of other fonts.
+        && !name.starts_with('@')
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\\' | '<' | '>' | '{' | '}' | ';'))
+}
+
+/// Whether this is one of Nebula's fonts, or one the user picked from this PC.
+pub fn is_font(value: &str) -> bool {
+    known_font(value).is_some()
+        || value
+            .strip_prefix(OWN_FONT_PREFIX)
+            .is_some_and(is_font_name)
+}
+
+pub fn is_cursor_picture(value: &str) -> bool {
+    let Some((point, picture)) = value.split_once(';') else {
+        return false;
+    };
+    let is_inside = |text: &str| matches!(text.parse::<u32>(), Ok(n) if n < CURSOR_SIDE && n.to_string() == text);
+    point
+        .split_once(',')
+        .is_some_and(|(x, y)| is_inside(x) && is_inside(y))
+        && background::is_image_within(picture, MAX_CURSOR_PICTURE_BYTES)
 }
 
 pub fn known_home_color(id: &str) -> Option<&'static str> {
@@ -118,7 +181,30 @@ pub fn badge(data_dir: &Path) -> bool {
 pub fn cursor(data_dir: &Path) -> &'static str {
     userdata::get(data_dir, "cursor")
         .and_then(|id| known_cursor(&id))
+        .filter(|id| *id != OWN_CURSOR || cursor_picture(data_dir).is_some())
         .unwrap_or(CURSORS[0])
+}
+
+pub fn cursor_picture(data_dir: &Path) -> Option<String> {
+    userdata::get(data_dir, CURSOR_PICTURE_KEY).filter(|picture| is_cursor_picture(picture))
+}
+
+/// Saves the user's own pointer and switches to it. An empty `picture` removes it.
+pub fn save_cursor_picture(data_dir: &Path, picture: &str) -> io::Result<()> {
+    if !picture.is_empty() {
+        userdata::set(data_dir, CURSOR_PICTURE_KEY, picture)?;
+        return userdata::set(data_dir, "cursor", OWN_CURSOR);
+    }
+    if userdata::get(data_dir, "cursor").is_some_and(|id| id == OWN_CURSOR) {
+        userdata::set(data_dir, "cursor", CURSORS[0])?;
+    }
+    userdata::remove(data_dir, CURSOR_PICTURE_KEY)
+}
+
+pub fn font(data_dir: &Path) -> String {
+    userdata::get(data_dir, FONT_KEY)
+        .filter(|value| is_font(value))
+        .unwrap_or_else(|| FONTS[0].to_owned())
 }
 
 /// Whether the home button shows Nebula's logo instead of Discord's.
@@ -206,6 +292,8 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "performance": performance(data_dir),
         "throttle": throttle(data_dir),
         "cursor": cursor(data_dir),
+        "cursorPicture": cursor_picture(data_dir),
+        "font": font(data_dir),
         "glass": glass(data_dir),
         "glassLook": glass_look(data_dir),
         "wallSides": wall_sides(data_dir),
@@ -213,6 +301,7 @@ pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
         "homeLogo": home_logo(data_dir),
         "homePicture": home_picture(data_dir),
         "dock": dock_on,
+        "dockSide": dock::side(data_dir).id(),
         "hiddenWidgets": dock::hidden(data_dir),
         "blur": background::blur(data_dir),
         "weatherPlace": places::saved(data_dir, places::WEATHER_KEY).map(|place| place.to_json()),
@@ -256,6 +345,9 @@ mod tests {
             ("badge", json!(true)),
             ("clockHours", json!("auto")),
             ("tempUnit", json!("c")),
+            ("font", json!("default")),
+            ("cursorPicture", json!(null)),
+            ("dockSide", json!("right")),
             ("glassLook", json!([24, 50, 100, 100])),
         ] {
             assert_eq!(settings[key], value, "{key}");
@@ -300,6 +392,7 @@ mod tests {
             ("theme", "rose"),
             ("glass", "on"),
             ("cursor", "ring"),
+            (FONT_KEY, "serif"),
             ("home-color", "teal"),
             ("home-logo", "on"),
             (HOME_PICTURE_KEY, "data:image/webp;base64,UklGRg=="),
@@ -344,6 +437,98 @@ mod tests {
     }
 
     #[test]
+    fn an_own_cursor_is_checked_saved_and_removed() {
+        let dir = std::env::temp_dir().join(format!("nebula-prefs-cursor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        userdata::set(&dir, "cursor", "own").unwrap();
+        assert_eq!(cursor(&dir), "system");
+        let picture = "3,31;data:image/webp;base64,UklGRg==";
+        save_cursor_picture(&dir, picture).unwrap();
+        assert_eq!(cursor(&dir), "own");
+        assert_eq!(cursor_picture(&dir).as_deref(), Some(picture));
+        save_cursor_picture(&dir, "").unwrap();
+        assert_eq!((cursor(&dir), cursor_picture(&dir)), ("system", None));
+
+        // Removing a picture that is not in use leaves the pointer that is.
+        save_cursor_picture(&dir, picture).unwrap();
+        userdata::set(&dir, "cursor", "ring").unwrap();
+        save_cursor_picture(&dir, "").unwrap();
+        assert_eq!(cursor(&dir), "ring");
+
+        for text in [
+            "data:image/webp;base64,UklGRg==",
+            "32,0;data:image/webp;base64,UklGRg==",
+            "-1,0;data:image/webp;base64,UklGRg==",
+            "+1,0;data:image/webp;base64,UklGRg==",
+            "0;data:image/webp;base64,UklGRg==",
+            "0,0;https://example.com/a.png",
+            "0,0;",
+            "",
+        ] {
+            assert!(!is_cursor_picture(text), "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn any_font_of_this_pc_can_be_named() {
+        for name in [
+            "own:Papyrus",
+            "own:Segoe UI Semibold",
+            "own:O'Reilly Sans",
+            "own:游ゴシック",
+            "serif",
+        ] {
+            assert!(is_font(name), "{name}");
+        }
+        let long = format!("own:{}", "a".repeat(MAX_FONT_NAME_CHARS + 1));
+        for name in [
+            "own:",
+            "own: Papyrus",
+            "own:@Batang",
+            "own:a\"; } body { display: none",
+            "own:a\\",
+            "own:</style>",
+            "Papyrus",
+            &long,
+        ] {
+            assert!(!is_font(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_known_fonts_are_accepted() {
+        assert_eq!(known_font("serif"), Some("serif"));
+        assert_eq!(known_font("mono\n"), Some("mono"));
+        assert_eq!(known_font("Comic Sans MS"), None);
+        assert_eq!(known_font("serif;} body{display:none"), None);
+
+        let script = include_str!("chrome.js");
+        let list = script.split("var FONTS = [").nth(1).unwrap();
+        let list = list.split("\n  ];").next().unwrap();
+        let in_page: Vec<&str> = list
+            .split("{ id: \"")
+            .skip(1)
+            .map(|entry| entry.split('"').next().unwrap())
+            .collect();
+        assert_eq!(in_page, FONTS);
+
+        // The files may differ in how their lines end.
+        let setup = include_str!("setup.html").replace('\r', "");
+        let list = list.replace('\r', "");
+        assert!(setup.contains(&format!("var FONTS = [{list}\n  ];")));
+
+        // The widgets use the same fonts as Discord.
+        let dock = include_str!("dock.html");
+        for entry in list.split("{ id: \"").skip(2) {
+            let id = entry.split('"').next().unwrap();
+            let family = entry.split("family: \"").nth(1).unwrap();
+            let family = family.split('"').next().unwrap();
+            assert!(dock.contains(&format!("{id}: \"{family}\"")), "{id}");
+        }
+    }
+
+    #[test]
     fn only_known_home_colours_are_accepted() {
         assert_eq!(known_home_color("blue"), Some("blue"));
         assert_eq!(known_home_color("default\n"), Some("default"));
@@ -362,11 +547,13 @@ mod tests {
             (BADGE_KEY, "nope"),
             (CLOCK_HOURS_KEY, "13"),
             (TEMP_UNIT_KEY, "K"),
+            (FONT_KEY, "papyrus"),
         ] {
             userdata::set(&dir, key, value).unwrap();
         }
         assert_eq!(zoom(&dir), 100);
         assert!(!on_top(&dir) && !close_to_tray(&dir) && badge(&dir));
+        assert_eq!(font(&dir), "default");
         assert_eq!(units_json(&dir), json!({ "hours": "auto", "temp": "c" }));
         for (text, percent) in [("50", 50), ("200", 200), ("49", 100), ("201", 100)] {
             userdata::set(&dir, ZOOM_KEY, text).unwrap();

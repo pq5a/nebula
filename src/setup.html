@@ -532,6 +532,10 @@
     cursor: pointer;
   }
 
+  .pick[hidden] {
+    display: none;
+  }
+
   .pick:hover {
     background: var(--hover);
   }
@@ -564,6 +568,15 @@
     height: 32px;
     border-radius: 8px;
     object-fit: cover;
+  }
+
+  .cursor-pic {
+    border-radius: 0;
+    object-fit: contain;
+  }
+
+  .own-picture[hidden] {
+    display: none;
   }
 
   .own-picture {
@@ -902,10 +915,14 @@
 
   .p-dock b {
     display: block;
-    font-family: var(--display);
+    font-family: var(--p-font, var(--display));
     font-size: 17px;
     font-weight: 600;
     line-height: 1.15;
+  }
+
+  .preview.dock-left .p-dock {
+    order: -1;
   }
 
   .preview.wall .p-chat {
@@ -1121,7 +1138,7 @@
     <p class="note">To make your own from two colours, or use a theme code from a friend, open Themes in Nebula's settings.</p>
     </div>
 
-    <div class="page" data-name="Look" data-title="Make it yours" data-lead="Glass, pictures, cursor and home button.">
+    <div class="page" data-name="Look" data-title="Make it yours" data-lead="Glass, pictures, font, cursor and home button.">
     <p class="paused" hidden>Full performance is on, so these stay paused until you turn it off.</p>
     <label class="check"><input type="checkbox" id="glass"><div><div class="t">Liquid glass</div><div class="d">Frosted, see-through panels in your theme colours.</div></div></label>
     <div class="panel" id="glassPanel" hidden>
@@ -1135,8 +1152,18 @@
       <label class="row-check"><input type="checkbox" id="wallSides"> Also show it behind the sidebars</label></div>
       <p class="note" id="backgroundNote" role="status"></p>
     </div>
+    <div class="section-title">Font</div>
+    <div class="picks" id="font" role="radiogroup" aria-label="Font"></div>
+    <select class="custom-dir" id="ownFont" aria-label="Your own font"><option value="">Or choose a font from this PC</option></select>
+    <p class="note">For all text in Discord and the dock's widgets. Code stays monospaced.</p>
     <div class="section-title">Cursor</div>
     <div class="picks" id="cursor" role="radiogroup" aria-label="Cursor"></div>
+    <div class="panel">
+      <div class="row own-picture"><span>Or your own picture</span><div class="picks"><img class="home-pic cursor-pic" id="cursorPicturePreview" alt="" hidden><button class="small-btn" type="button" id="cursorPictureChoose">Choose picture</button><button class="small-btn" type="button" id="cursorPictureRemove" hidden>Remove</button></div></div>
+      <input type="file" id="cursorPictureFile" accept="image/*,.cur" aria-label="Or your own picture" hidden>
+      <div class="row own-picture" id="cursorPointRow" hidden><span>Clicks with</span><div class="picks" id="cursorPoint" role="radiogroup" aria-label="Clicks with"></div></div>
+      <p class="note" id="cursorPictureNote" role="status"></p>
+    </div>
     <div class="section-title">Discord home button</div>
     <label class="check"><input type="checkbox" id="homeLogo"><div><div class="t">Nebula logo</div><div class="d">Shows Nebula's moon on the button that opens your direct messages.</div></div></label>
     <div class="panel">
@@ -1147,10 +1174,11 @@
     </div>
     </div>
 
-    <div class="page" data-name="Widgets" data-title="Add widgets" data-lead="A dock on the right side of the window.">
+    <div class="page" data-name="Widgets" data-title="Add widgets" data-lead="A dock along the side of the window.">
     <p class="paused" hidden>Full performance is on, so these stay paused until you turn it off.</p>
-    <label class="check"><input type="checkbox" id="dock"><div><div class="t">Show the right dock</div><div class="d">Drag its widgets to reorder them. Appears once setup is finished.</div></div></label>
+    <label class="check"><input type="checkbox" id="dock"><div><div class="t">Show the dock</div><div class="d">Drag its widgets to reorder them. Appears once setup is finished.</div></div></label>
     <div id="dockOptions">
+    <div class="panel"><div class="row"><span>Side</span><div class="picks" id="dockSide" role="radiogroup" aria-label="Side"></div></div></div>
     <div class="section-title">Widgets</div>
     <div class="two" id="widgets"></div>
     <div class="section-title">Clock and weather</div>
@@ -1176,7 +1204,7 @@
 
     <div class="page" data-name="Speed" data-title="Speed and mods" data-lead="Trade looks for speed, and choose whether to use Vencord.">
     <div class="section-title">Performance</div>
-    <label class="check"><input type="checkbox" id="performance"><div><div class="t">Full performance</div><div class="d">As fast as possible: pauses themes, pictures, glass, cursors, the dock and animations. Your choices are kept.</div></div></label>
+    <label class="check"><input type="checkbox" id="performance"><div><div class="t">Full performance</div><div class="d">As fast as possible: pauses themes, pictures, glass, fonts, cursors, the dock and animations. Your choices are kept.</div></div></label>
     <label class="check"><input type="checkbox" id="throttle"><div><div class="t">Low power when tabbed out</div><div class="d">Slows rendering while Nebula is in the background.</div></div></label>
     <div class="section-title">Mods</div>
     <label class="check"><input type="checkbox" id="vencord"><div><div class="t">Vencord mods</div><div class="d">Client mods and plugins. Turn off for stock Discord.</div></div></label>
@@ -1272,13 +1300,25 @@
     glass: false, wallSides: false, homeLogo: false, dock: false, startup: false, closeToTray: false,
     onTop: false, badge: true, performance: false, throttle: true, vencord: true
   };
-  // CURSORS and HOME_COLORS in chrome.js have the same.
+  // CURSORS, FONTS and HOME_COLORS in chrome.js have the same.
   var CURSORS = [
     { id: "system", name: "System", shape: '<path d="M9 4v18l4.6-4.4 3 6.4 2.6-1.2-3-6.3H22z" fill="currentColor" stroke-width="1"/>' },
     { id: "cross", name: "Cross", shape: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>' },
     { id: "dot", name: "Dot", shape: '<circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/>' },
     { id: "ring", name: "Ring", shape: '<circle cx="16" cy="16" r="9"/>' },
     { id: "corners", name: "Corners", shape: '<path d="M5 12V5h7M20 5h7v7M27 20v7h-7M12 27H5v-7"/>' }
+  ];
+  var FONTS = [
+    { id: "default", name: "Default" },
+    { id: "sans", name: "Sans", family: "'Segoe UI Variable Text', 'Segoe UI', sans-serif" },
+    { id: "serif", name: "Serif", family: "Georgia, serif" },
+    { id: "mono", name: "Mono", family: "'Cascadia Mono', Consolas, monospace" },
+    { id: "classic", name: "Classic", family: "'Times New Roman', serif" },
+    { id: "humanist", name: "Humanist", family: "'Trebuchet MS', sans-serif" },
+    { id: "wide", name: "Wide", family: "Verdana, sans-serif" },
+    { id: "narrow", name: "Narrow", family: "'Bahnschrift SemiCondensed', Bahnschrift, 'Arial Narrow', sans-serif" },
+    { id: "comic", name: "Comic", family: "'Comic Sans MS', cursive" },
+    { id: "handwritten", name: "Handwritten", family: "'Segoe Print', cursive" }
   ];
   var HOME_COLORS = [
     { id: "default", name: "Discord's own", color: "#5865f2" },
@@ -1295,6 +1335,10 @@
   ];
   var CLOCK_HOURS = [{ id: "auto", name: "Auto" }, { id: "12", name: "12-hour" }, { id: "24", name: "24-hour" }];
   var TEMP_UNITS = [{ id: "c", name: "°C" }, { id: "f", name: "°F" }];
+  var DOCK_SIDES = [{ id: "right", name: "Right" }, { id: "left", name: "Left" }];
+  var CURSOR_POINTS = [{ id: "tip", name: "Top left" }, { id: "centre", name: "Centre" }];
+  // Starts the font setting when it names a font of this PC, like `own:Papyrus`.
+  var OWN_FONT = "own:";
   var WIDGETS = [
     { id: "time", name: "Time and date" },
     { id: "weather", name: "Weather" },
@@ -1307,6 +1351,7 @@
   var GLASS_DEFAULTS = [24, 50, 100, 100];
   var MAX_BACKGROUND_SIDE = 2560;
   var HOME_PICTURE_SIDE = 128;
+  var CURSOR_SIDE = 32;
   var PLACE_SEARCH_DELAY_MS = 350;
   var HOLD_MS = 2000;
 
@@ -1508,6 +1553,7 @@
       input.checked = known ? option.id === saved[id] : index === 0;
       label.appendChild(input);
       label.appendChild(document.createTextNode(option.name));
+      if (option.family) label.style.fontFamily = option.family;
       byId(id).appendChild(label);
     });
   }
@@ -1516,7 +1562,42 @@
     return byId(id).querySelector("input:checked").value;
   }
 
-  buildPicks("cursor", CURSORS);
+  // The user's own pointer is saved as where it points and its picture, like `0,0;data:image/…`.
+  var savedCursor = saved.cursorPicture || "";
+  saved.cursorPoint = !savedCursor || /^0,0;/.test(savedCursor) ? "tip" : "centre";
+  buildPicks("cursor", CURSORS.concat({ id: "own", name: "Your own" }));
+  buildPicks("cursorPoint", CURSOR_POINTS);
+  buildPicks("dockSide", DOCK_SIDES);
+  buildPicks("font", FONTS);
+
+  // A font of this PC is chosen from a list, which then stands in for the buttons.
+  var ownFont = byId("ownFont");
+  (function () {
+    var chosen = (saved.font || "").indexOf(OWN_FONT) === 0 ? saved.font.slice(OWN_FONT.length) : "";
+    var names = (config.fonts || []).slice();
+    if (chosen && names.indexOf(chosen) < 0) names.unshift(chosen);
+    names.forEach(function (name) {
+      ownFont.appendChild(document.createElement("option")).textContent = name;
+    });
+    ownFont.value = chosen;
+
+    function syncButtons() {
+      var wanted = ownFont.value ? null : byId("font").querySelector("input:checked") || byId("font").querySelector("input");
+      byId("font").querySelectorAll("input").forEach(function (input) { input.checked = input === wanted; });
+    }
+    ownFont.addEventListener("input", syncButtons);
+    byId("font").addEventListener("input", function () { ownFont.value = ""; });
+    syncButtons();
+  })();
+
+  function chosenFont() {
+    return ownFont.value ? OWN_FONT + ownFont.value : picked("font");
+  }
+
+  function fontFamily() {
+    return ownFont.value ? '"' + ownFont.value + "\", 'Segoe UI', sans-serif" : find(FONTS, picked("font")).family || "";
+  }
+
   buildPicks("home", HOME_COLORS);
   buildPicks("clockHours", CLOCK_HOURS);
   buildPicks("tempUnit", TEMP_UNITS);
@@ -1573,6 +1654,7 @@
   var CHAT = '<svg viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>';
   var wall = { isPresent: false, picture: "" };
   var homeImage = "";
+  var cursorImage = "";
   var isPreviewReady = false;
 
   function isOn(id) {
@@ -1641,7 +1723,15 @@
     home.style.backgroundImage = picture ? 'url("' + picture + '")' : "";
     home.innerHTML = picture ? "" : !isPlain && isOn("homeLogo") ? MOON : CHAT;
 
-    byId("pCursor").innerHTML = find(CURSORS, isPlain ? "system" : picked("cursor")).shape;
+    var family = isPlain ? "" : fontFamily();
+    preview.style.fontFamily = family;
+    if (family) preview.style.setProperty("--p-font", family);
+    else preview.style.removeProperty("--p-font");
+    preview.classList.toggle("dock-left", picked("dockSide") === "left");
+
+    var cursor = isPlain ? "system" : picked("cursor");
+    byId("pCursor").innerHTML = cursor === "own"
+      ? '<image href="' + cursorImage + '" width="32" height="32"/>' : find(CURSORS, cursor).shape;
     byId("pCursor").style.color = "#fff";
     byId("pDock").hidden = isPlain || !isOn("dock");
     drawDock();
@@ -1655,7 +1745,7 @@
 
   // ------------------------------------------------------------ pictures
 
-  function encodeCanvas(canvas) {
+  function encodeCanvas(canvas, quality) {
     return new Promise(function (resolve, reject) {
       canvas.toBlob(function (blob) {
         if (!blob) return reject(new Error("the picture could not be encoded"));
@@ -1663,8 +1753,42 @@
         reader.onload = function () { resolve(reader.result); };
         reader.onerror = reject;
         reader.readAsDataURL(blob);
-      }, "image/webp", 0.88);
+      }, "image/webp", quality || 0.88);
     });
+  }
+
+  // Cuts off the empty space around the picture, so its tip is where it clicks.
+  function encodeCursor(bitmap) {
+    var canvas = document.createElement("canvas");
+    var fit = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+    var width = canvas.width = Math.max(1, Math.round(bitmap.width * fit));
+    var height = canvas.height = Math.max(1, Math.round(bitmap.height * fit));
+    var context = canvas.getContext("2d", { willReadFrequently: true });
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    var pixels = context.getImageData(0, 0, width, height).data;
+    var left = width, top = height, right = -1, bottom = -1;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3] < 24) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = y;
+      }
+    }
+    if (right < 0) throw new Error("the picture is empty");
+    var cutWidth = right - left + 1;
+    var cutHeight = bottom - top + 1;
+    var scale = Math.min(1, CURSOR_SIDE / Math.max(cutWidth, cutHeight));
+    var small = document.createElement("canvas");
+    small.width = Math.max(1, Math.round(cutWidth * scale));
+    small.height = Math.max(1, Math.round(cutHeight * scale));
+    var smallContext = small.getContext("2d");
+    smallContext.imageSmoothingQuality = "high";
+    smallContext.drawImage(canvas, left, top, cutWidth, cutHeight, 0, 0, small.width, small.height);
+    return encodeCanvas(small, 1);
   }
 
   // Shrinks the picture. A square one keeps the middle.
@@ -1715,7 +1839,7 @@
       if (!file) return;
       note("Loading…");
       createImageBitmap(file).then(function (bitmap) {
-        return encodePicture(bitmap, options.maxSide, options.isSquare);
+        return options.encode ? options.encode(bitmap) : encodePicture(bitmap, options.maxSide, options.isSquare);
       }).then(function (dataUrl) {
         picture.choice = dataUrl;
         isPresent = true;
@@ -1746,6 +1870,29 @@
       drawPreview();
     }
   });
+
+  var ownCursorPick = byId("cursor").querySelector('input[value="own"]');
+  var cursorPicture = createPicture("cursorPicture", {
+    isPresent: !!savedCursor, preview: savedCursor.slice(savedCursor.indexOf(";") + 1), encode: encodeCursor,
+    hint: "Up to 32 pixels. Pictures with a see-through background work best.",
+    onChange: function (isPresent, picture) {
+      var isNew = isPresent && cursorPicture;
+      cursorImage = picture || "";
+      ownCursorPick.parentElement.hidden = !isPresent;
+      byId("cursorPointRow").hidden = !isPresent;
+      if (isNew) ownCursorPick.checked = true;
+      if (!isPresent && ownCursorPick.checked) byId("cursor").querySelector("input").checked = true;
+      drawPreview();
+    }
+  });
+
+  // The picture with where it points, as it is saved.
+  function chosenCursorPicture() {
+    if (!cursorImage) return "";
+    var image = byId("cursorPicturePreview");
+    return (picked("cursorPoint") === "centre"
+      ? Math.floor(image.naturalWidth / 2) + "," + Math.floor(image.naturalHeight / 2) : "0,0") + ";" + cursorImage;
+  }
 
   // ------------------------------------------------------------ places
 
@@ -1855,7 +2002,10 @@
       startMenu: byId("startMenu").checked,
       location: byId("loc").value,
       customDir: byId("customDir").value,
+      font: chosenFont(),
       cursor: picked("cursor"),
+      cursorPicture: chosenCursorPicture(),
+      dockSide: picked("dockSide"),
       home: picked("home"),
       clockHours: picked("clockHours"),
       tempUnit: picked("tempUnit"),

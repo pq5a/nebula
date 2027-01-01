@@ -29,11 +29,13 @@ type Settings = BTreeMap<String, String>;
 
 /// Every setting that belongs in a backup. `setup-done` and `window` are about this PC, so they
 /// stay out.
-const KEYS: [&str; 26] = [
+const KEYS: [&str; 29] = [
     "theme",
     "custom-theme",
     "throttle",
     "cursor",
+    prefs::CURSOR_PICTURE_KEY,
+    prefs::FONT_KEY,
     "glass",
     prefs::GLASS_LOOK_KEY,
     "wall-sides",
@@ -41,6 +43,7 @@ const KEYS: [&str; 26] = [
     "home-logo",
     prefs::HOME_PICTURE_KEY,
     "dock",
+    dock::SIDE_KEY,
     "dock-order",
     dock::HIDDEN_KEY,
     background::BLUR_KEY,
@@ -93,8 +96,11 @@ fn is_valid(key: &str, value: &str) -> bool {
         prefs::CLOCK_HOURS_KEY => prefs::known_clock_hours(value).is_some(),
         prefs::TEMP_UNIT_KEY => prefs::known_temp_unit(value).is_some(),
         "cursor" => prefs::known_cursor(value).is_some(),
+        prefs::CURSOR_PICTURE_KEY => prefs::is_cursor_picture(value),
+        prefs::FONT_KEY => prefs::is_font(value),
         prefs::HOME_PICTURE_KEY => prefs::is_home_picture(value),
         "home-color" => prefs::known_home_color(value).is_some(),
+        dock::SIDE_KEY => dock::Side::parse(value).is_some(),
         "dock-order" => dock::parse_order(value).is_some(),
         dock::HIDDEN_KEY => dock::parse_hidden(value).is_some(),
         dock::NOTES_KEY => dock::parse_notes(value).is_some(),
@@ -385,6 +391,13 @@ mod tests {
                 dock::TIMER_KEY,
                 r#"{"mode":"set","total":1000}"#.to_owned(),
                 r#"{"mode":"set","total":1}"#,
+            ),
+            (dock::SIDE_KEY, "left".into(), "top"),
+            (prefs::FONT_KEY, "own:Papyrus".into(), "Papyrus"),
+            (
+                prefs::CURSOR_PICTURE_KEY,
+                "0,0;data:image/webp;base64,AA==".into(),
+                "0,0;nonsense",
             ),
             (prefs::ZOOM_KEY, "50".into(), "49"),
             (prefs::GLASS_LOOK_KEY, "0,100,200,0".into(), "0,101,200,0"),

@@ -1,4 +1,4 @@
-//! Weather for the right dock. Nothing is fetched while the dock is closed.
+//! Weather for the dock. Nothing is fetched while the dock is closed.
 
 use std::{
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -39,7 +39,7 @@ fn condition(code: u64) -> (&'static str, &'static str) {
 }
 
 /// The dock's weather card as JSON, from an Open-Meteo reply.
-pub fn weather_json(city: &str, is_chosen: bool, forecast: &Value) -> Option<String> {
+pub fn weather_json(city: &str, forecast: &Value) -> Option<String> {
     let current = forecast.get("current")?;
     let temperature = current.get("temperature_2m")?.as_f64()?;
     let code = current.get("weather_code")?.as_u64()?;
@@ -47,7 +47,6 @@ pub fn weather_json(city: &str, is_chosen: bool, forecast: &Value) -> Option<Str
     Some(
         json!({
             "city": city,
-            "chosen": is_chosen,
             "temp": temperature.round() as i64,
             // Unrounded, as converting the rounded figure can be a degree off.
             "celsius": temperature,
@@ -104,8 +103,7 @@ fn fetch(place: Option<&Place>, located: &mut Option<Location>) -> Result<String
         .query("current", "temperature_2m,weather_code")
         .query("temperature_unit", "celsius");
     let forecast = get_json(request, "forecast")?;
-    weather_json(&city, place.is_some(), &forecast)
-        .ok_or_else(|| "forecast had no current weather".to_string())
+    weather_json(&city, &forecast).ok_or_else(|| "forecast had no current weather".to_string())
 }
 
 enum Command {
@@ -217,13 +215,13 @@ mod tests {
     #[test]
     fn weather_is_read_from_forecast() {
         let forecast = json!({ "current": { "temperature_2m": 7.6, "weather_code": 61 } });
-        let text = weather_json("Leeds", true, &forecast).unwrap();
+        let text = weather_json("Leeds", &forecast).unwrap();
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["city"], "Leeds");
         assert_eq!(value["temp"], 8);
         assert_eq!(value["celsius"], 7.6);
         assert_eq!(value["condition"], "Rain");
-        assert_eq!(weather_json("", false, &json!({})), None);
+        assert_eq!(weather_json("", &json!({})), None);
     }
 
     #[test]

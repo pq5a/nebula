@@ -13,7 +13,9 @@ use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::{
     app::AppEvent,
-    background, badge, dock, flavor,
+    background, badge,
+    dock::{self, Side},
+    flavor, fonts,
     links::{self, NewWindow, Sender},
     prefs, setup, vencord, vencord_data,
 };
@@ -84,9 +86,10 @@ pub fn offline_page(background: RGBA, is_split: bool, edges: &Value) -> String {
     html_with_startup(OFFLINE_HTML, &format!("window.__nebulaOffline = {config};"))
 }
 
-fn pane_rects(width: u32, height: u32, count: usize) -> Vec<Rect> {
+/// Splits the `width` pixels that start at `left`.
+fn pane_rects(left: u32, width: u32, height: u32, count: usize) -> Vec<Rect> {
     let rect = |x: u32, pane_width: u32| Rect {
-        position: PhysicalPosition::new(x as i32, 0).into(),
+        position: PhysicalPosition::new((left + x) as i32, 0).into(),
         size: PhysicalSize::new(pane_width, height).into(),
     };
     if count < 2 {
@@ -105,25 +108,42 @@ fn dock_width(window: &Window) -> u32 {
     width.min(window.inner_size().width)
 }
 
-pub fn dock_rect(window: &Window) -> Rect {
+pub fn dock_rect(window: &Window, side: Side) -> Rect {
     let size = window.inner_size();
     let width = dock_width(window);
+    let x = match side {
+        Side::Left => 0,
+        Side::Right => size.width - width,
+    };
     Rect {
-        position: PhysicalPosition::new((size.width - width) as i32, 0).into(),
+        position: PhysicalPosition::new(x as i32, 0).into(),
         size: PhysicalSize::new(width, size.height).into(),
     }
 }
 
 /// Where each of `count` panes goes, leaving room for the dock if it is open.
-pub fn rects(window: &Window, has_dock: bool, count: usize) -> Vec<Rect> {
+pub fn rects(window: &Window, dock: Option<Side>, count: usize) -> Vec<Rect> {
     let size = window.inner_size();
-    let reserved = if has_dock { dock_width(window) } else { 0 };
-    pane_rects(size.width.saturating_sub(reserved), size.height, count)
+    let reserved = dock.map_or(0, |_| dock_width(window));
+    let left = if dock == Some(Side::Left) {
+        reserved
+    } else {
+        0
+    };
+    pane_rects(
+        left,
+        size.width.saturating_sub(reserved),
+        size.height,
+        count,
+    )
 }
 
 /// Whether pane number `pane` of `count` reaches the left and the right edge of the window.
-pub fn window_edges(pane: usize, count: usize, has_dock: bool) -> (bool, bool) {
-    (pane == 0, pane + 1 == count && !has_dock)
+pub fn window_edges(pane: usize, count: usize, dock: Option<Side>) -> (bool, bool) {
+    (
+        pane == 0 && dock != Some(Side::Left),
+        pane + 1 == count && dock != Some(Side::Right),
+    )
 }
 
 /// Puts `script` at the top of a built-in page. WebView2 runs initialization scripts only
@@ -290,6 +310,7 @@ pub fn build_setup(
         "prefs": prefs::page_settings(data_dir, dock::saved(data_dir)),
         "hasBackground": background::exists(data_dir),
         "vencord": prefs::vencord(data_dir),
+        "fonts": fonts::installed(),
     });
     let builder = WebViewBuilder::with_web_context(context)
         .with_html(html_with_startup(
@@ -351,20 +372,33 @@ mod tests {
 
     #[test]
     fn only_outer_panes_reach_the_window_edges() {
-        assert_eq!(window_edges(0, 1, false), (true, true));
-        assert_eq!(window_edges(0, 1, true), (true, false));
-        assert_eq!(window_edges(0, 2, false), (true, false));
-        assert_eq!(window_edges(1, 2, false), (false, true));
-        assert_eq!(window_edges(1, 2, true), (false, false));
+        let (left, right) = (Some(Side::Left), Some(Side::Right));
+        assert_eq!(window_edges(0, 1, None), (true, true));
+        assert_eq!(window_edges(0, 1, right), (true, false));
+        assert_eq!(window_edges(0, 1, left), (false, true));
+        assert_eq!(window_edges(0, 2, None), (true, false));
+        assert_eq!(window_edges(1, 2, None), (false, true));
+        assert_eq!(window_edges(1, 2, right), (false, false));
+        assert_eq!(window_edges(0, 2, left), (false, false));
+        assert_eq!(window_edges(1, 2, left), (false, true));
+    }
+
+    #[test]
+    fn panes_start_after_a_dock_on_the_left() {
+        assert_eq!(span(&pane_rects(320, 960, 800, 1)[0]), (320, 960));
+        let two = pane_rects(320, 960, 800, 2);
+        assert_eq!(span(&two[0]).0, 320);
+        let (x, width) = span(&two[1]);
+        assert_eq!(x as u32 + width, 1280);
     }
 
     #[test]
     fn split_panes_share_the_window_with_a_gap() {
-        let one = pane_rects(1281, 800, 1);
+        let one = pane_rects(0, 1281, 800, 1);
         assert_eq!(one.len(), 1);
         assert_eq!(span(&one[0]), (0, 1281));
 
-        let two = pane_rects(1281, 800, 2);
+        let two = pane_rects(0, 1281, 800, 2);
         assert_eq!(two.len(), 2);
         let (left_x, left_width) = span(&two[0]);
         let (right_x, right_width) = span(&two[1]);
@@ -377,12 +411,12 @@ mod tests {
     #[test]
     fn a_window_narrower_than_the_gap_does_not_underflow() {
         for width in 0..=SPLIT_GAP + 1 {
-            let two = pane_rects(width, 0, 2);
+            let two = pane_rects(0, width, 0, 2);
             assert_eq!(
                 span(&two[0]).1 + span(&two[1]).1,
                 width.saturating_sub(SPLIT_GAP)
             );
         }
-        assert_eq!(pane_rects(800, 600, 0).len(), 1);
+        assert_eq!(pane_rects(0, 800, 600, 0).len(), 1);
     }
 }

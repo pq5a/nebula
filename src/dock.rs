@@ -1,4 +1,4 @@
-//! The right dock: its saved state, card order and web view.
+//! The dock: its saved state, card order and web view.
 
 use std::{fs, io, path::Path};
 
@@ -22,6 +22,7 @@ const CARDS: [&str; 6] = ["time", "weather", "discord", "lookup", "notes", "time
 /// Cards that stay off until the user switches them on.
 const OPT_IN: [&str; 2] = ["notes", "timer"];
 pub const HIDDEN_KEY: &str = "dock-hidden";
+pub const SIDE_KEY: &str = "dock-side";
 pub const WEATHER_CARD: &str = "weather";
 const MAX_NAME_CHARS: usize = 200;
 pub const NOTES_KEY: &str = "dock-notes";
@@ -207,9 +208,40 @@ pub fn clean_profile(text: &str) -> Option<String> {
     Some(value.to_string())
 }
 
+/// The edge of the window the dock is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            _ => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
+pub fn side(data_dir: &Path) -> Side {
+    userdata::get(data_dir, SIDE_KEY)
+        .and_then(|text| Side::parse(&text))
+        .unwrap_or(Side::Right)
+}
+
 pub struct Dock {
     // Declared first so the view is dropped before the context it uses.
     pub view: WebView,
+    pub side: Side,
     _context: WebContext,
 }
 
@@ -234,9 +266,13 @@ impl Dock {
     ) -> wry::Result<Self> {
         // The same profile and arguments as Discord's pane, so both share one browser.
         let mut context = WebContext::new(Some(data_dir.to_path_buf()));
+        let side = side(data_dir);
         let startup = format!(
-            "window.__nebulaCursor = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaHidden = {};\nwindow.__nebulaClockPlace = {};\nwindow.__nebulaIsLocked = {is_locked};\nwindow.__nebulaFirstPalette = {};",
+            "window.__nebulaCursor = {};\nwindow.__nebulaCursorPicture = {};\nwindow.__nebulaSide = {};\nwindow.__nebulaFont = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaHidden = {};\nwindow.__nebulaClockPlace = {};\nwindow.__nebulaIsLocked = {is_locked};\nwindow.__nebulaFirstPalette = {};",
             Value::from(prefs::cursor(data_dir)),
+            Value::from(prefs::cursor_picture(data_dir)),
+            Value::from(side.id()),
+            Value::from(prefs::font(data_dir)),
             Value::from(saved_order(data_dir)),
             Value::from(hidden(data_dir)),
             clock_json(data_dir),
@@ -245,7 +281,7 @@ impl Dock {
         let save_dir = data_dir.to_path_buf();
         let builder = WebViewBuilder::with_web_context(&mut context)
             .with_html(pane::html_with_startup(HTML, &startup))
-            .with_bounds(pane::dock_rect(window))
+            .with_bounds(pane::dock_rect(window, side))
             .with_background_color(background)
             .with_devtools(flavor::HAS_DEVTOOLS)
             // Typing belongs to Discord, so opening the dock must not take the keyboard.
@@ -291,8 +327,21 @@ impl Dock {
         let view = pane::with_browser_args(builder).build_as_child(window)?;
         Ok(Self {
             view,
+            side,
             _context: context,
         })
+    }
+
+    pub fn send_cursor(&self, data_dir: &Path) {
+        let id = Value::from(prefs::cursor(data_dir));
+        let picture = Value::from(prefs::cursor_picture(data_dir));
+        self.call("__nebulaSetCursor", &format!("{id}, {picture}"));
+    }
+
+    /// The caller lays the window out again, which moves the view.
+    pub fn set_side(&mut self, side: Side) {
+        self.side = side;
+        self.call("__nebulaSetSide", &Value::from(side.id()).to_string());
     }
 
     /// Shows the notes and timer another window saved.

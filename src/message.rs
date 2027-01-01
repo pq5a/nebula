@@ -2,7 +2,7 @@
 
 use tao::window::ResizeDirection;
 
-use crate::{accounts, links::Sender, lock, prefs};
+use crate::{accounts, dock, links::Sender, lock, prefs};
 
 #[derive(Debug, PartialEq)]
 pub enum WindowCommand {
@@ -55,11 +55,18 @@ pub enum PageMessage<'a> {
     TempUnit(&'static str),
     UpdateCheck,
     Cursor(&'a str),
+    /// One of Nebula's fonts, or `own:` and the name of one on this PC.
+    Font(&'a str),
+    /// Asks for the names of the fonts on this PC.
+    FontList,
+    /// The user's own pointer, as it is saved. Empty removes it.
+    CursorPicture(&'a str),
     HomeColor(&'a str),
     HomeLogo(bool),
     /// The user's own picture for the home button. Empty goes back to the logo.
     HomePicture(&'a str),
     Dock(bool),
+    DockSide(dock::Side),
     /// The dock cards that are switched off, like `time,weather`.
     HiddenWidgets(&'a str),
     BackgroundGet,
@@ -136,6 +143,7 @@ impl<'a> PageMessage<'a> {
             "update:no" => Self::UpdateAnswer(false),
             "background-get" => Self::BackgroundGet,
             "background-clear" => Self::BackgroundClear,
+            "font-list" => Self::FontList,
             "import" => Self::Import,
             "import-cancel" => Self::ImportCancel,
             "lock" => Self::Lock,
@@ -172,12 +180,17 @@ impl<'a> PageMessage<'a> {
                     "clock-hours" => Self::ClockHours(prefs::known_clock_hours(value)?),
                     "temp-unit" => Self::TempUnit(prefs::known_temp_unit(value)?),
                     "cursor" => Self::Cursor(value),
+                    "cursor-picture" if value.is_empty() || prefs::is_cursor_picture(value) => {
+                        Self::CursorPicture(value)
+                    }
+                    "font" if prefs::is_font(value) => Self::Font(value),
                     "home" => Self::HomeColor(value),
                     "home-logo" => Self::HomeLogo(switch(value)?),
                     "home-picture" if value.is_empty() || prefs::is_home_picture(value) => {
                         Self::HomePicture(value)
                     }
                     "dock" => Self::Dock(switch(value)?),
+                    "dock-side" => Self::DockSide(dock::Side::parse(value)?),
                     "hidden-widgets" => Self::HiddenWidgets(value),
                     "background-set" => Self::BackgroundSet(value),
                     "background-blur" => Self::BackgroundBlur(value),
@@ -343,6 +356,10 @@ mod tests {
             ("fullscreen:toggle", PageMessage::ToggleFullscreen),
             ("clock-hours:24", PageMessage::ClockHours("24")),
             ("temp-unit:f", PageMessage::TempUnit("f")),
+            ("font:mono", PageMessage::Font("mono")),
+            ("font:own:Papyrus", PageMessage::Font("own:Papyrus")),
+            ("font-list", PageMessage::FontList),
+            ("dock-side:left", PageMessage::DockSide(dock::Side::Left)),
             ("update:check", PageMessage::UpdateCheck),
         ] {
             assert_eq!(PageMessage::parse(text), Some(message), "{text}");
@@ -355,6 +372,9 @@ mod tests {
             "on-top:yes",
             "clock-hours:13",
             "temp-unit:k",
+            "font:papyrus",
+            "font:own:",
+            "dock-side:top",
             "fullscreen:",
         ] {
             assert_eq!(PageMessage::parse(text), None, "{text}");
@@ -371,6 +391,20 @@ mod tests {
             PageMessage::parse("background-set:data:image/webp;base64,AA=="),
             Some(PageMessage::BackgroundSet("data:image/webp;base64,AA=="))
         );
+    }
+
+    #[test]
+    fn an_own_cursor_is_a_picture_or_nothing() {
+        let picture = "0,0;data:image/webp;base64,AA==";
+        assert_eq!(
+            PageMessage::parse(&format!("cursor-picture:{picture}")),
+            Some(PageMessage::CursorPicture(picture))
+        );
+        assert_eq!(
+            PageMessage::parse("cursor-picture:"),
+            Some(PageMessage::CursorPicture(""))
+        );
+        assert_eq!(PageMessage::parse("cursor-picture:0,0;a.png"), None);
     }
 
     #[test]
