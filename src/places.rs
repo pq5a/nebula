@@ -75,8 +75,8 @@ pub fn saved(data_dir: &Path, key: &str) -> Option<Place> {
 
 pub fn save(data_dir: &Path, key: &str, place: Option<&Place>) -> std::io::Result<()> {
     match place {
-        Some(place) => userdata::set(data_dir, key, &place.to_json().to_string()),
-        None => userdata::remove(data_dir, key),
+        Some(place) => userdata::set_later(data_dir, key, &place.to_json().to_string()),
+        None => userdata::remove_later(data_dir, key),
     }
 }
 

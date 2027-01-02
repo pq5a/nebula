@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{accounts, setup, updater};
+use crate::{accounts, setup, shortcuts::Folders, updater};
 
 /// Files Nebula itself puts in an install folder.
 const INSTALLED_FILES: [&str; 4] = [
@@ -26,19 +26,34 @@ struct Plan {
 }
 
 fn plan(data_dir: &Path) -> Result<Plan, String> {
-    let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
+    let me = setup::current_exe()?;
     let known = setup::known_exes(&me);
-    let scan = setup::scan_installs(&known)?.only_nebula(&known);
+    let scan = setup::scan_installs(&known, &Folders::of_user())?.only_nebula(&known);
+    // Folders a copy may have left its files in, with no Nebula.exe that the search would find.
+    // No version kept data in the last one, so it may belong to another app.
+    let dirs = [
+        setup::documents_dir(),
+        setup::legacy_dir(),
+        setup::default_dir().join("Nebula"),
+    ];
+    Ok(plan_for(data_dir, me, scan, &dirs, setup::is_nebula))
+}
 
+/// `scan` holds only what may be deleted. `is_nebula` says so for an exe in one of `dirs`.
+fn plan_for(
+    data_dir: &Path,
+    me: PathBuf,
+    scan: setup::Scan,
+    dirs: &[PathBuf],
+    is_nebula: impl Fn(&Path) -> bool,
+) -> Plan {
     let mut plan = Plan::default();
     plan.files.push(data_dir.join(accounts::FILE_NAME));
     plan.data.push(data_dir.to_path_buf());
     plan.files
         .extend(scan.links.iter().map(|link| link.path.clone()));
-
-    // No version kept data in the second folder, so it may belong to another app.
-    for dir in [setup::documents_dir(), setup::default_dir().join("Nebula")] {
-        plan.add_folder(&dir);
+    for dir in dirs {
+        plan.add_folder(dir, &is_nebula);
     }
 
     let mut exes: Vec<PathBuf> = scan.installs.into_iter().map(|i| i.exe).collect();
@@ -47,25 +62,22 @@ fn plan(data_dir: &Path) -> Result<Plan, String> {
         if let Some(dir) = exe.parent() {
             plan.files.push(dir.join(updater::OLD_NAME));
             plan.files.push(dir.join(updater::NEW_NAME));
-            plan.add_folder(dir);
+            plan.add_folder(dir, &is_nebula);
         }
         plan.files.push(exe);
     }
-    Ok(plan)
+    plan
 }
 
 impl Plan {
     /// Only a folder named Nebula is removed, and only once it is empty. Nebula's files in
     /// it are listed if it holds nothing else: the name alone is not enough, as a source
-    /// checkout or a personal folder can also be called "nebula".
-    fn add_folder(&mut self, dir: &Path) {
-        let is_named_nebula = dir
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("Nebula"));
-        if !is_named_nebula || !dir.is_dir() {
+    /// checkout, a personal folder or another app can also be called "nebula".
+    fn add_folder(&mut self, dir: &Path, is_nebula: impl Fn(&Path) -> bool) {
+        if !setup::is_nebula_dir(dir) || !dir.is_dir() {
             return;
         }
-        if holds_only_nebula(dir) {
+        if holds_only_nebula(dir, is_nebula) {
             self.files
                 .extend(INSTALLED_FILES.iter().map(|file| dir.join(file)));
         }
@@ -73,7 +85,7 @@ impl Plan {
     }
 }
 
-fn holds_only_nebula(dir: &Path) -> bool {
+fn holds_only_nebula(dir: &Path, is_nebula: impl Fn(&Path) -> bool) -> bool {
     let Ok(mut entries) = fs::read_dir(dir) else {
         return false;
     };
@@ -81,10 +93,15 @@ fn holds_only_nebula(dir: &Path) -> bool {
         entry.is_ok_and(|entry| {
             let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
             let name = entry.file_name();
+            let path = entry.path();
+            let is_exe = path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
             is_file
                 && INSTALLED_FILES
                     .iter()
                     .any(|known| name.eq_ignore_ascii_case(known))
+                && (!is_exe || is_nebula(&path))
         })
     })
 }
@@ -151,8 +168,23 @@ pub fn command(data_dir: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    /// A fresh folder named `Nebula` holding the given files.
-    fn folder(test: &str, files: &[&str]) -> PathBuf {
+    /// A fresh folder named `Nebula`, in one that is removed afterwards.
+    struct Folder(PathBuf);
+
+    impl std::ops::Deref for Folder {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    fn folder(test: &str, files: &[&str]) -> Folder {
         let root = std::env::temp_dir().join(format!("nebula-wipe-{}-{test}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let dir = root.join("Nebula");
@@ -160,7 +192,7 @@ mod tests {
         for file in files {
             fs::write(dir.join(file), "").unwrap();
         }
-        dir
+        Folder(dir)
     }
 
     #[test]
@@ -184,7 +216,7 @@ mod tests {
 
     fn planned(dir: &Path) -> Plan {
         let mut plan = Plan::default();
-        plan.add_folder(dir);
+        plan.add_folder(dir, |_| true);
         plan
     }
 
@@ -193,7 +225,39 @@ mod tests {
         let dir = folder("install", &["Nebula.exe", "nebula.old.exe"]);
         let plan = planned(&dir);
         assert!(plan.files.contains(&dir.join("Nebula.exe")));
-        assert_eq!(plan.dirs, [dir]);
+        assert_eq!(plan.dirs, [dir.to_path_buf()]);
+    }
+
+    #[test]
+    fn another_app_called_nebula_keeps_its_files() {
+        let dir = folder("vpn", &["Nebula.exe"]);
+        let mut plan = Plan::default();
+        plan.add_folder(&dir, |_| false);
+        assert!(plan.files.is_empty());
+        // The files here say nothing about themselves, which is not enough either.
+        let mut plan = Plan::default();
+        plan.add_folder(&dir, setup::is_nebula);
+        assert!(plan.files.is_empty());
+    }
+
+    #[test]
+    fn a_plan_holds_the_data_this_copy_and_what_was_found() {
+        let data = folder("plan-data", &[]);
+        let leftover = folder("plan-left", &["Nebula.old.exe"]);
+        let other = folder("plan-other", &["Nebula.exe"]);
+        let own = folder("plan-own", &["Nebula.exe", "notes.txt"]);
+        let me = own.join("Nebula.exe");
+        let dirs = [leftover.to_path_buf(), other.to_path_buf()];
+        let is_nebula = |path: &Path| !path.starts_with(&*other);
+        let plan = plan_for(&data, me.clone(), setup::Scan::default(), &dirs, is_nebula);
+
+        assert_eq!(plan.data, [data.to_path_buf()]);
+        assert!(plan.files.contains(&me));
+        assert!(plan.files.contains(&leftover.join(updater::OLD_NAME)));
+        assert!(!plan.files.iter().any(|file| file.starts_with(&*other)));
+        assert!(!plan.files.contains(&own.join("notes.txt")));
+        // These are only removed if they are empty by then.
+        assert_eq!(plan.dirs.len(), 3);
     }
 
     #[test]
@@ -222,7 +286,7 @@ mod tests {
         let dir = folder("O'Neil run", &["Nebula.exe"]);
         let empty = folder("run-empty", &["Nebula.exe"]);
         let mut plan = planned(&dir);
-        plan.add_folder(&empty);
+        plan.add_folder(&empty, |_| true);
         fs::write(dir.join("notes.txt"), "mine").unwrap();
 
         let output =

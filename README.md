@@ -20,8 +20,8 @@ Nebula runs on Windows only.
 
 > **Warning: Windows Defender may flag the download.**
 > Defender can remove `Nebula.exe` and report it as `Trojan:Script/Wacatac.B!ml`. We
-> believe this is a false positive: the `.exe` inside is clean on VirusTotal, and the
-> flag is a machine-learning guess. We plan to send the file to Microsoft for review.
+> believe this is a false positive, as the flag is a machine-learning guess. For a second
+> opinion, upload the file to [VirusTotal](https://www.virustotal.com/). We plan to send the file to Microsoft for review.
 >
 > - **Do not turn off virus protection** to get Nebula to run. While it's off, your PC
 >   is open to other threats that have nothing to do with Nebula, and turning it back
@@ -42,25 +42,31 @@ Get-FileHash .\Nebula.exe -Algorithm SHA256
 
 The hash must match the one listed for that release.
 
-## Behaviour
+## User guide
+
+### Discord, Vencord and updates
 
 - Discord (`discord.com`, `discordapp.com` and subdomains) stays inside the Nebula window.
 - Other web links open in your default browser.
-- Vencord is injected only on Discord pages. To start Nebula without it, create
-  `%APPDATA%\Nebula\user-data.txt` with the line `no-vencord=yes`.
+- Vencord is injected only on Discord pages. To start Nebula without it, close Nebula
+  and add the line `no-vencord=yes` to `%APPDATA%\Nebula\user-data.txt`. Keep the other lines, which
+  are your settings.
 - Discord itself is the live web app at `discord.com/app`, so it is always current.
 - Vencord updates itself. On each launch Nebula checks Vencord's `devbuild` GitHub
   release. A new build is downloaded in the background, each file is checked against
   the SHA-256 digest GitHub publishes for it, and it is stored in
   `%APPDATA%\Nebula\vencord`. It takes effect on the next launch. If there is no
-  verified download, the copy compiled into the executable is used, so Nebula still
+  verified download that Nebula can use, the copy compiled into the executable is used, so Nebula still
   starts offline.
 - Nebula keeps its own copy of what Vencord saved: plugins and their settings, QuickCSS,
   themes and most plugin data. It is in `%APPDATA%\Nebula\vencord-data.json` (the second
   client's is in the `right-pane` folder) and is not encrypted, just like the browser
   profile it comes from. If the browser loses that data in an update, a restart or a
-  sign-out, Nebula puts it back before Vencord starts. Changed settings are copied at once, and
-  QuickCSS, themes and plugin data within a few seconds. A copy the disk refuses is tried again, and
+  sign-out, Nebula puts it back before Vencord starts. Changed settings are copied within a second, and
+  QuickCSS, themes and plugin data within a few seconds. The copy has room for about 4 million
+  characters of themes, and as much again of QuickCSS and plugin data. The largest entries are left out
+  beyond that, as are a few kinds of plugin data that cannot be saved as text. The page's console
+  names them. A copy the disk refuses is tried again, and
   windows that are open side by side keep each other's changes. An older copy
   (`vencord-data.backup.json`) is kept in case the newest cannot be read. Both are only deleted
   with Nebula itself, by the command **Wipe all data** gives you.
@@ -69,6 +75,9 @@ The hash must match the one listed for that release.
   downloads `Nebula.exe` from that release, checks it against the SHA-256 digest GitHub
   publishes for it, replaces the running copy and restarts Nebula. **Later** keeps the
   current version. Debug builds never check.
+
+### Two clients and the dock
+
 - Press **F12** in Discord to split the window in half, like a tiling window manager.
   The window becomes two Discord clients side by side, each with its own title bar,
   settings and account list. The right client has its own profile folder
@@ -83,18 +92,22 @@ The hash must match the one listed for that release.
   on or off under **Widgets**; with all of them off the dock is an empty panel. The cards shrink with the window, so all six fit without scrolling. The Discord panes share the rest of the
   window. Cards can be dragged into any order, which is
   remembered. Weather comes from [Open-Meteo](https://open-meteo.com), refreshed every 30
-  minutes and only while the dock is open. The card keeps the location hidden each time the dock opens, until you click it. Unless you pick a city under **Locations**, the
+  minutes and only while its card can be seen. The card keeps the location hidden each time the dock opens, until you click it. Unless you pick a city under **Locations**, the
   approximate location comes from [ipapi.co](https://ipapi.co), looked up from your IP address. The user lookup takes a
   user ID and asks Discord, through the signed-in client, for that account's name, username and
   picture. The join date is read from the ID itself. **Download picture** saves the picture from
   Discord's CDN to a file you choose. Nebula does not read or send anything else for the dock. The dock's animations rest while Nebula is in the background. The choice
   is saved to `%APPDATA%\Nebula\user-data.txt`.
-- **Notes** is a text box that saves as you type, up to 4,000 characters. **Timer** counts
+- **Notes** is a text box that saves as you type, up to 4,000 characters. What two
+  windows write at the same time is joined, so neither is lost. **Timer** counts
   down from a preset or a custom time of up to 24 hours. Both are saved in
   `%APPDATA%\Nebula\user-data.txt`, as plain text, and both are included in exports.
 - The dock's time uses 12-hour or 24-hour format, and its temperature is in °C or °F. Both are
-  set under **Widgets**, in **Locations**. **Auto**, the default clock setting, follows the Windows
-  display language.
+  set under **Widgets**, in **Locations**. **Auto**, the default clock setting, follows the regional
+  format set in Windows.
+
+### Look and speed
+
 - **Background picture** (Appearance tab of the settings): shows a picture behind Discord and the
   dock instead of a solid colour, with an adjustable blur. Pictures are shrunk to at most 2560
   pixels a side, and animated ones stay still. It is saved to
@@ -104,7 +117,7 @@ The hash must match the one listed for that release.
 - **Memory:** the dock shares Discord's browser process instead of running its own. After 20
   seconds in the background, or 5 when minimized or closed to the tray, Nebula asks WebView2 to give
   back memory it can load again. It also does so in front: three
-  times in the first minute, whenever Nebula goes over about 420 MB while you use it, and otherwise
+  times in the first minute, whenever Nebula goes over about 420 MB for each open window while you use it, and otherwise
   about every 5 minutes. During a call or stream it does so at most every 5 seconds while you leave
   Nebula alone. Pages keep running, so calls, streams and notifications are not affected.
 - **Streams:** once a stream or camera has shown that your upload is fast enough, later ones start at
@@ -122,7 +135,9 @@ The hash must match the one listed for that release.
 - The theme also reaches the dock, signed in or not: the page sends the theme's
   colours and the glass choice to Nebula on every change, and the dock follows them. Its
   background is the same colour as Discord's chat area.
-- Button hover/press transitions are disabled in the injected stylesheet.
+
+### Window and lock
+
 - The window has no native title bar. Nebula draws its own (`src/chrome.js`), 32px
   tall to match Windows 11's caption buttons, with minimize, maximize and close
   buttons, drawn as rounded buttons that turn to glass with liquid glass on. Close turns red on hover. While the window is maximized, the maximize
@@ -132,9 +147,10 @@ The hash must match the one listed for that release.
   background picture. The first time, it lets you choose a PIN of 4 to 64 characters of any kind. Nebula then asks for it
   each time it is opened, also from beside the clock, but not after minimizing, and not for a second window while the first is
   unlocked. Locking or unlocking one window does the same to all. Until then messages, accounts and settings are out of
-  reach and the dock is blurred; calls keep running. After five wrong PINs in a row, each further try has to wait, from 30 seconds up to
-  5 minutes. Change the PIN or turn it off on the Window tab of the settings. **Forgot PIN?** signs out of Discord, deletes the saved accounts
-  and dock notes, and keeps the rest. The PIN is saved as a salted PBKDF2 hash and is never exported. The lock keeps out people
+  reach, the dock is blurred, and windows Discord popped out, such as a call, are hidden until you unlock. Calls keep running, and notifications only say that there is one. After five wrong PINs in a row, each further try has to wait, from 30 seconds up to
+  5 minutes. Change the PIN or turn it off on the Window tab of the settings. Nebula cannot reset
+  a forgotten PIN. To start over, quit Nebula and delete the whole `%APPDATA%\Nebula` folder, which removes the PIN together with your
+  Discord login, saved accounts and settings. The PIN is saved as a salted PBKDF2 hash and is never exported. The lock keeps out people
   at your keyboard; it does not encrypt Nebula's files.
 - **Several windows:** starting Nebula again opens another window. So do **Alt+Shift+N**, the button on the
   Window tab of the settings, and **New window** on the icon beside the clock. If Nebula is hidden beside the clock,
@@ -145,7 +161,10 @@ The hash must match the one listed for that release.
 - **Full screen:** **F11** fills the screen with the whole window. A video that Discord puts full
   screen fills the window too.
 - **Offline page:** if Discord can't be reached, Nebula shows a page that says so, and keeps
-  trying until Discord answers.
+  trying until Discord answers. Of the keyboard shortcuts, only **F11** works there.
+
+### Settings
+
 - A settings icon at the top-left of the title bar opens the settings window over a blurred
   Discord. Its tabs are Themes, Appearance, Widgets, Window, Performance, Shortcuts, Data & setup, and Info,
   and the signed-in Discord user is shown in its corner. Click it for a card about the
@@ -184,7 +203,7 @@ The hash must match the one listed for that release.
   - **Window:** zoom from 50% to 200% (also **Ctrl+=**, **Ctrl+-** and **Ctrl+0**), **Always on top**,
     **Close to tray** (the close button hides Nebula beside the clock instead of quitting),
     **Start with Windows** (adds Nebula to your sign-in apps through the registry's `Run` key),
-    and **Unread badge** (the unread count on the taskbar button, shown as `9+` above nine).
+    and **Unread badge** (the count of unread mentions on the taskbar button, shown as `9+` above nine).
   - **Full performance** (Performance tab, off by default): makes Discord and Nebula as light as
     possible. It leaves out themes, the background picture, liquid glass, custom fonts and cursors, the home button
     colour, the dock and animations, and tells Discord that you prefer reduced motion. Nothing saved is
@@ -196,43 +215,43 @@ The hash must match the one listed for that release.
     full frame rate in the background. The choice is saved to
     `%APPDATA%\Nebula\user-data.txt`.
   - **Locations:** where the dock's weather and time come from. Search for a city, or keep
-    "Automatic" weather and this PC's clock. Searches go to Open-Meteo's geocoding service.
+    "Automatic" weather, which uses your IP address as above, and this PC's clock. Searches go to Open-Meteo's geocoding service.
   - **Info:** the version and updates, a button that copies the invite to Nebula's Discord server, and a
-    link to this repository. "Check for updates" looks for a newer release and shows its notes. A download shows its progress.
+    link to this repository. "Check for updates" looks for a newer release and shows its notes. Nebula also looks by itself when it starts
+    and once a day. A download shows its progress. The version before it is kept until the new one has loaded
+    Discord once. If the new one closes with an error before that, the old one is put back and Nebula tells you.
   - **Setup:** "Restart set up" runs the first-run screens again, with your current
     choices already filled in.
   - **Data:** "Export data" saves your settings, card order, locations, notes, timer and saved accounts to
     one JSON file. The settings are plain text, while accounts are encrypted, and "Import data" applies such a file straight away. Accounts are encrypted
-    with a password you choose (AES-256-GCM), or left out if you give none. Importing replaces
-    settings and adds accounts to the ones you have. Discord logins and the background picture are
-    not included.
-    "Wipe all data" shows a PowerShell command that removes what Nebula saved, see below.
+    with a password you choose, of 8 characters or more (AES-256-GCM), or left out if you press
+    **Leave accounts out**. Importing replaces settings and adds accounts to the ones you have. An
+    account with an email you already saved stays as it is. Discord logins, the background picture and what
+    Vencord saved (plugins, their settings, QuickCSS and themes) are not included. Vencord's own settings can
+    export its plugins, settings and QuickCSS.
+    "Wipe all data" asks first, then shows a PowerShell command that removes what Nebula saved, see below.
+
+### Friends and accounts
+
 - A message button (speech bubble) beside the account button sends one message to several friends.
   Write the message, tick the friends and press Send. Only people on your friends list are offered,
   and each is checked again just before sending. Messages go out one at a time, two seconds apart, through
   Discord's own code, so you can close the panel and keep using Discord. **Stop** ends it early. If Discord
   holds messages back, Nebula stops too.
 - An account button (person icon) sits in the top-right title bar. It opens a
-  dropdown of saved accounts. To add one, enter a name, email and password and press
-  Save. To switch, click the account: Nebula signs out the current session and opens
+  dropdown of saved accounts. To add one, press **Add account** and enter a name, email and password.
+  To switch, click the account and confirm: Nebula signs out the current session and opens
   Discord's login page with that email and password filled in, then submits the form.
   Signing out clears that client's browser data. What Vencord saved is put back.
   Discord performs the login itself, so any captcha or 2FA prompt still appears
   and must be completed by hand.
 - Saved accounts are kept in `%APPDATA%\Nebula\accounts.dat`, encrypted with Windows
-  DPAPI so only your Windows user can read them. The account list never includes
-  passwords. When you switch, that account's email and password go only to Discord's own
+  DPAPI so only your Windows user can read them. The account list in Discord's
+  page never includes passwords or whole email addresses. Passwords are typed, and adding, removing or switching accounts,
+  exporting them, wiping data and restarting set up are confirmed, in a page of Nebula's own that Discord and plugins
+  cannot reach. When you switch, that account's email and password go only to Discord's own
   login page, where Vencord and its plugins also run. Anyone with access to your Windows
   account can decrypt them, so only save accounts you control.
-- The chosen theme and the custom theme's two colors are saved in
-  `%APPDATA%\Nebula\user-data.txt`, one `key=value` line each (with the other settings:
-  cursor, dock, glass, low-power mode and setup progress). Older versions kept these in
-  separate files; they are moved into `user-data.txt` the first time this version starts.
-  The webview has no localStorage, so the values are read at startup and injected before the page loads, then sent again each time a Discord page reports ready (so changes made in this session also reach split panes and page reloads).
-  The window and webview use the theme's background color until Discord paints, so
-  startup never shows a white screen.
-- The client recolors only when Discord's theme class actually changes or a new
-  stylesheet appears, so idle Discord pages do no recoloring work.
 
 ### Keyboard shortcuts
 
@@ -251,10 +270,34 @@ The hash must match the one listed for that release.
 ### Wipe all data
 
 "Wipe all data" in the settings shows a PowerShell command. Run it in an administrator
-PowerShell after closing Nebula. It deletes what Nebula saved, including saved accounts,
-Discord logins and settings in `%APPDATA%\Nebula`. It also removes Nebula's shortcuts and
-every copy of `Nebula.exe` it can find. Other files are never deleted: a folder is removed only
+PowerShell after closing Nebula. Before that, Nebula asks whether you are sure. It deletes what Nebula saved, including saved accounts,
+Discord logins and settings in `%APPDATA%\Nebula`. It also removes Nebula's shortcuts and taskbar pins and
+every copy of `Nebula.exe` it can find. `%APPDATA%\Nebula` is deleted with everything in it, also files
+you put there yourself. Files anywhere else are never deleted: a folder is removed only
 if it is named `Nebula` and is empty once Nebula's own files are gone. Nothing can be undone.
+
+## Privacy
+
+- Everything Nebula saves is in `%APPDATA%\Nebula`. Saved accounts are encrypted for your Windows
+  user. Settings, dock notes and the copy of Vencord's data are plain text.
+- Nebula contacts GitHub for updates of itself and Vencord, and Discord. With the dock open it also
+  asks Open-Meteo for the weather, and ipapi.co for your approximate location unless you picked a
+  city. City searches go to Open-Meteo.
+- What is exported, and what an export leaves out, is under **Data** in [Settings](#settings).
+- [Known limits](SECURITY.md#known-limits) says what Nebula does not protect against.
+
+## Internals
+
+- Button hover/press transitions are disabled in the injected stylesheet.
+- The chosen theme and the custom theme's two colors are saved in
+  `%APPDATA%\Nebula\user-data.txt`, one `key=value` line each (with the other settings:
+  cursor, dock, glass, low-power mode and setup progress). Older versions kept these in
+  separate files; they are moved into `user-data.txt` the first time this version starts.
+  Nebula reads the values at startup and injects them before the page loads, and sends them again each time a Discord page reports ready (so changes made in this session also reach split panes and page reloads).
+  The window and webview use the theme's background color until Discord paints, so
+  startup never shows a white screen.
+- The client recolors only when Discord's theme class actually changes or a new
+  stylesheet appears, so idle Discord pages do no recoloring work.
 
 ## Building
 
@@ -267,7 +310,7 @@ cargo test
 
 `vendor/` holds a copy of the Vencord "devbuild" release, compiled into the executable
 as the offline fallback. Its license notice is `vendor/vencord.browser.js.LEGAL.txt`.
-The build does not download anything.
+Cargo downloads the crates in `Cargo.lock` on the first build. Nebula's own build script downloads nothing.
 
 ## Layout
 
@@ -280,19 +323,27 @@ The build does not download anything.
 - `src/vencord.rs` — Vencord download, digest verification, cache, and page script.
 - `src/vencord_data.rs`, `src/vencord_data.js` — the copy of Vencord's settings, themes and data.
 - `src/lock.rs`, `src/lock.html` — the app lock, its PIN and its screen.
+- `src/form.rs`, `src/form.html` — Nebula's own page for passwords and for confirming what matters.
 - `src/places.rs` — city search, and the places chosen for weather and time.
 - `src/backup.rs`, `src/dialogs.rs` — export and import, and the Windows file dialogs.
 - `src/background.rs` — the background picture and its blur.
 - `src/lookup.rs` — checks user lookups and downloads profile pictures.
 - `src/fonts.rs` — lists the fonts installed on this PC.
 - `src/foreground.rs` — notices when Nebula is tabbed out.
-- `src/updater.rs` — release check, verified download and replacement.
-- `src/setup.rs`, `src/setup.html` — first-run setup, installs and shortcuts.
+- `src/frame.rs` — fits the maximized window to the screen.
+- `src/memory.rs`, `src/trim.rs` — how much memory Nebula and its browser use, and when to free some.
+- `src/updater.rs` — release check, verified download and replacement, and going back if the new version fails.
+- `src/net.rs` — the web clients every download uses.
+- `src/setup.rs`, `src/setup.html` — first-run setup and installs.
+- `src/shortcuts.rs`, `src/elevation.rs` — Windows shortcuts, and starting without administrator rights.
+- `src/lock_state.rs`, `src/popups.rs`, `src/notifications.js` — when the lock shows, and what it hides besides Discord.
+- `src/timers.rs` — events that are sent later.
 - `src/wipe.rs` — the command that removes Nebula and its data.
 - `src/chrome.js`, `src/chrome.css` — title bar, menus, cursor, theming and background throttle (injected).
 - `src/streams.js` — how streams start, and telling Nebula while one runs (injected).
 - `src/dock.rs`, `src/dock.html`, `src/weather.rs` — the dock and its weather lookup.
-- `src/badge.rs` — the unread count on the taskbar button.
+- `src/saver.rs`, `src/alarm.rs`, `src/region.rs` — saving for the dock, its timer's alarm, and Windows' regional format.
+- `src/badge.rs` — the count of unread mentions on the taskbar button.
 - `src/tray.rs` — Nebula's icon beside the clock, and what the taskbar tells the window.
 - `src/window_state.rs` — remembers the window's place and size.
 - `src/instance.rs` — what starting Nebula again does.

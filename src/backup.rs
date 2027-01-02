@@ -22,32 +22,38 @@ use crate::{
 
 const APP: &str = "Nebula";
 const FORMAT: u64 = 1;
+/// Saved in the file, so raising it leaves older exports readable.
 const KEY_ROUNDS: u32 = 600_000;
+/// More than this would only keep Nebula busy.
+const MAX_KEY_ROUNDS: u64 = 10_000_000;
+/// For the password that locks the accounts in an export.
+pub const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 type Settings = BTreeMap<String, String>;
 
-/// Every setting that belongs in a backup. `setup-done` and `window` are about this PC, so they
-/// stay out.
+/// Every setting that belongs in a backup. What is about this PC stays out: `setup-done`, `window`
+/// and the folder Nebula is installed in. So do the PIN (`lock-pin`) and its wrong tries
+/// (`lock-tries`), which must never leave this PC.
 const KEYS: [&str; 29] = [
-    "theme",
-    "custom-theme",
-    "throttle",
-    "cursor",
+    themes::THEME_KEY,
+    themes::CUSTOM_KEY,
+    prefs::THROTTLE_KEY,
+    prefs::CURSOR_KEY,
     prefs::CURSOR_PICTURE_KEY,
     prefs::FONT_KEY,
-    "glass",
+    prefs::GLASS_KEY,
     prefs::GLASS_LOOK_KEY,
-    "wall-sides",
-    "home-color",
-    "home-logo",
+    prefs::WALL_SIDES_KEY,
+    prefs::HOME_COLOR_KEY,
+    prefs::HOME_LOGO_KEY,
     prefs::HOME_PICTURE_KEY,
-    "dock",
+    dock::ON_KEY,
     dock::SIDE_KEY,
-    "dock-order",
+    dock::ORDER_KEY,
     dock::HIDDEN_KEY,
     background::BLUR_KEY,
-    "no-vencord",
+    prefs::NO_VENCORD_KEY,
     places::WEATHER_KEY,
     places::CLOCK_KEY,
     prefs::ZOOM_KEY,
@@ -67,6 +73,7 @@ const KEPT_KEYS: [&str; 2] = [dock::NOTES_KEY, dock::TIMER_KEY];
 
 #[derive(Debug, PartialEq)]
 struct Locked {
+    rounds: u32,
     salt: Vec<u8>,
     nonce: Vec<u8>,
     data: Vec<u8>,
@@ -80,13 +87,13 @@ pub struct Backup {
 
 fn is_valid(key: &str, value: &str) -> bool {
     match key {
-        "theme" => value == "custom" || themes::known_theme(value).is_some(),
-        "custom-theme" => themes::parse_custom(value).is_some(),
-        "throttle"
-        | "glass"
-        | "wall-sides"
-        | "home-logo"
-        | "dock"
+        themes::THEME_KEY => value == "custom" || themes::known_theme(value).is_some(),
+        themes::CUSTOM_KEY => themes::parse_custom(value).is_some(),
+        prefs::THROTTLE_KEY
+        | prefs::GLASS_KEY
+        | prefs::WALL_SIDES_KEY
+        | prefs::HOME_LOGO_KEY
+        | dock::ON_KEY
         | prefs::ON_TOP_KEY
         | prefs::CLOSE_TO_TRAY_KEY
         | prefs::BADGE_KEY
@@ -95,18 +102,18 @@ fn is_valid(key: &str, value: &str) -> bool {
         prefs::ZOOM_KEY => prefs::parse_zoom(value).is_some(),
         prefs::CLOCK_HOURS_KEY => prefs::known_clock_hours(value).is_some(),
         prefs::TEMP_UNIT_KEY => prefs::known_temp_unit(value).is_some(),
-        "cursor" => prefs::known_cursor(value).is_some(),
+        prefs::CURSOR_KEY => prefs::known_cursor(value).is_some(),
         prefs::CURSOR_PICTURE_KEY => prefs::is_cursor_picture(value),
         prefs::FONT_KEY => prefs::is_font(value),
         prefs::HOME_PICTURE_KEY => prefs::is_home_picture(value),
-        "home-color" => prefs::known_home_color(value).is_some(),
+        prefs::HOME_COLOR_KEY => prefs::known_home_color(value).is_some(),
         dock::SIDE_KEY => dock::Side::parse(value).is_some(),
-        "dock-order" => dock::parse_order(value).is_some(),
+        dock::ORDER_KEY => dock::parse_order(value).is_some(),
         dock::HIDDEN_KEY => dock::parse_hidden(value).is_some(),
         dock::NOTES_KEY => dock::parse_notes(value).is_some(),
         dock::TIMER_KEY => dock::parse_timer(value).is_some(),
         background::BLUR_KEY => background::parse_blur(value).is_some(),
-        "no-vencord" => value == "yes",
+        prefs::NO_VENCORD_KEY => value == "yes",
         places::WEATHER_KEY | places::CLOCK_KEY => Place::parse(value).is_some(),
         _ => false,
     }
@@ -117,7 +124,8 @@ pub fn to_hex(bytes: &[u8]) -> String {
 }
 
 pub fn from_hex(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() || !text.len().is_multiple_of(2) {
+    let is_hex = text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !is_hex || !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())
@@ -126,10 +134,12 @@ pub fn from_hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn cipher(password: &str, salt: &[u8]) -> Aes256Gcm {
+fn cipher(password: &str, salt: &[u8], rounds: u32) -> Aes256Gcm {
     let mut key = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, KEY_ROUNDS, &mut key);
-    Aes256Gcm::new(&key.into())
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, rounds, &mut key);
+    let cipher = Aes256Gcm::new(&key.into());
+    accounts::wipe(&mut key);
+    cipher
 }
 
 fn lock(accounts: &[Account], password: &str) -> Result<Locked, String> {
@@ -137,13 +147,18 @@ fn lock(accounts: &[Account], password: &str) -> Result<Locked, String> {
     let mut nonce = vec![0u8; 12];
     OsRng.fill_bytes(&mut salt);
     OsRng.fill_bytes(&mut nonce);
-    let data = cipher(password, &salt)
+    let data = cipher(password, &salt, KEY_ROUNDS)
         .encrypt(
             Nonce::from_slice(&nonce),
             accounts::to_plain_json(accounts).as_bytes(),
         )
         .map_err(|_| "Could not encrypt the saved accounts.")?;
-    Ok(Locked { salt, nonce, data })
+    Ok(Locked {
+        rounds: KEY_ROUNDS,
+        salt,
+        nonce,
+        data,
+    })
 }
 
 /// Writes the backup. Accounts are left out when `password` is empty.
@@ -153,12 +168,12 @@ pub fn export(
     accounts: &[Account],
     password: &str,
 ) -> Result<(), String> {
+    // A file that cannot be read must not look like one without settings.
+    let mut saved =
+        userdata::read(data_dir).map_err(|e| format!("Could not read your settings: {e}"))?;
     let settings: Map<String, Value> = KEYS
         .iter()
-        .filter_map(|key| {
-            let value = userdata::get(data_dir, key)?;
-            Some(((*key).to_owned(), Value::from(value)))
-        })
+        .filter_map(|key| Some(((*key).to_owned(), Value::from(saved.remove(*key)?))))
         .collect();
     let mut backup = json!({
         "app": APP,
@@ -169,13 +184,18 @@ pub fn export(
     if !accounts.is_empty() && !password.is_empty() {
         let locked = lock(accounts, password)?;
         backup["accounts"] = json!({
+            "rounds": locked.rounds,
             "salt": to_hex(&locked.salt),
             "nonce": to_hex(&locked.nonce),
             "data": to_hex(&locked.data),
         });
     }
     let text = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
-    fs::write(file, text).map_err(|e| format!("Could not write the file: {e}"))
+    // Written beside it first, so an older export is only replaced by a whole one.
+    let mut staged = file.as_os_str().to_owned();
+    staged.push(".nebula-tmp");
+    userdata::replace_file(file, Path::new(&staged), text.as_bytes())
+        .map_err(|e| format!("Could not write the file: {e}"))
 }
 
 fn parse(text: &str) -> Result<Backup, String> {
@@ -185,8 +205,12 @@ fn parse(text: &str) -> Result<Backup, String> {
     if value["app"] != APP {
         return Err(NOT_OURS.into());
     }
-    if value["format"] != FORMAT {
-        return Err("That export was made by a newer version of Nebula.".into());
+    match value["format"].as_u64() {
+        Some(FORMAT) => {}
+        Some(format) if format > FORMAT => {
+            return Err("That export was made by a newer version of Nebula.".into());
+        }
+        _ => return Err("That export is damaged.".into()),
     }
     let mut settings: Settings = value["settings"]
         .as_object()
@@ -195,20 +219,31 @@ fn parse(text: &str) -> Result<Backup, String> {
         .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
         .filter(|(key, value)| is_valid(key, value))
         .collect();
-    let is_custom = settings.get("theme").is_some_and(|theme| theme == "custom");
-    if is_custom && !settings.contains_key("custom-theme") {
-        settings.remove("theme");
+    let theme = settings.get(themes::THEME_KEY);
+    let is_custom = theme.is_some_and(|theme| theme == "custom");
+    if is_custom && !settings.contains_key(themes::CUSTOM_KEY) {
+        settings.remove(themes::THEME_KEY);
     }
     let accounts = match value.get("accounts") {
         None => None,
         Some(locked) => {
+            const DAMAGED: &str = "The saved accounts in that file are damaged.";
             let field = |key: &str| locked[key].as_str().and_then(from_hex);
+            // Exports from before the count was saved all used this one.
+            let rounds = match locked.get("rounds") {
+                None => Some(600_000),
+                Some(rounds) => rounds
+                    .as_u64()
+                    .filter(|rounds| (1..=MAX_KEY_ROUNDS).contains(rounds))
+                    .and_then(|rounds| u32::try_from(rounds).ok()),
+            };
             let locked = Locked {
-                salt: field("salt").ok_or("The saved accounts in that file are damaged.")?,
+                rounds: rounds.ok_or(DAMAGED)?,
+                salt: field("salt").ok_or(DAMAGED)?,
                 nonce: field("nonce")
                     .filter(|nonce| nonce.len() == 12)
-                    .ok_or("The saved accounts in that file are damaged.")?,
-                data: field("data").ok_or("The saved accounts in that file are damaged.")?,
+                    .ok_or(DAMAGED)?,
+                data: field("data").ok_or(DAMAGED)?,
             };
             Some(locked)
         }
@@ -230,15 +265,18 @@ impl Backup {
         self.accounts.is_some()
     }
 
-    pub fn unlock(&self, password: &str) -> Result<Vec<Account>, String> {
+    /// The accounts, and how many more are in there but damaged. Takes a moment, so call it off
+    /// the UI thread.
+    pub fn unlock(&self, password: &str) -> Result<(Vec<Account>, usize), String> {
         let Some(locked) = &self.accounts else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         };
-        cipher(password, &locked.salt)
+        let mut plain = cipher(password, &locked.salt, locked.rounds)
             .decrypt(Nonce::from_slice(&locked.nonce), locked.data.as_slice())
-            .ok()
-            .and_then(|plain| accounts::from_plain_json(&plain))
-            .ok_or_else(|| "That password does not open the saved accounts.".into())
+            .map_err(|_| "That password does not open the saved accounts.")?;
+        let accounts = accounts::from_plain_json(&plain);
+        accounts::wipe(&mut plain);
+        accounts.ok_or_else(|| "The saved accounts in that file are damaged.".into())
     }
 
     /// Makes the saved settings match the backup, including ones it leaves at their default.
@@ -257,11 +295,8 @@ impl Backup {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("nebula-backup-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> userdata::Scratch {
+        userdata::Scratch::new(&format!("backup-{name}"))
     }
 
     fn some_accounts() -> Vec<Account> {
@@ -298,7 +333,7 @@ mod tests {
         assert_eq!(userdata::get(&to, "setup-done").as_deref(), Some("here"));
 
         assert!(backup.has_accounts());
-        assert_eq!(backup.unlock("pass").unwrap(), list);
+        assert_eq!(backup.unlock("pass").unwrap(), (list, 0));
         assert!(backup.unlock("wrong").is_err());
     }
 
@@ -337,11 +372,82 @@ mod tests {
     }
 
     #[test]
+    fn the_pin_is_never_exported() {
+        let dir = scratch("pin");
+        let file = dir.join("export.json");
+        crate::lock::save_pin(&dir, "1234").unwrap();
+        userdata::set(&dir, "lock-tries", "3:1000").unwrap();
+        let saved = userdata::read(&dir).unwrap();
+        assert!(saved.contains_key("lock-pin"));
+        assert!(saved.keys().all(|key| !KEYS.contains(&key.as_str())));
+        export(&dir, &file, &[], "").unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("lock-"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn settings_that_cannot_be_read_fail_the_export() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("busy");
+        let file = dir.join("export.json");
+        fs::write(&file, "the last good one").unwrap();
+        userdata::set(&dir, "theme", "rose").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("user-data.txt"))
+            .unwrap();
+        assert!(export(&dir, &file, &[], "").is_err());
+        drop(held);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "the last good one");
+        export(&dir, &file, &[], "").unwrap();
+        assert_eq!(read(&file).unwrap().settings["theme"], "rose");
+        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn the_round_count_travels_with_the_accounts() {
+        let plain = accounts::to_plain_json(&some_accounts());
+        let data = cipher("pass", b"salt", 1000)
+            .encrypt(Nonce::from_slice(&[7; 12]), plain.as_bytes())
+            .unwrap();
+        let file = |rounds: Value| {
+            json!({ "app": APP, "format": FORMAT, "settings": {}, "accounts": {
+                "rounds": rounds, "salt": to_hex(b"salt"), "nonce": to_hex(&[7; 12]),
+                "data": to_hex(&data),
+            } })
+        };
+        let backup = parse(&file(1000.into()).to_string()).unwrap();
+        let (list, damaged) = backup.unlock("pass").unwrap();
+        assert_eq!((&*list[0].password, damaged), ("hunter2-secret", 0));
+        for bad in [json!(0), json!(MAX_KEY_ROUNDS + 1), json!("1000")] {
+            assert!(parse(&file(bad).to_string()).is_err());
+        }
+        let mut old = file(0.into());
+        old["accounts"].as_object_mut().unwrap().remove("rounds");
+        let old = parse(&old.to_string()).unwrap();
+        assert_eq!(old.accounts.unwrap().rounds, 600_000);
+    }
+
+    #[test]
+    fn only_hex_digits_are_hex() {
+        assert_eq!(from_hex("0aF1"), Some(vec![0x0a, 0xf1]));
+        for bad in ["+f", "-1", "0", "0g", " 1", "é"] {
+            assert_eq!(from_hex(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn foreign_and_damaged_files_are_refused() {
         assert!(parse("not json").is_err());
         assert!(parse("[]").is_err());
         assert!(parse(r#"{"app":"Other","format":1,"settings":{}}"#).is_err());
-        assert!(parse(r#"{"app":"Nebula","format":2,"settings":{}}"#).is_err());
+        let newer = parse(r#"{"app":"Nebula","format":2,"settings":{}}"#).unwrap_err();
+        assert!(newer.contains("newer version"));
+        for format in ["", r#""format":0,"#, r#""format":"1","#] {
+            let text = format!(r#"{{"app":"Nebula",{format}"settings":{{}}}}"#);
+            assert_eq!(parse(&text).unwrap_err(), "That export is damaged.");
+        }
         assert!(
             parse(r#"{"app":"Nebula","format":1,"settings":{},"accounts":{"salt":"zz"}}"#).is_err()
         );

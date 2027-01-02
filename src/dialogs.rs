@@ -1,4 +1,5 @@
-//! Windows' own "Save as" and "Open" dialogs. They block, so call them off the UI thread.
+//! Windows' own "Save as" and "Open" dialogs, which block, so call them off the UI thread. Also
+//! the box that shows an error.
 
 use std::path::PathBuf;
 
@@ -15,13 +16,18 @@ pub const EXPORT: FileKind = FileKind {
 };
 
 #[cfg(target_os = "windows")]
-fn choose(owner: isize, kind: FileKind, suggested: Option<&str>) -> Option<PathBuf> {
+fn choose(
+    owner: isize,
+    kind: FileKind,
+    suggested: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::{
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
         UI::Controls::Dialogs::{
-            GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
-            OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+            CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST,
+            OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+            OPENFILENAMEW,
         },
     };
 
@@ -37,7 +43,7 @@ fn choose(owner: isize, kind: FileKind, suggested: Option<&str>) -> Option<PathB
 
     // SAFETY: every pointer refers to a buffer that outlives the call, and the path buffer's
     // real length is passed along.
-    let was_chosen = unsafe {
+    let (was_chosen, error) = unsafe {
         let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let mut request: OPENFILENAMEW = std::mem::zeroed();
         request.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
@@ -54,24 +60,62 @@ fn choose(owner: isize, kind: FileKind, suggested: Option<&str>) -> Option<PathB
             request.Flags |= OFN_FILEMUSTEXIST;
             GetOpenFileNameW(&mut request)
         };
+        // Zero when the user closed the dialog.
+        let error = if result == 0 {
+            CommDlgExtendedError()
+        } else {
+            0
+        };
         if com >= 0 {
             CoUninitialize();
         }
-        result != 0
+        (result != 0, error)
     };
-    let length = path.iter().position(|unit| *unit == 0)?;
-    (was_chosen && length > 0).then(|| OsString::from_wide(&path[..length]).into())
+    if error != 0 {
+        return Err(format!(
+            "Windows could not open the file window (error {error:#x})."
+        ));
+    }
+    let length = path.iter().position(|unit| *unit == 0).unwrap_or(0);
+    Ok((was_chosen && length > 0).then(|| OsString::from_wide(&path[..length]).into()))
 }
 
 #[cfg(not(target_os = "windows"))]
-fn choose(_: isize, _: FileKind, _: Option<&str>) -> Option<PathBuf> {
-    None
+fn choose(_: isize, _: FileKind, _: Option<&str>) -> Result<Option<PathBuf>, String> {
+    Ok(None)
 }
 
-pub fn save_file(owner: isize, kind: FileKind, suggested: &str) -> Option<PathBuf> {
+/// Nothing means the user closed the dialog.
+pub fn save_file(owner: isize, kind: FileKind, suggested: &str) -> Result<Option<PathBuf>, String> {
     choose(owner, kind, Some(suggested))
 }
 
-pub fn open_file(owner: isize, kind: FileKind) -> Option<PathBuf> {
+/// Nothing means the user closed the dialog.
+pub fn open_file(owner: isize, kind: FileKind) -> Result<Option<PathBuf>, String> {
     choose(owner, kind, None)
+}
+
+#[cfg(target_os = "windows")]
+pub fn show_error(text: &str) {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST,
+    };
+
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("Nebula"));
+    // SAFETY: both texts end in a zero and outlive the call.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_TOPMOST,
+        )
+    };
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn show_error(text: &str) {
+    eprintln!("{text}");
 }

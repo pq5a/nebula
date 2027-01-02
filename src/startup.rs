@@ -3,7 +3,6 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    iter::once,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     ptr::null_mut,
@@ -11,27 +10,32 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
-    System::Com::CoTaskMemFree,
     System::Registry::{
-        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
+        RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
     },
-    UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
+    UI::Shell::FOLDERID_Downloads,
 };
 
-use crate::{flavor, setup};
+use crate::{
+    flavor, setup,
+    shortcuts::{known_folder, wide},
+};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Where Task Manager and Windows' settings note which entries the user switched off.
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
 /// The dev build has its own entry, so turning one on or off leaves the other alone.
-const VALUE: &str = if flavor::CHECKS_FOR_UPDATES {
-    "Nebula"
-} else {
+const VALUE: &str = if flavor::IS_DEV {
     "Nebula Dev"
+} else {
+    "Nebula"
 };
 
-fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
-    text.as_ref().encode_wide().chain(once(0)).collect()
-}
+/// The longest command Windows runs from this key, in UTF-16 units.
+const MAX_COMMAND_UNITS: usize = 260;
 
 /// The longest path Windows allows, in UTF-16 units.
 const MAX_PATH_UNITS: usize = 32_768;
@@ -86,21 +90,25 @@ fn target_of(command: &OsStr) -> PathBuf {
     PathBuf::from(command.to_string_lossy().trim_matches('"'))
 }
 
-fn downloads_dir() -> Option<PathBuf> {
-    let mut text = null_mut();
-    // SAFETY: on success `text` is a NUL-terminated string, which is read before it is freed.
-    // Freeing a null pointer does nothing.
-    unsafe {
-        let result = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut text);
-        let dir = (result >= 0 && !text.is_null()).then(|| {
-            let length = (0..).take_while(|at| *text.add(*at) != 0).count();
-            PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(
-                text, length,
-            )))
-        });
-        CoTaskMemFree(text.cast());
-        dir
-    }
+/// Whether the user switched the entry off in Task Manager. Windows notes that as an odd first
+/// byte, and has no note at all for an entry nobody touched.
+fn is_blocked(key: &str, value: &str) -> bool {
+    let (key, value) = (wide(key), wide(value));
+    let mut data = [0u8; 64];
+    let mut bytes = data.len() as u32;
+    // SAFETY: both names are NUL-terminated, and `bytes` is the size of `data`.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_BINARY,
+            null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    status == ERROR_SUCCESS && bytes > 0 && data[0] % 2 == 1
 }
 
 fn is_inside(exe: &Path, dir: &Path) -> bool {
@@ -111,7 +119,8 @@ fn is_inside(exe: &Path, dir: &Path) -> bool {
 
 /// Whether this copy is in a folder that programs are only passing through.
 fn is_passing_through(exe: &Path) -> bool {
-    is_inside(exe, &std::env::temp_dir()) || downloads_dir().is_some_and(|dir| is_inside(exe, &dir))
+    is_inside(exe, &std::env::temp_dir())
+        || known_folder(&FOLDERID_Downloads).is_some_and(|dir| is_inside(exe, &dir))
 }
 
 fn write(key: &str, value: &str, text: &OsStr) -> Result<(), String> {
@@ -148,9 +157,24 @@ fn delete(key: &str, value: &str) -> Result<(), String> {
 
 fn set_in(key: &str, value: &str, exe: Option<&Path>) -> Result<(), String> {
     match exe {
-        Some(exe) => write(key, value, &command_for(exe)),
+        Some(exe) => {
+            let command = command_for(exe);
+            if command.encode_wide().count() > MAX_COMMAND_UNITS {
+                return Err("the path of Nebula's folder is too long for that".into());
+            }
+            write(key, value, &command)
+        }
         None => delete(key, value),
     }
+}
+
+/// Also takes back a "no" from Task Manager, as the user now asked for it here.
+fn switch_in(key: &str, approved: &str, value: &str, exe: Option<&Path>) -> Result<(), String> {
+    set_in(key, value, exe)?;
+    if exe.is_some() && is_blocked(approved, value) {
+        delete(approved, value)?;
+    }
+    Ok(())
 }
 
 /// Points an existing entry at `exe`. Never adds one. A copy that is passing through only takes
@@ -159,34 +183,40 @@ fn refresh_in(key: &str, value: &str, exe: &Path, is_passing: bool) -> Result<()
     let Some(command) = read(key, value) else {
         return Ok(());
     };
-    if is_passing && target_of(&command).is_file() {
+    if command == command_for(exe) || (is_passing && target_of(&command).is_file()) {
         return Ok(());
     }
     set_in(key, value, Some(exe))
 }
 
-fn current_exe() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))
-}
-
 pub fn is_enabled() -> bool {
-    exists(RUN_KEY, VALUE)
+    exists(RUN_KEY, VALUE) && !is_blocked(APPROVED_KEY, VALUE)
 }
 
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
-    let exe = enabled.then(current_exe).transpose()?;
+    let exe = enabled.then(setup::current_exe).transpose()?;
     set_for(exe.as_deref())
 }
 
 /// Starts `exe` with Windows, or nothing. Setup uses it, as it runs from another copy.
 pub fn set_for(exe: Option<&Path>) -> Result<(), String> {
-    set_in(RUN_KEY, VALUE, exe)
+    switch_in(RUN_KEY, APPROVED_KEY, VALUE, exe)
+}
+
+/// A copy built for testing must not take over the entry of the installed one. The dev build is
+/// always run from where it was built, and has an entry of its own.
+fn is_test_build(exe: &Path) -> bool {
+    cfg!(debug_assertions) || (flavor::CHECKS_FOR_UPDATES && setup::is_in_source_folder(exe))
 }
 
 /// Call at launch, so an entry still works after Nebula has been moved or reinstalled.
 pub fn refresh_path() {
-    let result =
-        current_exe().and_then(|exe| refresh_in(RUN_KEY, VALUE, &exe, is_passing_through(&exe)));
+    let result = setup::current_exe().and_then(|exe| {
+        if is_test_build(&exe) {
+            return Ok(());
+        }
+        refresh_in(RUN_KEY, VALUE, &exe, is_passing_through(&exe))
+    });
     if let Err(e) = result {
         eprintln!("{e}");
     }
@@ -194,7 +224,7 @@ pub fn refresh_path() {
 
 #[cfg(test)]
 mod tests {
-    use windows_sys::Win32::System::Registry::RegDeleteTreeW;
+    use windows_sys::Win32::System::Registry::{RegDeleteTreeW, REG_BINARY};
 
     use super::*;
 
@@ -250,12 +280,66 @@ mod tests {
         assert_eq!(target_of(&read(key, VALUE).unwrap()), download);
     }
 
+    fn write_note(key: &str, first: u8) {
+        let (key, value) = (wide(key), wide(VALUE));
+        let data = [first, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        // SAFETY: the names are NUL-terminated, and the length is the one of `data`.
+        let status = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value.as_ptr(),
+                REG_BINARY,
+                data.as_ptr().cast(),
+                data.len() as u32,
+            )
+        };
+        assert_eq!(status, ERROR_SUCCESS);
+    }
+
+    #[test]
+    fn switching_it_on_takes_back_a_no_from_task_manager() {
+        let key = TestKey(format!(r"Software\Nebula-Test-{}-c", std::process::id()));
+        let (run, approved) = (format!(r"{}\Run", key.0), format!(r"{}\Approved", key.0));
+        let exe = Path::new(r"D:\Nebula.exe");
+        assert!(!is_blocked(&approved, VALUE));
+        for (first, is_off) in [(2, false), (3, true), (6, false), (7, true)] {
+            write_note(&approved, first);
+            assert_eq!(is_blocked(&approved, VALUE), is_off, "{first}");
+        }
+        // Only the user may take it back, not a launch or switching it off.
+        refresh_in(&run, VALUE, exe, false).unwrap();
+        switch_in(&run, &approved, VALUE, None).unwrap();
+        assert!(is_blocked(&approved, VALUE));
+        switch_in(&run, &approved, VALUE, Some(exe)).unwrap();
+        assert!(exists(&run, VALUE) && !is_blocked(&approved, VALUE));
+    }
+
+    #[test]
+    fn a_path_windows_would_not_run_is_refused() {
+        let key = TestKey(format!(r"Software\Nebula-Test-{}-d", std::process::id()));
+        let key = key.0.as_str();
+        // With both quotes, this is exactly as long as allowed.
+        let longest = format!(r"C:\{}", "a".repeat(MAX_COMMAND_UNITS - 5));
+        set_in(key, VALUE, Some(Path::new(&longest))).unwrap();
+        let error = set_in(key, VALUE, Some(Path::new(&format!("{longest}a")))).unwrap_err();
+        assert!(error.contains("too long"), "{error}");
+        assert_eq!(target_of(&read(key, VALUE).unwrap()), Path::new(&longest));
+    }
+
+    #[test]
+    fn a_copy_built_for_testing_leaves_the_entry_alone() {
+        assert!(is_test_build(Path::new(
+            r"C:\Program Files\Nebula\Nebula.exe"
+        )));
+    }
+
     #[test]
     fn temp_and_downloads_are_passed_through() {
         assert!(is_passing_through(
             &std::env::temp_dir().join("a").join("Nebula.exe")
         ));
-        let downloads = downloads_dir().unwrap();
+        let downloads = known_folder(&FOLDERID_Downloads).unwrap();
         assert!(is_passing_through(&downloads.join("Nebula.exe")));
         assert!(!is_passing_through(Path::new(
             r"C:\Program Files\Nebula\Nebula.exe"

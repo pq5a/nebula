@@ -7,10 +7,12 @@ use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{WebContext, WebView, WebViewBuilder, RGBA};
 
 use crate::{
+    alarm::Alarm,
     app::AppEvent,
     flavor, links,
     lookup::{self, Avatar},
-    message, pane, places, prefs,
+    message, pane, places, prefs, region,
+    saver::{self, Notes, Saved, Saver},
     siblings::{self, News},
     themes, userdata,
 };
@@ -21,13 +23,15 @@ const OLD_PROFILE_DIR: &str = "dock";
 const CARDS: [&str; 6] = ["time", "weather", "discord", "lookup", "notes", "timer"];
 /// Cards that stay off until the user switches them on.
 const OPT_IN: [&str; 2] = ["notes", "timer"];
+pub const ON_KEY: &str = "dock";
+pub const ORDER_KEY: &str = "dock-order";
 pub const HIDDEN_KEY: &str = "dock-hidden";
 pub const SIDE_KEY: &str = "dock-side";
 pub const WEATHER_CARD: &str = "weather";
-const MAX_NAME_CHARS: usize = 200;
+const MAX_TEXT_CHARS: usize = 200;
 pub const NOTES_KEY: &str = "dock-notes";
 pub const TIMER_KEY: &str = "dock-timer";
-const MAX_NOTES_CHARS: usize = 4000;
+pub const MAX_NOTES_CHARS: usize = 4000;
 const MAX_TIMER_MS: u64 = 24 * 60 * 60 * 1000;
 /// Far beyond any real clock, and still exact as a JavaScript number.
 const MAX_END_MS: u64 = 100_000_000_000_000;
@@ -36,7 +40,7 @@ const MAX_END_MS: u64 = 100_000_000_000_000;
 pub const WIDTH: f64 = 320.0;
 
 pub fn saved(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "dock").is_some_and(|value| value == "on")
+    userdata::get(data_dir, ON_KEY).is_some_and(|value| value == "on")
 }
 
 /// Whether the dock should be open. Full performance keeps it closed without forgetting it.
@@ -45,7 +49,7 @@ pub fn is_wanted(data_dir: &Path) -> bool {
 }
 
 pub fn save(data_dir: &Path, is_on: bool) -> io::Result<()> {
-    prefs::set_switch(data_dir, "dock", is_on)
+    prefs::set_switch(data_dir, ON_KEY, is_on)
 }
 
 /// Reads a list of cards like `weather,time`, with none named twice.
@@ -128,7 +132,7 @@ pub fn hidden(data_dir: &Path) -> Vec<&'static str> {
 
 /// Saves the switched-off cards chosen in the settings menu.
 pub fn save_hidden(data_dir: &Path, hidden: &[&str]) -> io::Result<()> {
-    userdata::set(data_dir, HIDDEN_KEY, &stored_hidden(hidden))
+    userdata::set_later(data_dir, HIDDEN_KEY, &stored_hidden(hidden))
 }
 
 /// Checks the notes as a JSON string and returns them in the one-line form that is saved.
@@ -139,6 +143,29 @@ pub fn parse_notes(text: &str) -> Option<String> {
     }
     let notes: String = serde_json::from_str(text).ok()?;
     (notes.chars().count() <= MAX_NOTES_CHARS).then(|| Value::from(notes).to_string())
+}
+
+/// Reads notes the page wants saved, and the ones they were typed over.
+fn parse_notes_change(text: &str) -> Option<Notes> {
+    // Each of the two as long as above, and the names around them.
+    if text.len() > 2 * (MAX_NOTES_CHARS * 6 + 2) + 20 {
+        return None;
+    }
+    let value: Value = serde_json::from_str(text).ok()?;
+    let field = |key: &str| {
+        let text = value.get(key)?.as_str()?;
+        (text.chars().count() <= MAX_NOTES_CHARS).then(|| text.to_owned())
+    };
+    Some(Notes {
+        base: field("base")?,
+        text: field("text")?,
+    })
+}
+
+/// When a running timer ends.
+pub fn timer_end(timer: &Value) -> Option<u64> {
+    let is_running = timer.get("mode")?.as_str()? == "run";
+    timer.get("end")?.as_u64().filter(|_| is_running)
 }
 
 /// Checks the timer's state and keeps only the fields its mode uses.
@@ -165,16 +192,17 @@ fn saved_cards(data_dir: &Path) -> (String, String) {
     (saved(NOTES_KEY, parse_notes), saved(TIMER_KEY, parse_timer))
 }
 
-/// The saved notes and timer, for the page to start from.
-fn cards_startup(data_dir: &Path) -> String {
-    let (notes, timer) = saved_cards(data_dir);
-    format!("\nwindow.__nebulaNotes = {notes};\nwindow.__nebulaTimer = {timer};")
+/// The notes and timer for the page to start from. `unsaved` are notes that could not be saved
+/// before the dock closed, which the page then tries again.
+fn cards_startup(data_dir: &Path, unsaved: Option<String>) -> String {
+    let (saved, timer) = saved_cards(data_dir);
+    let is_unsaved = unsaved.is_some();
+    let notes = unsaved.map_or(saved, |text| Value::from(text).to_string());
+    format!("\nwindow.__nebulaNotes = {notes};\nwindow.__nebulaNotesUnsaved = {is_unsaved};\nwindow.__nebulaTimer = {timer};")
 }
 
-fn save_card(data_dir: &Path, key: &str, value: &str) {
-    if let Err(e) = userdata::set(data_dir, key, value) {
-        eprintln!("could not save {key}: {e}");
-    }
+fn end_of(timer: &str) -> Option<u64> {
+    timer_end(&serde_json::from_str(timer).ok()?)
 }
 
 /// Removes the browser profile older versions kept for the dock. It only held a cache.
@@ -188,7 +216,7 @@ pub fn remove_old_profile(data_dir: &Path) {
 }
 
 fn saved_order(data_dir: &Path) -> Vec<&'static str> {
-    userdata::get(data_dir, "dock-order")
+    userdata::get(data_dir, ORDER_KEY)
         .and_then(|text| parse_order(&text))
         .unwrap_or_else(|| CARDS.to_vec())
 }
@@ -201,11 +229,34 @@ pub fn clock_json(data_dir: &Path) -> Value {
 /// Checks a profile reported by the page before it is shown in the dock.
 pub fn clean_profile(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
-    let name = value.as_object()?.get("name")?.as_str()?;
-    if name.trim().is_empty() || name.chars().count() > MAX_NAME_CHARS {
-        return None;
+    let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    let short = |key: &str| {
+        let text = field(key);
+        (text.chars().count() <= MAX_TEXT_CHARS).then_some(text)
+    };
+    let name = short("name").filter(|name| !name.is_empty())?;
+    let id = lookup::parse_id(field("id")).map_or("", |_| field("id"));
+    let avatar = Some(field("avatar")).filter(|url| links::is_discord_picture(url));
+    Some(
+        json!({
+            "name": name,
+            "username": short("username").unwrap_or(""),
+            "id": id,
+            "joined": short("joined").unwrap_or(""),
+            "status": short("status").unwrap_or(""),
+            "avatar": avatar.unwrap_or(""),
+            "isSignedIn": value.get("isSignedIn").and_then(Value::as_bool).unwrap_or(true),
+        })
+        .to_string(),
+    )
+}
+
+/// Tells the other windows about something that was saved.
+fn tell_saved(what: &str, result: io::Result<()>) {
+    match result {
+        Ok(()) => siblings::tell(News::Cards),
+        Err(e) => eprintln!("could not save {what}: {e}"),
     }
-    Some(value.to_string())
 }
 
 /// The edge of the window the dock is on.
@@ -242,6 +293,7 @@ pub struct Dock {
     // Declared first so the view is dropped before the context it uses.
     pub view: WebView,
     pub side: Side,
+    alarm: Alarm,
     _context: WebContext,
 }
 
@@ -262,13 +314,14 @@ impl Dock {
         data_dir: &Path,
         background: RGBA,
         is_locked: bool,
+        saver: &Saver,
         proxy: EventLoopProxy<AppEvent>,
     ) -> wry::Result<Self> {
         // The same profile and arguments as Discord's pane, so both share one browser.
         let mut context = WebContext::new(Some(data_dir.to_path_buf()));
         let side = side(data_dir);
         let startup = format!(
-            "window.__nebulaCursor = {};\nwindow.__nebulaCursorPicture = {};\nwindow.__nebulaSide = {};\nwindow.__nebulaFont = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaHidden = {};\nwindow.__nebulaClockPlace = {};\nwindow.__nebulaIsLocked = {is_locked};\nwindow.__nebulaFirstPalette = {};",
+            "window.__nebulaCursor = {};\nwindow.__nebulaCursorPicture = {};\nwindow.__nebulaSide = {};\nwindow.__nebulaFont = {};\nwindow.__nebulaDockOrder = {};\nwindow.__nebulaHidden = {};\nwindow.__nebulaClockPlace = {};\nwindow.__nebulaRegion = {};\nwindow.__nebulaIsLocked = {is_locked};\nwindow.__nebulaFirstPalette = {};",
             Value::from(prefs::cursor(data_dir)),
             Value::from(prefs::cursor_picture(data_dir)),
             Value::from(side.id()),
@@ -276,9 +329,15 @@ impl Dock {
             Value::from(saved_order(data_dir)),
             Value::from(hidden(data_dir)),
             clock_json(data_dir),
+            region::json(),
             first_palette(data_dir),
-        ) + &cards_startup(data_dir);
-        let save_dir = data_dir.to_path_buf();
+        ) + &cards_startup(data_dir, saver.unsaved_notes());
+        let due_proxy = proxy.clone();
+        let alarm = Alarm::start(move |end| {
+            let _ = due_proxy.send_event(AppEvent::TimerDue(end));
+        });
+        alarm.set(end_of(&saved_cards(data_dir).1));
+        let (save_dir, saver, page_alarm) = (data_dir.to_path_buf(), saver.clone(), alarm.clone());
         let builder = WebViewBuilder::with_web_context(&mut context)
             .with_html(pane::html_with_startup(HTML, &startup))
             .with_bounds(pane::dock_rect(window, side))
@@ -313,21 +372,51 @@ impl Dock {
                 {
                     let _ = proxy.send_event(AppEvent::SaveAvatar(avatar));
                 } else if let Some(order) = body.strip_prefix("dock-order:").and_then(parse_order) {
-                    if let Err(e) = userdata::set(&save_dir, "dock-order", &order.join(",")) {
-                        eprintln!("could not save the dock order: {e}");
+                    let dir = save_dir.clone();
+                    saver.run(move || {
+                        let saved = userdata::set(&dir, ORDER_KEY, &order.join(","));
+                        tell_saved("the dock order", saved);
+                    });
+                } else if let Some(change) = body.strip_prefix("notes-set:") {
+                    let proxy = proxy.clone();
+                    let done = move |saved: Saved| {
+                        if saved.result.is_ok() {
+                            siblings::tell(News::Cards);
+                        }
+                        let _ = proxy.send_event(AppEvent::NotesSaved(saved));
+                    };
+                    match parse_notes_change(change) {
+                        Some(notes) => saver.save_notes(&save_dir, notes, done),
+                        None => done(Saved {
+                            sent: String::new(),
+                            result: Err("These notes cannot be saved.".into()),
+                        }),
                     }
-                } else if let Some(notes) = body.strip_prefix("notes-set:").and_then(parse_notes) {
-                    save_card(&save_dir, NOTES_KEY, &notes);
-                    siblings::tell(News::Cards);
                 } else if let Some(timer) = body.strip_prefix("timer-set:").and_then(parse_timer) {
-                    save_card(&save_dir, TIMER_KEY, &timer);
-                    siblings::tell(News::Cards);
+                    page_alarm.set(end_of(&timer));
+                    let dir = save_dir.clone();
+                    saver.run(move || tell_saved("the timer", saver::save_timer(&dir, &timer)));
+                } else if let Some(end) = body.strip_prefix("timer-done:") {
+                    if let Ok(end) = end.parse() {
+                        let (dir, proxy) = (save_dir.clone(), proxy.clone());
+                        saver.run(move || {
+                            let result = saver::finish_timer(&dir, end);
+                            // Two alarms are better than none.
+                            if *result.as_ref().unwrap_or(&true) {
+                                let _ = proxy.send_event(AppEvent::Chime);
+                                tell_saved("the timer", result.map(|_| ()));
+                            }
+                        });
+                    }
+                } else if body == "cards:get" {
+                    let _ = proxy.send_event(AppEvent::CardsWanted);
                 }
             });
         let view = pane::with_browser_args(builder).build_as_child(window)?;
         Ok(Self {
             view,
             side,
+            alarm,
             _context: context,
         })
     }
@@ -344,17 +433,30 @@ impl Dock {
         self.call("__nebulaSetSide", &Value::from(side.id()).to_string());
     }
 
-    /// Shows the notes and timer another window saved.
+    /// Says what came of saving the notes.
+    pub fn send_notes_saved(&self, saved: &Saved) {
+        let (text, error) = match &saved.result {
+            Ok(text) => (Some(text), None),
+            Err(e) => (None, Some(e)),
+        };
+        let reply = json!({ "sent": saved.sent, "text": text, "error": error });
+        self.call("__nebulaNotesSaved", &reply.to_string());
+    }
+
+    /// Shows the card order, notes and timer another window saved.
     pub fn send_cards(&self, data_dir: &Path) {
+        let order = Value::from(saved_order(data_dir));
+        self.call("__nebulaSetOrder", &order.to_string());
         let (notes, timer) = saved_cards(data_dir);
+        self.alarm.set(end_of(&timer));
         self.call("__nebulaCards", &format!("{notes}, {timer}"));
     }
 
     /// Calls one of the dock page's `window.__nebula*` functions.
     pub fn call(&self, function: &str, argument: &str) {
-        let _ = self.view.evaluate_script(&format!(
-            "window.{function} && window.{function}({argument});"
-        ));
+        let _ = self
+            .view
+            .evaluate_script(&pane::page_call(function, argument));
     }
 }
 
@@ -431,19 +533,20 @@ mod tests {
 
     #[test]
     fn saved_cards_survive_the_settings_file() {
-        let dir = std::env::temp_dir().join(format!("nebula-dock-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("dock");
         assert_eq!(hidden(&dir), ["notes", "timer"]);
         save_hidden(&dir, &["weather"]).unwrap();
         assert_eq!(hidden(&dir), ["weather"]);
 
         let typed = "a=b\r\n  second line \u{2028} \"</script>\" 🌙 ";
         let sent = Value::from(typed).to_string();
-        save_card(&dir, NOTES_KEY, &parse_notes(&sent).unwrap());
+        userdata::set(&dir, NOTES_KEY, &parse_notes(&sent).unwrap()).unwrap();
         let read: String = serde_json::from_str(&userdata::get(&dir, NOTES_KEY).unwrap()).unwrap();
         assert_eq!(read, typed);
-        assert!(cards_startup(&dir).contains("window.__nebulaTimer = null;"));
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(cards_startup(&dir, None).contains("window.__nebulaTimer = null;"));
+        // Ones that could not be saved are newer.
+        let startup = cards_startup(&dir, Some("new".into()));
+        assert!(startup.contains("__nebulaNotes = \"new\";\nwindow.__nebulaNotesUnsaved = true;"));
     }
 
     #[test]
@@ -487,9 +590,90 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_notes_has_both_versions() {
+        let change = |base: &str, text: &str| {
+            parse_notes_change(&json!({ "base": base, "text": text }).to_string())
+        };
+        let notes = change("a", "a\nb").unwrap();
+        assert_eq!((notes.base.as_str(), notes.text.as_str()), ("a", "a\nb"));
+        let longest = "\u{1}".repeat(MAX_NOTES_CHARS);
+        assert!(change(&longest, &longest).is_some());
+        assert_eq!(change("", &"a".repeat(MAX_NOTES_CHARS + 1)), None);
+        for bad in ["\"a\"", r#"{"text":"a"}"#, r#"{"base":1,"text":"a"}"#, ""] {
+            assert_eq!(parse_notes_change(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_running_timer_has_an_end() {
+        let end = |text: &str| end_of(&parse_timer(text).unwrap());
+        assert_eq!(end(r#"{"mode":"run","total":60000,"end":5}"#), Some(5));
+        assert_eq!(end(r#"{"mode":"done","total":60000,"end":5}"#), None);
+        assert_eq!(end_of("null"), None);
+    }
+
+    /// The part of `page` between the first `start` and the `end` after it.
+    fn between<'a>(page: &'a str, start: &str, end: &str) -> &'a str {
+        let rest = page.split_once(start).expect(start).1;
+        rest.split_once(end).expect(end).0
+    }
+
+    /// Nebula's pages each have lists of their own, which have to name the same things.
+    #[test]
+    fn the_pages_know_every_card_and_cursor() {
+        let chrome = include_str!("chrome.js").replace('\r', "");
+        let setup = include_str!("setup.html").replace('\r', "");
+        let dock = HTML.replace('\r', "");
+
+        let ids = |list: &str| -> Vec<String> {
+            list.split("{ id: \"")
+                .skip(1)
+                .map(|entry| entry.split('"').next().unwrap().to_owned())
+                .collect()
+        };
+        let widgets = between(&chrome, "var WIDGETS = [", "\n  ];");
+        assert_eq!(ids(widgets), CARDS);
+        assert_eq!(between(&setup, "var WIDGETS = [", "\n  ];"), widgets);
+        let names = between(&dock, "var CARD_NAMES = {", "};");
+        for card in CARDS {
+            assert!(names.contains(&format!("{card}: \"")), "{card}");
+            assert!(dock.contains(&format!("data-card=\"{card}\">")), "{card}");
+        }
+
+        let cursors = between(&chrome, "var CURSORS = [", "\n  ];");
+        assert_eq!(between(&setup, "var CURSORS = [", "\n  ];"), cursors);
+        // The first is the system's own, which is not drawn.
+        let shapes = between(&dock, "var CURSOR_SHAPES = {", "\n    };");
+        for (id, entry) in ids(cursors)
+            .iter()
+            .zip(cursors.split("{ id: ").skip(1))
+            .skip(1)
+        {
+            let shape = between(entry, "shape: '", "'");
+            assert!(shapes.contains(&format!("{id}: '{shape}'")), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_profile_keeps_only_what_the_card_shows() {
+        let text = r#"{"name":" kil ","id":"80351110224678912","avatar":"https://cdn.discordapp.com/a.png",
+            "status":"Signed in","isSignedIn":false,"evil":1}"#;
+        let profile: Value = serde_json::from_str(&clean_profile(text).unwrap()).unwrap();
+        assert_eq!(profile["name"], "kil");
+        assert_eq!(profile["id"], "80351110224678912");
+        assert_eq!(profile["avatar"], "https://cdn.discordapp.com/a.png");
+        assert_eq!(profile["isSignedIn"], false);
+        assert!(profile.get("evil").is_none());
+        let text = r#"{"name":"kil","id":"x","avatar":"https://example.com/a.png"}"#;
+        let profile: Value = serde_json::from_str(&clean_profile(text).unwrap()).unwrap();
+        assert_eq!(
+            (&profile["id"], &profile["avatar"]),
+            (&json!(""), &json!(""))
+        );
+    }
+
+    #[test]
     fn profile_needs_a_name() {
-        let ok = clean_profile(r#"{"name":"kil","avatar":"https://x/y.png"}"#).unwrap();
-        assert!(ok.contains("\"name\":\"kil\""));
         assert_eq!(clean_profile(r#"{"name":"  "}"#), None);
         assert_eq!(clean_profile(r#"{"avatar":"x"}"#), None);
         assert_eq!(clean_profile(r#"["kil"]"#), None);
@@ -510,17 +694,15 @@ mod tests {
 
     #[test]
     fn an_older_or_damaged_order_still_names_every_card() {
-        let dir = std::env::temp_dir().join(format!("nebula-dock-order-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("dock-order");
         assert_eq!(saved_order(&dir), CARDS);
-        userdata::set(&dir, "dock-order", "discord,weather,time,lookup").unwrap();
+        userdata::set(&dir, ORDER_KEY, "discord,weather,time,lookup").unwrap();
         assert_eq!(
             saved_order(&dir),
             ["discord", "weather", "time", "lookup", "notes", "timer"]
         );
-        userdata::set(&dir, "dock-order", "discord,discord").unwrap();
+        userdata::set(&dir, ORDER_KEY, "discord,discord").unwrap();
         assert_eq!(saved_order(&dir), CARDS);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -572,16 +754,14 @@ mod tests {
 
     #[test]
     fn saved_cards_cannot_break_out_of_the_page() {
-        let dir = std::env::temp_dir().join(format!("nebula-dock-page-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("dock-page");
         userdata::set(&dir, NOTES_KEY, r#""</script><b>""#).unwrap();
         userdata::set(&dir, TIMER_KEY, r#"{"mode":"set","total":1}"#).unwrap();
-        let startup = cards_startup(&dir);
+        let startup = cards_startup(&dir, None);
         assert!(startup.contains("window.__nebulaTimer = null;"));
         let page = pane::html_with_startup("<head>", &startup);
         assert_eq!(page.matches("</script>").count(), 1, "{page}");
         userdata::set(&dir, NOTES_KEY, "alert(1)").unwrap();
-        assert!(cards_startup(&dir).contains("window.__nebulaNotes = null;"));
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(cards_startup(&dir, None).contains("window.__nebulaNotes = null;"));
     }
 }

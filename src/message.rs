@@ -81,19 +81,19 @@ pub enum PageMessage<'a> {
     /// A place as JSON, or `auto`.
     WeatherPlace(&'a str),
     ClockPlace(&'a str),
-    /// The password that locks the saved accounts. Empty leaves them out.
-    Export(&'a str),
+    /// Nebula asks for the password itself, in a page of its own. The same goes for `Import`.
+    Export,
     Import,
-    ImportUnlock(&'a str),
-    ImportCancel,
     /// A copy of everything Vencord saved, as JSON.
     VencordData(&'a str),
+    /// Asks for the newest of those copies.
+    VencordCopy,
     /// Lock Nebula, or choose a PIN if there is none.
     Lock,
     /// Open the lock screen to choose, change or remove the PIN.
     LockSetup(lock::Mode),
+    /// These two only open Nebula's own question.
     WipeAll,
-    WipeClose,
     SetupRestart,
     SetupFinish(&'a str),
     SetupClose,
@@ -144,14 +144,14 @@ impl<'a> PageMessage<'a> {
             "background-get" => Self::BackgroundGet,
             "background-clear" => Self::BackgroundClear,
             "font-list" => Self::FontList,
+            "export" => Self::Export,
             "import" => Self::Import,
-            "import-cancel" => Self::ImportCancel,
+            "vencord-copy" => Self::VencordCopy,
             "lock" => Self::Lock,
             "lock:set" => Self::LockSetup(lock::Mode::Set),
             "lock:change" => Self::LockSetup(lock::Mode::Change),
             "lock:remove" => Self::LockSetup(lock::Mode::Remove),
             "wipe:all" => Self::WipeAll,
-            "wipe:close" => Self::WipeClose,
             "setup:restart" => Self::SetupRestart,
             "setup:close" => Self::SetupClose,
             _ => {
@@ -198,8 +198,6 @@ impl<'a> PageMessage<'a> {
                     "place-search" => Self::PlaceSearch(value),
                     "weather-place" => Self::WeatherPlace(value),
                     "clock-place" => Self::ClockPlace(value),
-                    "export" => Self::Export(value),
-                    "import-unlock" => Self::ImportUnlock(value),
                     "profile" => Self::Profile(value),
                     "vencord-data" => Self::VencordData(value),
                     _ => return None,
@@ -209,8 +207,9 @@ impl<'a> PageMessage<'a> {
         Some(message)
     }
 
-    /// Whether Discord's page may still send this while Nebula is locked. That is only what it
-    /// reports by itself, never what someone has to click.
+    /// Whether Discord's page may still send this while Nebula is locked, or while one of Nebula's
+    /// own questions covers it. That is only what it reports by itself, never what someone has to
+    /// click, and nothing that is answered with saved data.
     pub fn works_while_locked(&self) -> bool {
         matches!(
             self,
@@ -223,14 +222,19 @@ impl<'a> PageMessage<'a> {
                 | Self::Profile(_)
                 | Self::LookupResult(_)
                 | Self::VencordData(_)
-                | Self::Account(accounts::Request::List | accounts::Request::LoginPage)
+                | Self::VencordCopy
+                | Self::Account(accounts::Request::LoginPage)
         )
     }
 
-    /// Only Discord's client is trusted with settings, accounts and files.
+    /// Only pages of `https://discord.com` may change settings. That is every script on them, as a
+    /// script can also change the path it seems to run at. So Nebula asks the user itself, in its
+    /// own page, before anything that touches accounts, passwords or everything that is saved.
     pub fn is_allowed_from(&self, sender: Sender) -> bool {
         match sender {
-            Sender::Discord => !matches!(self, Self::Retry),
+            Sender::Discord => {
+                !matches!(self, Self::Retry | Self::SetupFinish(_) | Self::SetupClose)
+            }
             Sender::OtherPage => matches!(self, Self::Window(_)),
             Sender::BuiltIn => matches!(
                 self,
@@ -275,13 +279,15 @@ mod tests {
         assert_eq!(allowed("close"), [true, true, true]);
         assert_eq!(allowed("resize:n"), [true, true, true]);
         assert_eq!(allowed("offline:retry"), [false, false, true]);
-        assert_eq!(allowed("setup:close"), [true, false, true]);
+        assert_eq!(allowed("setup:close"), [false, false, true]);
+        assert_eq!(allowed("setup:finish:{}"), [false, false, true]);
         assert_eq!(allowed("place-search:{}"), [true, false, true]);
         for text in [
             "wipe:all",
             "window:new",
             "import",
             "vencord-data:{}",
+            "vencord-copy",
             r#"{"op":"list"}"#,
         ] {
             assert_eq!(allowed(text), [true, false, false], "{text}");
@@ -422,20 +428,21 @@ mod tests {
     }
 
     #[test]
-    fn backup_passwords_are_kept_exactly() {
-        assert_eq!(PageMessage::parse("export:"), Some(PageMessage::Export("")));
-        assert_eq!(
-            PageMessage::parse("import-unlock: a:b "),
-            Some(PageMessage::ImportUnlock(" a:b "))
-        );
+    fn passwords_are_not_taken_from_the_page() {
+        assert_eq!(PageMessage::parse("export"), Some(PageMessage::Export));
         assert_eq!(PageMessage::parse("import"), Some(PageMessage::Import));
+        for text in ["export:", "export:pw", "import-unlock:pw", "wipe:close"] {
+            assert_eq!(PageMessage::parse(text), None, "{text}");
+        }
     }
 
     #[test]
     fn account_requests_are_json() {
         assert_eq!(
             PageMessage::parse(r#"{"op":"list"}"#),
-            Some(PageMessage::Account(accounts::Request::List))
+            Some(PageMessage::Account(accounts::Request::List {
+                email: String::new()
+            }))
         );
     }
 
@@ -469,7 +476,12 @@ mod tests {
     #[test]
     fn a_locked_page_can_only_report() {
         let works = |text: &str| PageMessage::parse(text).unwrap().works_while_locked();
-        for text in ["app:ready", "call:on", "streaming:off", r#"{"op":"list"}"#] {
+        for text in [
+            "app:ready",
+            "call:on",
+            "streaming:off",
+            r#"{"op":"login-page"}"#,
+        ] {
             assert!(works(text), "{text}");
         }
         for text in [
@@ -477,8 +489,10 @@ mod tests {
             "lock:remove",
             "split",
             "window:new",
-            "export:",
+            "export",
             "import",
+            r#"{"op":"list"}"#,
+            r#"{"op":"add"}"#,
             "theme:rose",
             "dock:off",
             "fullscreen:on",

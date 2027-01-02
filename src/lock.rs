@@ -4,20 +4,22 @@
 //! this Windows user, so the PIN is only kept as a slow hash and nothing is encrypted with it.
 
 use std::{
+    collections::BTreeMap,
     io,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Mutex,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use serde_json::{json, Value};
 use sha2::Sha256;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::{
-    accounts,
     backup::{from_hex, to_hex},
-    dock, prefs, themes, userdata,
+    prefs, themes, userdata,
 };
 
 const PIN_KEY: &str = "lock-pin";
@@ -29,8 +31,8 @@ pub const PIN_LENGTH: std::ops::RangeInclusive<usize> = 4..=64;
 const FREE_TRIES: u32 = 5;
 const FIRST_WAIT: u64 = 30;
 const LONGEST_WAIT: u64 = 300;
-const READ_RETRIES: u32 = 10;
-const READ_RETRY_DELAY: Duration = Duration::from_millis(50);
+const FILE_RETRIES: u32 = 10;
+const FILE_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// What the lock screen was opened for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,20 +61,26 @@ pub enum Check {
     Wrong {
         wait: u64,
     },
+    /// The saved PIN could not be read, so the one that was typed was not tried.
+    Unreadable,
+    /// There is no PIN any more.
+    NoPin,
 }
 
-/// The saved hash. The settings file can be busy for a moment, which must not open the lock.
-fn saved(data_dir: &Path) -> io::Result<Option<String>> {
-    let mut retries_left = READ_RETRIES;
-    loop {
-        match userdata::try_get(data_dir, PIN_KEY) {
-            Err(_) if retries_left > 0 => {
-                retries_left -= 1;
-                thread::sleep(READ_RETRY_DELAY);
-            }
+/// The settings file can be busy for a moment.
+fn with_retries<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..FILE_RETRIES {
+        match action() {
+            Err(_) => thread::sleep(FILE_RETRY_DELAY),
             result => return result,
         }
     }
+    action()
+}
+
+/// The saved hash. Not being able to read it must not open the lock.
+fn saved(data_dir: &Path) -> io::Result<Option<String>> {
+    with_retries(|| userdata::try_get(data_dir, PIN_KEY))
 }
 
 /// Whether there is a PIN. If that cannot be told, there is.
@@ -99,13 +107,12 @@ pub fn save_pin(data_dir: &Path, pin: &str) -> io::Result<()> {
     OsRng.fill_bytes(&mut salt);
     let key = hash(pin, &salt, ROUNDS);
     let text = format!("{ROUNDS}:{}:{}", to_hex(&salt), to_hex(&key));
-    userdata::set(data_dir, PIN_KEY, &text)?;
-    userdata::remove(data_dir, TRIES_KEY)
+    let values = BTreeMap::from([(PIN_KEY.to_owned(), text)]);
+    userdata::replace(data_dir, &[PIN_KEY, TRIES_KEY], &values)
 }
 
 pub fn remove_pin(data_dir: &Path) -> io::Result<()> {
-    userdata::remove(data_dir, PIN_KEY)?;
-    userdata::remove(data_dir, TRIES_KEY)
+    userdata::replace(data_dir, &[PIN_KEY, TRIES_KEY], &BTreeMap::new())
 }
 
 fn matches(saved: &str, pin: &str) -> bool {
@@ -122,20 +129,75 @@ fn matches(saved: &str, pin: &str) -> bool {
     (1..=ROUNDS).contains(&rounds) && hash(pin, &salt, rounds)[..] == key[..]
 }
 
+/// Seconds since Windows started, asleep or not. The clock would not do, as it can be set.
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_secs())
+    // SAFETY: this only reads a counter.
+    unsafe { GetTickCount64() / 1000 }
 }
 
 /// How many wrong PINs there were in a row, and when the last one was.
-fn tries(data_dir: &Path) -> (u32, u64) {
-    userdata::get(data_dir, TRIES_KEY)
-        .and_then(|text| {
-            let (count, at) = text.split_once(':')?;
-            Some((count.parse().ok()?, at.parse().ok()?))
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Tries {
+    count: u32,
+    last: u64,
+}
+
+/// Wrong PINs that could not be saved, by data folder. A full disk must not allow endless tries.
+static UNSAVED: Mutex<BTreeMap<PathBuf, Tries>> = Mutex::new(BTreeMap::new());
+
+fn unsaved(data_dir: &Path) -> Tries {
+    let list = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    list.get(data_dir).copied().unwrap_or_default()
+}
+
+fn set_unsaved(data_dir: &Path, tries: Option<Tries>) {
+    let mut list = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    match tries {
+        Some(tries) => list.insert(data_dir.to_path_buf(), tries),
+        None => list.remove(data_dir),
+    };
+}
+
+impl Tries {
+    fn parse(text: Option<&str>) -> Self {
+        text.and_then(|text| {
+            let (count, last) = text.split_once(':')?;
+            Some(Self {
+                count: count.parse().ok()?,
+                last: last.parse().ok()?,
+            })
         })
         .unwrap_or_default()
+    }
+
+    /// The ones that were saved and the ones that could not be.
+    fn of(data_dir: &Path, saved: Option<&str>) -> Self {
+        let (saved, unsaved) = (Self::parse(saved), unsaved(data_dir));
+        if unsaved.count > saved.count {
+            unsaved
+        } else {
+            saved
+        }
+    }
+
+    /// Seconds until the next try counts.
+    fn wait_at(self, now: u64) -> u64 {
+        // A last try that seems to be still to come was before Windows started again, or was
+        // saved by an older version, which used the clock. It was at least this long ago.
+        let passed = now.checked_sub(self.last).unwrap_or(now);
+        wait_after(self.count).saturating_sub(passed)
+    }
+
+    /// Counts one more, unless it is too soon for that.
+    fn add(self, now: u64) -> Result<Self, u64> {
+        match self.wait_at(now) {
+            0 => Ok(Self {
+                count: self.count.saturating_add(1),
+                last: now,
+            }),
+            wait => Err(wait),
+        }
+    }
 }
 
 fn wait_after(count: u32) -> u64 {
@@ -146,41 +208,63 @@ fn wait_after(count: u32) -> u64 {
 }
 
 fn wait_at(data_dir: &Path, now: u64) -> u64 {
-    let (count, last) = tries(data_dir);
-    // A clock that was set back must not lock the user out for years.
-    let passed = now.checked_sub(last).unwrap_or(u64::MAX);
-    wait_after(count).saturating_sub(passed)
+    Tries::of(data_dir, userdata::get(data_dir, TRIES_KEY).as_deref()).wait_at(now)
+}
+
+/// Counts a try as wrong before its PIN is looked at, so that several windows cannot each try one
+/// at the same moment. Returns how long to wait if it may not be tried yet.
+fn count_try(data_dir: &Path, now: u64) -> Result<Tries, u64> {
+    let counted = userdata::update(data_dir, |map| {
+        let tries = Tries::of(data_dir, map.get(TRIES_KEY).map(String::as_str)).add(now)?;
+        let text = format!("{}:{}", tries.count, tries.last);
+        map.insert(TRIES_KEY.to_owned(), text);
+        Ok(tries)
+    });
+    match counted {
+        Ok(result) => {
+            if result.is_ok() {
+                set_unsaved(data_dir, None);
+            }
+            result
+        }
+        Err(e) => {
+            eprintln!("could not save that a PIN was tried: {e}");
+            let saved = userdata::get(data_dir, TRIES_KEY);
+            let tries = Tries::of(data_dir, saved.as_deref()).add(now)?;
+            set_unsaved(data_dir, Some(tries));
+            Ok(tries)
+        }
+    }
 }
 
 /// Checks a PIN and counts the wrong ones. Takes a moment, so call it off the UI thread.
 pub fn check(data_dir: &Path, pin: &str) -> Check {
-    let wait = wait_at(data_dir, now());
-    if wait > 0 {
-        return Check::Wrong { wait };
-    }
-    if matches!(saved(data_dir), Ok(Some(saved)) if matches(&saved, pin)) {
-        if tries(data_dir).0 > 0 {
-            let _ = userdata::remove(data_dir, TRIES_KEY);
-        }
-        return Check::Right;
-    }
-    let count = tries(data_dir).0.saturating_add(1);
-    if let Err(e) = userdata::set(data_dir, TRIES_KEY, &format!("{count}:{}", now())) {
-        eprintln!("could not count a wrong PIN: {e}");
-    }
-    Check::Wrong {
-        wait: wait_after(count),
-    }
+    check_at(data_dir, pin, now())
 }
 
-/// Removes the PIN together with what it kept private. The browser data is cleared separately.
-pub fn reset(data_dir: &Path) -> io::Result<()> {
-    match std::fs::remove_file(data_dir.join(accounts::FILE_NAME)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+fn check_at(data_dir: &Path, pin: &str, now: u64) -> Check {
+    let saved = match saved(data_dir) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return Check::NoPin,
+        Err(e) => {
+            eprintln!("could not read the PIN: {e}");
+            return Check::Unreadable;
+        }
+    };
+    let tries = match count_try(data_dir, now) {
+        Ok(tries) => tries,
+        Err(wait) => return Check::Wrong { wait },
+    };
+    if !matches(&saved, pin) {
+        return Check::Wrong {
+            wait: wait_after(tries.count),
+        };
     }
-    userdata::remove(data_dir, dock::NOTES_KEY)?;
-    remove_pin(data_dir)
+    set_unsaved(data_dir, None);
+    if let Err(e) = with_retries(|| userdata::remove(data_dir, TRIES_KEY)) {
+        eprintln!("could not forget the wrong PINs: {e}");
+    }
+    Check::Right
 }
 
 /// What the lock screen starts with.
@@ -203,7 +287,6 @@ pub fn page_config(data_dir: &Path, mode: Mode, has_background: bool) -> Value {
 
 /// Every open window that is unlocked keeps an object with this name, so a new window can tell
 /// whether the user already entered the PIN. Windows removes it with the last of them.
-#[cfg(target_os = "windows")]
 mod platform {
     use std::{cell::Cell, ptr::null_mut};
 
@@ -260,28 +343,16 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-mod platform {
-    pub fn set_unlocked(_: bool) {}
-
-    pub fn is_any_unlocked() -> bool {
-        false
-    }
-}
-
 pub use platform::{is_any_unlocked, set_unlocked};
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::fs;
 
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nebula-lock-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> userdata::Scratch {
+        userdata::Scratch::new(&format!("lock-{name}"))
     }
 
     #[test]
@@ -293,10 +364,77 @@ mod tests {
         assert_eq!(check(&dir, "møon 7"), Check::Wrong { wait: 0 });
         assert_eq!(check(&dir, "MØON 7!"), Check::Wrong { wait: 0 });
         assert_eq!(check(&dir, "møon 7!"), Check::Right);
-        assert_eq!(tries(&dir).0, 0);
+        assert_eq!(userdata::get(&dir, TRIES_KEY), None);
         remove_pin(&dir).unwrap();
         assert!(!is_set(&dir));
-        assert_ne!(check(&dir, "møon 7!"), Check::Right);
+        assert_eq!(check(&dir, "møon 7!"), Check::NoPin);
+        assert_eq!(userdata::get(&dir, TRIES_KEY), None);
+    }
+
+    #[test]
+    fn wrong_pins_are_counted_and_then_have_to_wait() {
+        let dir = scratch("count");
+        save_pin(&dir, "1234").unwrap();
+        for count in 1..=4 {
+            assert_eq!(check_at(&dir, "0000", 1000), Check::Wrong { wait: 0 });
+            let saved = userdata::get(&dir, TRIES_KEY);
+            assert_eq!(saved, Some(format!("{count}:1000")));
+        }
+        assert_eq!(check_at(&dir, "0000", 1000), Check::Wrong { wait: 30 });
+        // Trying too early counts as nothing, and even the right PIN has to wait.
+        assert_eq!(check_at(&dir, "1234", 1010), Check::Wrong { wait: 20 });
+        assert_eq!(
+            userdata::get(&dir, TRIES_KEY).as_deref(),
+            Some("5:1000"),
+            "a try that was not allowed"
+        );
+        assert_eq!(check_at(&dir, "0000", 1030), Check::Wrong { wait: 60 });
+        assert_eq!(check_at(&dir, "1234", 1090), Check::Right);
+        assert_eq!(userdata::get(&dir, TRIES_KEY), None);
+    }
+
+    #[test]
+    fn several_windows_share_the_free_tries() {
+        let dir = scratch("windows");
+        save_pin(&dir, "1234").unwrap();
+        let windows: Vec<_> = (0..8)
+            .map(|_| {
+                let dir = dir.to_path_buf();
+                thread::spawn(move || count_try(&dir, 1000).is_ok())
+            })
+            .collect();
+        let allowed = windows.into_iter().filter_map(|w| w.join().ok());
+        assert_eq!(allowed.filter(|is_allowed| *is_allowed).count(), 5);
+    }
+
+    #[test]
+    fn tries_that_cannot_be_saved_still_count() {
+        let dir = scratch("full");
+        save_pin(&dir, "1234").unwrap();
+        // Nothing can be written over a folder.
+        let staged = dir.join("user-data.txt.tmp");
+        fs::create_dir(&staged).unwrap();
+        for _ in 0..4 {
+            assert_eq!(check_at(&dir, "0000", 1000), Check::Wrong { wait: 0 });
+        }
+        assert_eq!(check_at(&dir, "0000", 1000), Check::Wrong { wait: 30 });
+        assert_eq!(check_at(&dir, "1234", 1000), Check::Wrong { wait: 30 });
+        // Once the disk has room again, they are saved with the next one.
+        fs::remove_dir(&staged).unwrap();
+        assert_eq!(check_at(&dir, "0000", 1030), Check::Wrong { wait: 60 });
+        assert_eq!(userdata::get(&dir, TRIES_KEY).as_deref(), Some("6:1030"));
+        // The right PIN must work without room on the disk.
+        fs::create_dir(&staged).unwrap();
+        assert_eq!(check_at(&dir, "1234", 1090), Check::Right);
+    }
+
+    #[test]
+    fn a_pin_that_cannot_be_read_is_not_counted_as_wrong() {
+        let dir = scratch("unreadable");
+        fs::create_dir(dir.join("user-data.txt")).unwrap();
+        assert!(is_set(&dir));
+        assert_eq!(check(&dir, "1234"), Check::Unreadable);
+        assert_eq!(unsaved(&dir), Tries::default());
     }
 
     #[test]
@@ -331,7 +469,11 @@ mod tests {
         assert_eq!(wait_at(&dir, 1000), 30);
         assert_eq!(wait_at(&dir, 1029), 1);
         assert_eq!(wait_at(&dir, 1030), 0);
-        assert_eq!(wait_at(&dir, 10), 0);
+        // Windows was started again ten seconds ago.
+        assert_eq!(wait_at(&dir, 10), 20);
+        // Saved by an older version, with the time of the clock.
+        userdata::set(&dir, TRIES_KEY, "5:1790000000").unwrap();
+        assert_eq!(wait_at(&dir, 1000), 0);
         // Even the right PIN waits, or waiting would tell which one it is.
         userdata::set(&dir, TRIES_KEY, &format!("5:{}", now())).unwrap();
         assert!(matches!(check(&dir, "1234"), Check::Wrong { wait } if wait > 0));
@@ -347,20 +489,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resetting_removes_what_was_private() {
-        let dir = scratch("reset");
-        save_pin(&dir, "1234").unwrap();
-        fs::write(dir.join(accounts::FILE_NAME), "x").unwrap();
-        userdata::set(&dir, dock::NOTES_KEY, "\"private\"").unwrap();
-        userdata::set(&dir, "theme", "rose").unwrap();
-        reset(&dir).unwrap();
-        assert!(!is_set(&dir) && !dir.join(accounts::FILE_NAME).exists());
-        assert_eq!(userdata::get(&dir, dock::NOTES_KEY), None);
-        assert_eq!(userdata::get(&dir, "theme").as_deref(), Some("rose"));
-    }
-
-    #[cfg(target_os = "windows")]
     #[test]
     fn windows_can_tell_whether_another_is_unlocked() {
         let name = format!("NebulaTest-{}", std::process::id());

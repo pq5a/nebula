@@ -4,6 +4,10 @@ use tao::event_loop::ControlFlow;
 
 use crate::app::App;
 
+/// Whether this is the dev build. It has its own windows and its own entry for starting with Windows,
+/// so it can run beside the public one.
+pub const IS_DEV: bool = false;
+
 /// Whether newer GitHub releases are offered to the user.
 pub const CHECKS_FOR_UPDATES: bool = true;
 

@@ -1,32 +1,36 @@
 use std::{
-    ffi::OsStr,
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant},
+    process::Command,
 };
 
 use serde_json::Value;
 
 use crate::{
-    background, dock, instance,
+    background, dock, elevation, instance,
     places::{self, Place},
-    prefs, startup, themes, updater, userdata,
+    prefs,
+    shortcuts::{self, Details, Folders},
+    startup, themes,
+    updater::{self, Version},
+    userdata,
 };
 
 pub const HTML: &str = include_str!("setup.html");
 const EXE_NAME: &str = "Nebula.exe";
-const LINK_NAME: &str = "Nebula.lnk";
+/// What setup calls its shortcuts. The second is for when another app has the first.
+const LINK_NAMES: [&str; 2] = ["Nebula.lnk", "Nebula Discord.lnk"];
 /// Set in `build.rs`, and the same in every release. The dev build has them too.
 const PRODUCT: &str = "Nebula";
 const DESCRIPTION: &str = "Nebula Discord Client";
 /// Where setup last installed Nebula.
 const DIR_KEY: &str = "install-dir";
-const SELF_VERSION: &str = env!("CARGO_PKG_VERSION");
-const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The copy setup moved Nebula from. It ran setup, so it could not be deleted then.
+const MOVED_KEY: &str = "moved-from";
+
+pub fn current_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))
+}
 
 pub fn default_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -34,12 +38,9 @@ pub fn default_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
-fn legacy_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Programs")
-        .join("Nebula")
+/// Where early versions of setup put Nebula.
+pub fn legacy_dir() -> PathBuf {
+    default_dir().join("Programs").join("Nebula")
 }
 
 pub fn known_exes(extra: &Path) -> Vec<PathBuf> {
@@ -57,6 +58,33 @@ pub fn documents_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("Documents")
         .join("Nebula")
+}
+
+/// Whether this is the copy setup installed, not one that was just downloaded.
+pub fn is_installed(data_dir: &Path) -> bool {
+    let exe = std::env::current_exe().unwrap_or_default();
+    userdata::get(data_dir, DIR_KEY).is_some_and(|dir| {
+        exe.parent()
+            .is_some_and(|here| same_path(here, Path::new(&dir)))
+    })
+}
+
+/// Whether to offer a desktop and a Start menu shortcut. When setup runs again, those are the
+/// ones that are there now.
+pub fn current_shortcuts(data_dir: &Path) -> (bool, bool) {
+    if !is_installed(data_dir) {
+        return (true, true);
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return (true, true);
+    };
+    let folders = Folders::of_user();
+    // Somewhere unknown, it is offered as if for the first time.
+    let is_in = |folder: &Option<PathBuf>| {
+        let Some(dir) = folder else { return true };
+        !own_links(dir, &exe).is_empty()
+    };
+    (is_in(&folders.desktop), is_in(&folders.programs))
 }
 
 /// The install folder to offer when setup runs again, as the page's choice and custom path.
@@ -91,8 +119,9 @@ pub fn system_exe(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Whether setup was finished. If the settings are there but cannot be read, it was.
 pub fn is_done(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "setup-done").is_some()
+    userdata::try_get(data_dir, "setup-done").map_or(true, |done| done.is_some())
 }
 
 fn mark_done(data_dir: &Path) -> io::Result<()> {
@@ -271,17 +300,6 @@ pub fn parse_choices(
     })
 }
 
-type Version = (u64, u64, u64);
-
-pub fn parse_version(text: &str) -> Option<Version> {
-    let mut parts = text
-        .trim()
-        .trim_start_matches('v')
-        .split('.')
-        .map(|p| p.parse::<u64>().ok());
-    Some((parts.next()??, parts.next()??, parts.next()??))
-}
-
 fn show_version(v: Version) -> String {
     format!("{}.{}.{}", v.0, v.1, v.2)
 }
@@ -308,6 +326,19 @@ pub struct Scan {
 }
 
 impl Install {
+    fn new(exe: PathBuf, details: Details) -> Self {
+        Self {
+            exe,
+            version: updater::parse_file_version(&details.version).unwrap_or_default(),
+            product: details.product,
+            description: details.description,
+        }
+    }
+
+    fn read(exe: &Path) -> Self {
+        Self::new(exe.to_path_buf(), shortcuts::details(exe))
+    }
+
     fn is_nebula(&self) -> bool {
         self.product.trim() == PRODUCT && self.description.trim() == DESCRIPTION
     }
@@ -318,19 +349,58 @@ impl Install {
     }
 }
 
+/// Whether the file is some version of Nebula, by what it says about itself.
+pub fn is_nebula(exe: &Path) -> bool {
+    Install::read(exe).is_nebula()
+}
+
+fn is_named(path: &Path, name: &str) -> bool {
+    path.file_name()
+        .is_some_and(|own| own.eq_ignore_ascii_case(name))
+}
+
+/// Only a folder with this name may ever be deleted, and only once it is empty.
+pub fn is_nebula_dir(dir: &Path) -> bool {
+    is_named(dir, "Nebula")
+}
+
+/// Whether the drive or network folder that `path` is on can be reached at all.
+fn is_drive_there(path: &Path) -> bool {
+    path.ancestors().last().is_some_and(Path::exists)
+}
+
 impl Link {
+    fn read(path: PathBuf) -> Option<Self> {
+        let (target, description) = shortcuts::read(&path).ok()?;
+        Some(Self {
+            path,
+            target,
+            description,
+        })
+    }
+
     /// Whether this is a shortcut every version of setup makes, not one made by hand.
     fn is_from_setup(&self) -> bool {
-        self.description == PRODUCT
-            && self
-                .path
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case(LINK_NAME))
+        self.description == PRODUCT && LINK_NAMES.iter().any(|name| is_named(&self.path, name))
+    }
+
+    /// Whether setup may write a new shortcut over this one.
+    fn is_ours(&self) -> bool {
+        let target = Install::read(&self.target);
+        is_named(&self.target, EXE_NAME)
+            && !target.is_other_app()
+            && (target.is_nebula() || self.description == PRODUCT)
+    }
+
+    /// A shortcut of setup's that leads nowhere. One to a drive that is not plugged in may work
+    /// again later.
+    fn is_dead(&self) -> bool {
+        self.is_from_setup() && is_drive_there(&self.target) && !self.target.exists()
     }
 }
 
 /// Whether the exe was built in a source folder, as a dev build is.
-fn is_in_source_folder(exe: &Path) -> bool {
+pub fn is_in_source_folder(exe: &Path) -> bool {
     exe.ancestors()
         .skip(1)
         .take(4)
@@ -338,27 +408,31 @@ fn is_in_source_folder(exe: &Path) -> bool {
 }
 
 impl Scan {
+    /// Whether setup put Nebula there, as far as can be told: it is in a folder setup uses, or
+    /// one of setup's own shortcuts leads to it.
+    fn is_installed(&self, install: &Install, known_exes: &[PathBuf]) -> bool {
+        install.is_nebula()
+            && !is_in_source_folder(&install.exe)
+            && (known_exes
+                .iter()
+                .any(|known| same_path(known, &install.exe))
+                || self
+                    .links
+                    .iter()
+                    .any(|l| l.is_from_setup() && same_path(&l.target, &install.exe)))
+    }
+
     /// Leaves only what setup may replace and the wipe may delete: Nebula itself, in a folder
     /// setup uses or where one of its own shortcuts leads, and the shortcuts to it.
-    pub fn only_nebula(self, known_exes: &[PathBuf]) -> Self {
-        let Self { installs, links } = self;
-        let installs: Vec<Install> = installs
+    pub fn only_nebula(mut self, known_exes: &[PathBuf]) -> Self {
+        let installs = std::mem::take(&mut self.installs)
             .into_iter()
-            .filter(|i| {
-                i.is_nebula()
-                    && !is_in_source_folder(&i.exe)
-                    && (known_exes.iter().any(|known| same_path(known, &i.exe))
-                        || links
-                            .iter()
-                            .any(|l| l.is_from_setup() && same_path(&l.target, &i.exe)))
-            })
-            .collect();
-        let links = links
+            .filter(|i| self.is_installed(i, known_exes))
+            .collect::<Vec<_>>();
+        let links = self
+            .links
             .into_iter()
-            .filter(|l| {
-                installs.iter().any(|i| same_path(&i.exe, &l.target))
-                    || (l.is_from_setup() && !l.target.exists())
-            })
+            .filter(|l| installs.iter().any(|i| same_path(&i.exe, &l.target)) || l.is_dead())
             .collect();
         Self { installs, links }
     }
@@ -371,137 +445,23 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Runs the command and returns what it printed, giving up and killing it after `timeout`,
-/// so a blocked or hung program cannot leave setup waiting forever.
-fn run_within(mut command: Command, timeout: Duration) -> Result<String, String> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not run PowerShell: {e}"))?;
-    let mut pipe = child.stdout.take().ok_or("PowerShell has no output")?;
-    let (sender, output) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        let _ = sender.send(bytes);
-    });
-
-    let deadline = Instant::now() + timeout;
-    let too_slow = || "PowerShell took too long to answer".to_string();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(result.map_or_else(|e| e.to_string(), |_| too_slow()));
-            }
+/// Finds every shortcut that leads to a Nebula.exe, and every Nebula.exe among `known_exes` and
+/// where the shortcuts lead. Other apps with that name are in the list too.
+pub fn scan_installs(known_exes: &[PathBuf], folders: &Folders) -> Result<Scan, String> {
+    shortcuts::can_read().map_err(|e| format!("could not look for other Nebula installs: {e}"))?;
+    let links: Vec<Link> = folders
+        .link_files()
+        .into_iter()
+        .filter_map(Link::read)
+        .filter(|link| is_named(&link.target, EXE_NAME))
+        .collect();
+    let mut installs: Vec<Install> = Vec::new();
+    for exe in known_exes.iter().chain(links.iter().map(|l| &l.target)) {
+        if exe.is_file() && !installs.iter().any(|i| same_path(&i.exe, exe)) {
+            installs.push(Install::read(exe));
         }
-    };
-    if !status.success() {
-        return Err("PowerShell reported an error".into());
     }
-    // A program it started may still hold the output open.
-    let left = deadline.saturating_duration_since(Instant::now());
-    let bytes = output
-        .recv_timeout(left.max(Duration::from_secs(1)))
-        .map_err(|_| too_slow())?;
-    Ok(String::from_utf8_lossy(&bytes)
-        .trim_start_matches('\u{feff}')
-        .trim()
-        .to_owned())
-}
-
-/// Runs a hidden PowerShell script with the given environment and returns what it printed.
-/// Values are passed through the environment, never pasted into the script.
-#[cfg(target_os = "windows")]
-fn run_powershell(script: &str, variables: &[(&str, &OsStr)]) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // Without this, folder names with accented letters come back garbled.
-    let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8\n{script}");
-    let mut command = Command::new(system_exe(r"WindowsPowerShell\v1.0\powershell.exe"));
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-        ])
-        .args(["-Command", &script])
-        .envs(variables.iter().copied())
-        .creation_flags(CREATE_NO_WINDOW);
-    run_within(command, POWERSHELL_TIMEOUT)
-}
-
-#[cfg(target_os = "windows")]
-pub fn scan_installs(known_exes: &[PathBuf]) -> Result<Scan, String> {
-    let script = r#"
-$ws = New-Object -ComObject WScript.Shell
-$links = @()
-$roots = @(@([Environment]::GetFolderPath('Desktop'), $false), @([Environment]::GetFolderPath('Programs'), $true))
-foreach ($r in $roots) {
-  Get-ChildItem -LiteralPath $r[0] -Filter *.lnk -Recurse:$r[1] -ErrorAction SilentlyContinue | ForEach-Object {
-    $s = $ws.CreateShortcut($_.FullName)
-    $t = $s.TargetPath
-    if ($t -and [IO.Path]::GetFileName($t) -ieq 'Nebula.exe') { $links += [pscustomobject]@{ path = $_.FullName; target = $t; description = $s.Description } }
-  }
-}
-$exes = @(@($env:NEB_KNOWN -split "`n") + @($links | ForEach-Object { $_.target })) | Where-Object { $_ } | Sort-Object -Unique
-$installs = @()
-foreach ($e in $exes) {
-  if (Test-Path -LiteralPath $e -PathType Leaf) { $v = (Get-Item -LiteralPath $e).VersionInfo; $installs += [pscustomobject]@{ exe = $e; version = $v.FileVersion; product = $v.ProductName; description = $v.FileDescription } }
-}
-[pscustomobject]@{ installs = @($installs); links = @($links) } | ConvertTo-Json -Depth 4 -Compress
-"#;
-    let known = known_exes
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = run_powershell(script, &[("NEB_KNOWN", OsStr::new(&known))])
-        .map_err(|e| format!("could not look for other Nebula installs: {e}"))?;
-    let v: Value =
-        serde_json::from_str(&text).map_err(|_| "could not read the install list".to_string())?;
-    let text = |item: &Value, key: &str| item[key].as_str().unwrap_or_default().to_owned();
-    let installs = v["installs"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|i| {
-                    Some(Install {
-                        exe: PathBuf::from(i["exe"].as_str()?),
-                        version: parse_version(&text(i, "version")).unwrap_or_default(),
-                        product: text(i, "product"),
-                        description: text(i, "description"),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let links = v["links"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|l| {
-                    Some(Link {
-                        path: PathBuf::from(l["path"].as_str()?),
-                        target: PathBuf::from(l["target"].as_str()?),
-                        description: text(l, "description"),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     Ok(Scan { installs, links })
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn scan_installs(_known_exes: &[PathBuf]) -> Result<Scan, String> {
-    Ok(Scan::default())
 }
 
 /// Whether installing would replace an exe that differs from the one running setup.
@@ -520,11 +480,6 @@ fn is_running(exe: &Path) -> bool {
         .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
 }
 
-pub fn install_exe(dir: &Path) -> Result<PathBuf, String> {
-    let source = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
-    install_from(&source, dir)
-}
-
 fn install_from(source: &Path, dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let target = dir.join(EXE_NAME);
@@ -539,7 +494,7 @@ fn install_from(source: &Path, dir: &Path) -> Result<PathBuf, String> {
         ));
     }
     let bytes = fs::read(source).map_err(|e| format!("could not read nebula.exe: {e}"))?;
-    updater::replace_exe(&target, &bytes, &updater::sha256_hex(&bytes))
+    updater::replace_exe(&target, &bytes)
         .map_err(|e| format!("could not install nebula.exe: {e}"))?;
     Ok(target)
 }
@@ -562,56 +517,113 @@ fn scan_or_nothing(
     })
 }
 
-#[cfg(target_os = "windows")]
-pub fn create_shortcuts(exe: &Path, desktop: bool, start_menu: bool) -> Result<(), String> {
-    if !desktop && !start_menu {
-        return Ok(());
+/// The name setup may use for its shortcut in `dir`. Another app's shortcut stays as it is.
+fn free_link(dir: &Path) -> Result<PathBuf, String> {
+    LINK_NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| !path.exists() || Link::read(path.clone()).is_some_and(|link| link.is_ours()))
+        .ok_or_else(|| {
+            format!(
+                "other apps have the names it would use in {}",
+                dir.display()
+            )
+        })
+}
+
+/// Makes the chosen shortcuts, and removes the ones setup made before where the box is off.
+fn sync_shortcuts(
+    exe: &Path,
+    folders: &Folders,
+    desktop: bool,
+    start_menu: bool,
+) -> Result<(), String> {
+    let mut result = Ok(());
+    for (dir, is_wanted) in [(&folders.desktop, desktop), (&folders.programs, start_menu)] {
+        let done = match dir {
+            Some(dir) if is_wanted => {
+                free_link(dir).and_then(|path| shortcuts::create(&path, exe, PRODUCT))
+            }
+            Some(dir) => {
+                remove_own_links(dir, exe);
+                Ok(())
+            }
+            None if is_wanted => Err("Windows did not say where they belong".into()),
+            None => Ok(()),
+        };
+        // One that fails does not stop the other.
+        result = result.and(done);
     }
-    let script = r#"
-$ws = New-Object -ComObject WScript.Shell
-$folders = @()
-if ($env:NEB_DESKTOP -eq '1') { $folders += [Environment]::GetFolderPath('Desktop') }
-if ($env:NEB_START -eq '1') { $folders += [Environment]::GetFolderPath('Programs') }
-$failed = $false
-foreach ($f in $folders) { try {
-  $s = $ws.CreateShortcut((Join-Path $f 'Nebula.lnk'))
-  $s.TargetPath = $env:NEB_EXE
-  $s.WorkingDirectory = $env:NEB_DIR
-  $s.IconLocation = $env:NEB_EXE + ',0'
-  $s.Description = 'Nebula'
-  $s.Save()
-} catch { $failed = $true } }
-if ($failed) { exit 1 }
-"#;
-    let folder = exe.parent().unwrap_or(Path::new(""));
-    let flag = |is_on: bool| OsStr::new(if is_on { "1" } else { "0" });
-    run_powershell(
-        script,
-        &[
-            ("NEB_EXE", exe.as_os_str()),
-            ("NEB_DIR", folder.as_os_str()),
-            ("NEB_DESKTOP", flag(desktop)),
-            ("NEB_START", flag(start_menu)),
-        ],
-    )
-    .map(|_| ())
-    .map_err(|e| format!("could not create the shortcuts: {e}"))
+    result.map_err(|e| format!("could not create the shortcuts: {e}"))
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn create_shortcuts(_exe: &Path, _desktop: bool, _start_menu: bool) -> Result<(), String> {
-    Ok(())
+/// Removes setup's own shortcuts to `exe` that are directly in `dir`.
+fn remove_own_links(dir: &Path, exe: &Path) {
+    for link in own_links(dir, exe) {
+        remove_link(&link.path);
+    }
 }
 
-fn remove_old_install(exe: &Path) {
+/// Setup's own shortcuts to `exe` that are directly in `dir`.
+fn own_links(dir: &Path, exe: &Path) -> Vec<Link> {
+    LINK_NAMES
+        .iter()
+        .filter_map(|name| Link::read(dir.join(name)))
+        .filter(|link| link.is_from_setup() && same_path(&link.target, exe))
+        .collect()
+}
+
+fn remove_link(path: &Path) {
+    if let Err(e) = fs::remove_file(path) {
+        eprintln!("could not remove shortcut {}: {e}", path.display());
+    }
+}
+
+fn remove_old_install(exe: &Path) -> bool {
     if let Err(e) = fs::remove_file(exe) {
         eprintln!("could not remove old Nebula at {}: {e}", exe.display());
-        return;
+        return false;
     }
     if let Some(dir) = exe.parent() {
         let _ = fs::remove_file(dir.join(updater::OLD_NAME));
         let _ = fs::remove_file(dir.join(updater::NEW_NAME));
-        let _ = fs::remove_dir(dir);
+        if is_nebula_dir(dir) {
+            // Only works if nothing else is in it.
+            let _ = fs::remove_dir(dir);
+        }
+    }
+    true
+}
+
+/// Deletes the copy setup moved Nebula from, now that it has closed. `keep_trying` calls what it
+/// is given until that returns `true` or it has waited long enough.
+pub fn remove_moved(data_dir: &Path, keep_trying: impl Fn(&mut dyn FnMut() -> bool) -> bool) {
+    let Ok(me) = current_exe() else {
+        return;
+    };
+    remove_moved_for(&me, data_dir, is_nebula, keep_trying);
+}
+
+fn remove_moved_for(
+    me: &Path,
+    data_dir: &Path,
+    is_nebula: impl Fn(&Path) -> bool,
+    keep_trying: impl Fn(&mut dyn FnMut() -> bool) -> bool,
+) {
+    let Some(old) = userdata::get(data_dir, MOVED_KEY).map(PathBuf::from) else {
+        return;
+    };
+    // The note is only text in a file, so what it names is checked again.
+    let may_go = old.is_absolute()
+        && is_named(&old, EXE_NAME)
+        && !same_path(&old, me)
+        && !is_in_source_folder(&old)
+        && is_nebula(&old);
+    // Left for the next launch if it is still in use.
+    if !may_go || keep_trying(&mut || remove_old_install(&old)) {
+        if let Err(e) = userdata::remove(data_dir, MOVED_KEY) {
+            eprintln!("could not forget the old Nebula: {e}");
+        }
     }
 }
 
@@ -620,20 +632,33 @@ pub fn launch(exe: &Path) -> Result<(), String> {
     start(exe, instance::RESTART_VARIABLE)
 }
 
-/// Opens another window beside this one.
-pub fn open_window() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
-    start(&exe, instance::NEW_WINDOW_VARIABLE)
+/// `launch` for the copy setup installed. Setup may need to run as administrator, but a program
+/// that shows web pages must not.
+pub fn open_installed(exe: &Path) -> Result<(), String> {
+    if elevation::is_elevated() && elevation::start_without(exe, instance::RESTART_VARIABLE) {
+        return Ok(());
+    }
+    launch(exe)
 }
 
-/// `variable` tells the new copy why it was started.
-fn start(exe: &Path, variable: &str) -> Result<(), String> {
+/// Opens another window beside this one.
+pub fn open_window() -> Result<(), String> {
+    start(&current_exe()?, instance::NEW_WINDOW_VARIABLE)
+}
+
+/// Runs `exe` in the folder it is in.
+pub fn command_in_its_folder(exe: &Path) -> Command {
     let mut command = Command::new(exe);
-    command.env(variable, "1");
     if let Some(dir) = exe.parent() {
         command.current_dir(dir);
     }
     command
+}
+
+/// `variable` tells the new copy why it was started.
+fn start(exe: &Path, variable: &str) -> Result<(), String> {
+    command_in_its_folder(exe)
+        .env(variable, "1")
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("could not start {}: {e}", exe.display()))
@@ -674,51 +699,13 @@ fn save_settings(choices: &Choices, data_dir: &Path) -> Result<(), String> {
 }
 
 pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
-    let me = std::env::current_exe().map_err(|e| format!("could not find nebula.exe: {e}"))?;
-    let mut known = known_exes(&choices.dir.join(EXE_NAME));
-    known.push(me.clone());
+    let me = current_exe()?;
     let target = choices.dir.join(EXE_NAME);
-    let scan = scan_or_nothing(scan_installs(&known), &me, &target)?;
-    if scan
-        .installs
-        .iter()
-        .any(|i| i.is_other_app() && same_path(&i.exe, &target))
-    {
-        return Err(format!(
-            "{} belongs to a different app. Choose another folder. Nothing was changed.",
-            target.display()
-        ));
-    }
-    let scan = scan.only_nebula(&known);
-    let mine = parse_version(SELF_VERSION).unwrap_or((0, 0, 0));
-    let newer = scan
-        .installs
-        .iter()
-        .filter(|i| !same_path(&i.exe, &me) && i.version > mine)
-        .max_by_key(|i| i.version);
-    if let Some(newer) = newer {
-        let dir = newer.exe.parent().unwrap_or(Path::new("")).display();
-        return Err(format!(
-            "A newer Nebula ({}) is already installed in {dir}. Use that one instead. Nothing was changed.",
-            show_version(newer.version)
-        ));
-    }
-
-    let exe = install_exe(&choices.dir)?;
-    for link in scan.links.iter().filter(|l| !same_path(&l.target, &exe)) {
-        if let Err(e) = fs::remove_file(&link.path) {
-            eprintln!("could not remove shortcut {}: {e}", link.path.display());
-        }
-    }
-    for old in scan
-        .installs
-        .iter()
-        .filter(|i| !same_path(&i.exe, &exe) && !same_path(&i.exe, &me))
-    {
-        remove_old_install(&old.exe);
-    }
-
-    save_settings(choices, data_dir)?;
+    let folders = Folders::of_user();
+    let mut known = known_exes(&target);
+    known.push(me.clone());
+    let scan = scan_installs(&known, &folders);
+    let exe = move_in(choices, data_dir, &me, scan, &folders)?;
 
     // Last, so that something Windows refuses does not leave setup unfinished.
     startup::set_for(choices.startup.then_some(exe.as_path())).map_err(|e| {
@@ -727,12 +714,94 @@ pub fn finish(choices: &Choices, data_dir: &Path) -> Result<PathBuf, String> {
             choices.dir.display()
         )
     })?;
-    create_shortcuts(&exe, choices.desktop_shortcut, choices.start_menu).map_err(|e| {
+    sync_shortcuts(&exe, &folders, choices.desktop_shortcut, choices.start_menu).map_err(|e| {
         format!(
-            "Nebula is installed in {}, but {e}. Try again, or untick a shortcut in Install options.",
+            "Nebula is installed in {}, but {e}. Try again, or untick a shortcut below.",
             choices.dir.display()
         )
     })?;
+    Ok(exe)
+}
+
+/// Refuses to replace another app, or a newer Nebula.
+fn check_scan(scan: &Scan, me: &Path, target: &Path, known: &[PathBuf]) -> Result<(), String> {
+    if scan
+        .installs
+        .iter()
+        .any(|i| i.is_other_app() && same_path(&i.exe, target))
+    {
+        return Err(format!(
+            "{} belongs to a different app. Choose another folder. Nothing was changed.",
+            target.display()
+        ));
+    }
+    let mine = updater::parse_version(updater::CURRENT_VERSION).unwrap_or_default();
+    let newer = scan
+        .installs
+        .iter()
+        .filter(|i| scan.is_installed(i, known) && !same_path(&i.exe, me) && i.version > mine)
+        .max_by_key(|i| i.version);
+    if let Some(newer) = newer {
+        let dir = newer.exe.parent().unwrap_or(Path::new("")).display();
+        return Err(format!(
+            "A newer Nebula ({}) is already installed in {dir}. Use that one instead. Nothing was changed.",
+            show_version(newer.version)
+        ));
+    }
+    Ok(())
+}
+
+/// Puts `me`, the copy that runs setup, in the chosen folder, clears away older installs and
+/// saves the settings.
+fn move_in(
+    choices: &Choices,
+    data_dir: &Path,
+    me: &Path,
+    scan: Result<Scan, String>,
+    folders: &Folders,
+) -> Result<PathBuf, String> {
+    let target = choices.dir.join(EXE_NAME);
+    let scan = scan_or_nothing(scan, me, &target)?;
+    // A fresh download is where the user put it, and stays there.
+    let mut installed = known_exes(&target);
+    installed.extend(userdata::get(data_dir, DIR_KEY).map(|dir| Path::new(&dir).join(EXE_NAME)));
+    let must_leave_me = !same_path(me, &target)
+        && scan
+            .installs
+            .iter()
+            .any(|i| same_path(&i.exe, me) && scan.is_installed(i, &installed));
+    let mut known = known_exes(&target);
+    known.push(me.to_path_buf());
+    check_scan(&scan, me, &target, &known)?;
+    let scan = scan.only_nebula(&known);
+
+    let exe = {
+        let _lock = updater::lock(data_dir)?;
+        install_from(me, &choices.dir)?
+    };
+    for link in scan.links.iter().filter(|l| !same_path(&l.target, &exe)) {
+        let is_pinned = folders.taskbar.as_deref() == link.path.parent();
+        // A pin is the user's own, so it stays and leads to the new place.
+        if !is_pinned {
+            remove_link(&link.path);
+        } else if let Err(e) = shortcuts::repoint(&link.path, &exe) {
+            eprintln!("could not change pin {}: {e}", link.path.display());
+        }
+    }
+    for old in scan
+        .installs
+        .iter()
+        .filter(|i| !same_path(&i.exe, &exe) && !same_path(&i.exe, me))
+    {
+        remove_old_install(&old.exe);
+    }
+
+    save_settings(choices, data_dir)?;
+    if must_leave_me {
+        if let Err(e) = userdata::set(data_dir, MOVED_KEY, &me.display().to_string()) {
+            eprintln!("could not note the old Nebula: {e}");
+        }
+    }
     Ok(exe)
 }
 
@@ -744,6 +813,19 @@ mod tests {
 
     fn theme(id: &str) -> Option<&'static str> {
         ["nebula", "rose"].into_iter().find(|t| *t == id)
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_shortcut_folders_are_found() {
+        let folders = Folders::of_user();
+        for folder in [folders.desktop, folders.programs] {
+            assert!(folder.unwrap().is_absolute());
+        }
+        // Never installed, so both are offered.
+        let dir = std::env::temp_dir().join("nebula-setup-none");
+        assert!(!is_installed(&dir));
+        assert_eq!(current_shortcuts(&dir), (true, true));
     }
 
     #[test]
@@ -898,15 +980,16 @@ mod tests {
         assert_eq!(c.dir, PathBuf::from("D:\\Apps\\Nebula"));
     }
 
+    /// A Nebula.exe of its own version, which the file itself does not hold.
     fn install(exe: &Path, product: &str) -> Install {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::write(exe, "").unwrap();
-        Install {
-            exe: exe.to_path_buf(),
-            version: (0, 1, 0),
+        fs::write(exe, "old").unwrap();
+        let details = Details {
+            version: "0.1.0".into(),
             product: product.into(),
             description: if product == PRODUCT { DESCRIPTION } else { "" }.into(),
-        }
+        };
+        Install::new(exe.to_path_buf(), details)
     }
 
     fn link(name: &str, target: &Path, description: &str) -> Link {
@@ -919,13 +1002,14 @@ mod tests {
 
     #[test]
     fn only_real_installs_and_their_shortcuts_are_touched() {
-        let root = std::env::temp_dir().join(format!("nebula-setup-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = scratch("scan");
         let exe = |folder: &str| root.join(folder).join(EXE_NAME);
         let (known, custom) = (exe("known"), exe("custom"));
         let (other, by_hand) = (exe("other"), exe("by-hand"));
         let dev = root.join(r"dev\target\release").join(EXE_NAME);
         let known_other = exe("known-other");
+        let free = ('A'..='Z').find(|letter| !Path::new(&format!(r"{letter}:\")).exists());
+        let unplugged = PathBuf::from(format!(r"{}:\Nebula.exe", free.unwrap()));
         let scan = Scan {
             installs: vec![
                 install(&known, PRODUCT),
@@ -937,11 +1021,13 @@ mod tests {
             ],
             links: vec![
                 link("Known copy.lnk", &known, ""),
-                link(LINK_NAME, &custom, "Nebula"),
-                link(LINK_NAME, &other, "Nebula"),
+                link(LINK_NAMES[0], &custom, "Nebula"),
+                link(LINK_NAMES[0], &other, "Nebula"),
                 link("By hand.lnk", &by_hand, ""),
-                link(LINK_NAME, &dev, "Nebula"),
-                link(LINK_NAME, &exe("gone"), "Nebula"),
+                link(LINK_NAMES[0], &dev, "Nebula"),
+                link(LINK_NAMES[0], &exe("gone"), "Nebula"),
+                link(LINK_NAMES[0], &unplugged, "Nebula"),
+                link("Mine.lnk", &exe("gone"), "Nebula"),
             ],
         };
         fs::write(root.join(r"dev\Cargo.toml"), "").unwrap();
@@ -951,17 +1037,11 @@ mod tests {
         assert_eq!(exes, [known.clone(), custom.clone()]);
         let targets: Vec<_> = scan.links.iter().map(|l| l.target.clone()).collect();
         assert_eq!(targets, [known, custom, exe("gone")]);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_damaged_exe_is_not_another_app() {
-        let mut found = Install {
-            exe: PathBuf::new(),
-            version: (0, 0, 0),
-            product: String::new(),
-            description: String::new(),
-        };
+        let mut found = Install::new(PathBuf::new(), Details::default());
         assert!(!found.is_other_app());
         found.product = "Nebula".into();
         assert!(found.is_other_app());
@@ -982,12 +1062,57 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A fresh folder for one test.
-    fn scratch(test: &str) -> PathBuf {
+    /// A fresh folder for one test, removed afterwards.
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(test: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!("nebula-inst-{}-{test}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir
+        Scratch(dir)
+    }
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// The user's folders, all inside `root`.
+    fn user_folders(root: &Path) -> Folders {
+        let dir = |name: &str| {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            Some(dir)
+        };
+        Folders {
+            desktop: dir("desktop"),
+            programs: dir("programs"),
+            taskbar: dir("taskbar"),
+        }
+    }
+
+    fn choices(dir: &Path) -> Choices {
+        let dir = Value::from(dir.display().to_string());
+        let text = format!(r#"{{"theme":"nebula","location":"custom","customDir":{dir}}}"#);
+        parse_choices(&text, theme).unwrap()
+    }
+
+    fn shortcut(path: &Path, target: &Path, description: &str) -> Link {
+        shortcuts::create(path, target, description).unwrap();
+        Link::read(path.to_path_buf()).unwrap()
     }
 
     #[test]
@@ -1003,7 +1128,6 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::read(dir.join(updater::OLD_NAME)).unwrap(), b"previous");
         assert!(!dir.join(updater::NEW_NAME).exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]
@@ -1015,14 +1139,13 @@ mod tests {
         fs::copy(system_exe("ping.exe"), &target).unwrap();
         let mut child = Command::new(&target)
             .args(["-n", "30", "127.0.0.1"])
-            .stdout(Stdio::null())
+            .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let result = install_from(&source, &root);
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(result.unwrap_err().contains("Close Nebula first"));
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1040,28 +1163,6 @@ mod tests {
         fs::write(&target, "other").unwrap();
         assert!(scan_or_nothing(failed(), &source, &target).is_err());
         assert!(scan_or_nothing(failed(), &target, &target).is_ok());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_hung_program_is_stopped() {
-        let mut command = Command::new(system_exe("ping.exe"));
-        command.args(["-n", "30", "127.0.0.1"]);
-        let started = Instant::now();
-        let error = run_within(command, Duration::from_millis(500)).unwrap_err();
-        assert!(error.contains("too long"));
-        assert!(started.elapsed() < Duration::from_secs(10));
-    }
-
-    #[test]
-    fn versions_compare_as_numbers() {
-        assert_eq!(parse_version("0.9.0"), Some((0, 9, 0)));
-        assert_eq!(parse_version("0.9.0.0"), Some((0, 9, 0)));
-        assert_eq!(parse_version("v1.10.2"), Some((1, 10, 2)));
-        assert!(parse_version("0.10.0") > parse_version("0.9.0"));
-        assert_eq!(parse_version("0.9"), None);
-        assert_eq!(parse_version(""), None);
     }
 
     #[test]
@@ -1076,18 +1177,182 @@ mod tests {
         }
         assert_eq!(fs::read(root.join(updater::OLD_NAME)).unwrap(), b"previous");
         assert!(!root.join(updater::NEW_NAME).exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
-    #[cfg(windows)]
     #[test]
-    fn a_programs_answer_is_trimmed_and_its_failure_is_an_error() {
-        let run = |line: &str| {
-            let mut command = Command::new(system_exe("cmd.exe"));
-            command.args(["/d", "/c", line]);
-            run_within(command, Duration::from_secs(10))
+    fn shortcuts_and_exes_are_found_wherever_they_are() {
+        let root = scratch("find");
+        let folders = user_folders(&root);
+        let exe = root.join("app").join(EXE_NAME);
+        write(&exe, "x");
+        let (desktop, pins) = (root.join("desktop"), root.join("taskbar"));
+        shortcut(&desktop.join("Chat.lnk"), &exe, "");
+        shortcut(&pins.join("Nebula.lnk"), &exe, "Nebula");
+        shortcut(&desktop.join("Other.lnk"), &root.join("other.exe"), "");
+        write(&desktop.join("Broken.lnk"), "x");
+
+        let gone = root.join("gone").join(EXE_NAME);
+        let scan = scan_installs(&[exe.clone(), gone], &folders).unwrap();
+        assert_eq!(scan.installs.len(), 1);
+        assert!(same_path(&scan.installs[0].exe, &exe));
+        let mut names: Vec<_> = scan.links.iter().map(|l| l.path.clone()).collect();
+        names.sort();
+        assert_eq!(names, [desktop.join("Chat.lnk"), pins.join("Nebula.lnk")]);
+        // The file says nothing about itself, so nothing may be done with it.
+        assert!(scan.only_nebula(&[exe]).installs.is_empty());
+    }
+
+    #[test]
+    fn moving_in_clears_old_copies_and_nothing_else() {
+        let root = scratch("move");
+        let folders = user_folders(&root);
+        let (me, dir) = (root.join("download.exe"), root.join("new"));
+        write(&me, "new");
+        let old = root.join("Nebula").join(EXE_NAME);
+        let tools = root.join("Tools").join(EXE_NAME);
+        let other = root.join("Other").join(EXE_NAME);
+        let by_hand = root.join("by-hand").join(EXE_NAME);
+        let installs = vec![
+            install(&old, PRODUCT),
+            install(&tools, PRODUCT),
+            install(&other, "Nebula VPN"),
+            install(&by_hand, PRODUCT),
+        ];
+        write(&old.with_file_name(updater::OLD_NAME), "older");
+        let desktop = |name: &str| root.join("desktop").join(name);
+        let pin = root.join("taskbar").join("Chat.lnk");
+        let links = vec![
+            shortcut(&desktop("Nebula.lnk"), &old, "Nebula"),
+            shortcut(&root.join("programs").join("Nebula.lnk"), &tools, "Nebula"),
+            shortcut(&desktop("VPN.lnk"), &other, ""),
+            shortcut(&desktop("By hand.lnk"), &by_hand, ""),
+            shortcut(&pin, &old, ""),
+        ];
+        let scan = Ok(Scan { installs, links });
+
+        let data = root.join("data");
+        let exe = move_in(&choices(&dir), &data, &me, scan, &folders).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"new");
+        assert!(me.is_file() && other.is_file() && by_hand.is_file());
+        // A folder goes only if it is named Nebula, and is empty by then.
+        assert!(!old.parent().unwrap().exists());
+        assert!(!tools.exists() && tools.parent().unwrap().is_dir());
+        assert!(!desktop("Nebula.lnk").exists());
+        assert!(!root.join("programs").join("Nebula.lnk").exists());
+        assert!(desktop("VPN.lnk").is_file() && desktop("By hand.lnk").is_file());
+        assert!(same_path(&Link::read(pin).unwrap().target, &exe));
+        assert!(is_done(&data));
+        // The download was not put there by setup, so it stays.
+        assert_eq!(userdata::get(&data, MOVED_KEY), None);
+    }
+
+    #[test]
+    fn a_refused_setup_changes_nothing() {
+        let root = scratch("refused");
+        let folders = user_folders(&root);
+        let (me, data) = (root.join("download.exe"), root.join("data"));
+        write(&me, "new");
+        let target = root.join("app").join(EXE_NAME);
+        let run = |install: Install| {
+            let scan = Scan {
+                installs: vec![install],
+                links: Vec::new(),
+            };
+            move_in(&choices(&root.join("app")), &data, &me, Ok(scan), &folders).unwrap_err()
         };
-        assert_eq!(run("echo  found ").as_deref(), Ok("found"));
-        assert!(run("exit 3").unwrap_err().contains("reported an error"));
+        assert!(run(install(&target, "Nebula VPN")).contains("different app"));
+        let mut newer = install(&target, PRODUCT);
+        newer.version = (999, 0, 0);
+        assert!(run(newer).contains("newer Nebula (999.0.0)"));
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert!(!is_done(&data));
+    }
+
+    #[test]
+    fn the_copy_that_ran_setup_is_removed_later() {
+        let root = scratch("moved");
+        let folders = user_folders(&root);
+        let (old, data) = (root.join("Nebula").join(EXE_NAME), root.join("data"));
+        let dir = root.join("new");
+        let scan = Scan {
+            installs: vec![install(&old, PRODUCT)],
+            links: Vec::new(),
+        };
+        userdata::set(&data, DIR_KEY, &old.parent().unwrap().display().to_string()).unwrap();
+        let exe = move_in(&choices(&dir), &data, &old, Ok(scan), &folders).unwrap();
+        assert!(old.is_file() && userdata::get(&data, MOVED_KEY).is_some());
+
+        // Still running: noted for the next launch.
+        remove_moved_for(&exe, &data, |_| true, |_| false);
+        assert!(old.is_file() && userdata::get(&data, MOVED_KEY).is_some());
+        remove_moved_for(&exe, &data, |_| true, |is_done| is_done());
+        assert!(!old.parent().unwrap().exists() && exe.is_file());
+        assert_eq!(userdata::get(&data, MOVED_KEY), None);
+    }
+
+    #[test]
+    fn a_note_about_an_old_copy_cannot_delete_anything_else() {
+        let root = scratch("note");
+        let me = root.join("app").join(EXE_NAME);
+        let built = root.join(r"dev\target\release").join(EXE_NAME);
+        let (other, notes) = (root.join("vpn").join(EXE_NAME), root.join("notes.txt"));
+        for file in [&me, &built, &other, &notes] {
+            write(file, "x");
+        }
+        write(&root.join(r"dev\Cargo.toml"), "");
+        for file in [&me, &built, &other, &notes] {
+            userdata::set(&root, MOVED_KEY, &file.display().to_string()).unwrap();
+            let is_nebula = |path: &Path| path != other;
+            remove_moved_for(&me, &root, is_nebula, |is_done| is_done());
+            assert!(file.is_file(), "{}", file.display());
+            assert_eq!(userdata::get(&root, MOVED_KEY), None);
+        }
+    }
+
+    #[test]
+    fn shortcuts_follow_their_boxes() {
+        let root = scratch("boxes");
+        let folders = user_folders(&root);
+        let exe = root.join("app").join(EXE_NAME);
+        write(&exe, "x");
+        let own = root.join("desktop").join("Nebula.lnk");
+        let start = root.join("programs").join("Nebula.lnk");
+        sync_shortcuts(&exe, &folders, true, true).unwrap();
+        assert!(own.is_file() && start.is_file());
+        let mine = root.join("desktop").join("Mine.lnk");
+        shortcut(&mine, &exe, "Nebula");
+        sync_shortcuts(&exe, &folders, false, true).unwrap();
+        assert!(!own.exists() && start.is_file() && mine.is_file());
+
+        // Without a folder only a wanted shortcut is an error.
+        let none = Folders::default();
+        sync_shortcuts(&exe, &none, false, false).unwrap();
+        assert!(sync_shortcuts(&exe, &none, true, false).is_err());
+    }
+
+    #[test]
+    fn another_apps_shortcut_is_left_alone() {
+        let root = scratch("foreign");
+        let folders = user_folders(&root);
+        let exe = root.join("app").join(EXE_NAME);
+        write(&exe, "x");
+        let vpn = root.join("vpn").join(EXE_NAME);
+        fs::create_dir_all(vpn.parent().unwrap()).unwrap();
+        // A real program of another maker, under the same name.
+        fs::copy(system_exe("ping.exe"), &vpn).unwrap();
+        let taken = root.join("desktop").join(LINK_NAMES[0]);
+        shortcut(&taken, &vpn, "Nebula");
+
+        sync_shortcuts(&exe, &folders, true, false).unwrap();
+        assert!(same_path(&Link::read(taken.clone()).unwrap().target, &vpn));
+        let spare = root.join("desktop").join(LINK_NAMES[1]);
+        assert!(same_path(&Link::read(spare.clone()).unwrap().target, &exe));
+        // Setup knows its own again under that name.
+        sync_shortcuts(&exe, &folders, false, false).unwrap();
+        assert!(taken.is_file() && !spare.exists());
+
+        write(&spare, "not a shortcut");
+        let error = sync_shortcuts(&exe, &folders, true, false).unwrap_err();
+        assert!(error.contains("other apps"), "{error}");
     }
 }

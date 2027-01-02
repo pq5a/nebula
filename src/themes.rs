@@ -35,6 +35,8 @@ const ACCENTS: [(&str, &str); 12] = [
     ("mocha", "#dcb999"),
 ];
 
+pub const THEME_KEY: &str = "theme";
+pub const CUSTOM_KEY: &str = "custom-theme";
 const CUSTOM: &str = "custom";
 const DEFAULT: &str = "nebula";
 
@@ -49,7 +51,7 @@ pub fn known_theme(id: &str) -> Option<&'static str> {
 }
 
 pub fn saved_theme(data_dir: &Path) -> String {
-    let id = userdata::get(data_dir, "theme").unwrap_or_default();
+    let id = userdata::get(data_dir, THEME_KEY).unwrap_or_default();
     if can_select(&id, data_dir) {
         id
     } else {
@@ -62,7 +64,7 @@ pub fn can_select(id: &str, data_dir: &Path) -> bool {
 }
 
 pub fn save_theme(data_dir: &Path, id: &str) -> io::Result<()> {
-    userdata::set(data_dir, "theme", id)
+    userdata::set_later(data_dir, THEME_KEY, id)
 }
 
 fn normalize_hex(text: &str) -> Option<String> {
@@ -105,12 +107,12 @@ pub fn parse_custom(text: &str) -> Option<Custom> {
 }
 
 pub fn saved_custom(data_dir: &Path) -> Option<Custom> {
-    parse_custom(&userdata::get(data_dir, "custom-theme")?)
+    parse_custom(&userdata::get(data_dir, CUSTOM_KEY)?)
 }
 
 pub fn save_custom(data_dir: &Path, custom: &Custom) -> io::Result<()> {
     let text = json!({ "bg": custom.bg, "accent": custom.accent }).to_string();
-    userdata::set(data_dir, "custom-theme", &text)
+    userdata::set_later(data_dir, CUSTOM_KEY, &text)
 }
 
 /// The window's colour under full performance, where Discord wears its own dark theme.
@@ -178,6 +180,34 @@ mod tests {
             let accent = ACCENTS.iter().find(|(name, _)| *name == id).unwrap().1;
             assert!(line.contains(&format!("accent: \"{accent}\"")), "{line}");
         }
+    }
+
+    /// Setup has shorter lists of its own, which have to match the page's.
+    #[test]
+    fn setup_offers_the_same_themes_and_home_colours() {
+        let list = |page: &str, name: &str, fields: &[&str]| -> Vec<Vec<Option<String>>> {
+            let rest = page.split_once(&format!("var {name} = [")).unwrap().1;
+            let list = rest.split_once("];").unwrap().0;
+            let field = |entry: &str, field: &str| {
+                let value = entry.split_once(&format!("{field}: \""))?.1;
+                Some(value.split_once('"')?.0.to_owned())
+            };
+            list.split('{')
+                .skip(1)
+                .map(|entry| fields.iter().map(|name| field(entry, name)).collect())
+                .collect()
+        };
+        let (chrome, setup) = (include_str!("chrome.js"), include_str!("setup.html"));
+        let themes = |page| list(page, "THEMES", &["id", "name", "bg", "accent"]);
+        assert_eq!(themes(chrome).len(), THEMES.len());
+        assert_eq!(themes(setup), themes(chrome));
+
+        let names = |page| list(page, "HOME_COLORS", &["id", "name"]);
+        assert!(names(chrome).len() > 1);
+        assert_eq!(names(setup), names(chrome));
+        // The page leaves Discord's own colour out, and setup shows it.
+        let colors = |page| list(page, "HOME_COLORS", &["color"]).split_off(1);
+        assert_eq!(colors(setup), colors(chrome));
     }
 
     #[test]

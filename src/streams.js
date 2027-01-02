@@ -16,13 +16,20 @@
   var FAST_UPLOAD_KBPS = 1800;
   var UPLOAD_KEY = "nebulaUploadKbps";
   var CHECK_MS = 2000;
+  // A stream's first figures are low on any upload, as the browser only works its way up.
+  var WARM_UP_MS = 10000;
+  // How much of the estimate a stream has to use before that estimate can be too high.
+  var FULL_USE = 0.8;
+  // A connection that failed may still be repaired. One that Discord has dropped never is.
+  var FAILED_MS = 30000;
 
   // Discord removes `localStorage` from the page later on.
   var storage = null;
   try { storage = window.localStorage; } catch (error) { storage = null; }
   var uploadKbps = Number(storage && storage.getItem(UPLOAD_KEY)) || 0;
 
-  var connections = new Set();
+  // Each connection with when it began to send video and when it failed, or 0.
+  var connections = new Map();
   var checkTimer = 0;
   var wasLive = false;
   var wasInCall = false;
@@ -68,24 +75,46 @@
     if ((saved >= FAST_UPLOAD_KBPS) !== (uploadKbps >= FAST_UPLOAD_KBPS)) storage.setItem(UPLOAD_KEY, String(uploadKbps));
   }
 
-  // The newest estimate counts, so a connection that got worse is noticed too.
+  // Whether the connection itself holds the stream back. A camera that sends little also gets a low
+  // estimate, which says nothing about the upload.
+  function isHeldBack(stats, estimate) {
+    var isLimited = false;
+    var wanted = 0;
+    stats.forEach(function (stat) {
+      if (stat.type !== "outbound-rtp" || stat.kind !== "video") return;
+      isLimited = isLimited || stat.qualityLimitationReason === "bandwidth";
+      wanted += stat.targetBitrate || 0;
+    });
+    return isLimited && wanted >= estimate * FULL_USE;
+  }
+
+  // A higher estimate always counts. A lower one only when the stream was held back by it, so a
+  // connection that got worse is noticed too.
   function measureUpload(connection) {
     connection.getStats().then(function (stats) {
       stats.forEach(function (stat) {
         if (stat.type !== "candidate-pair" || !stat.nominated || !stat.availableOutgoingBitrate) return;
-        uploadKbps = Math.round(stat.availableOutgoingBitrate / 1000);
+        var kbps = Math.round(stat.availableOutgoingBitrate / 1000);
+        if (kbps < uploadKbps && !isHeldBack(stats, stat.availableOutgoingBitrate)) return;
+        uploadKbps = kbps;
         saveUpload();
       });
     }).catch(function () { /* it closed meanwhile, or storage is full */ });
   }
 
   function check() {
-    connections.forEach(function (connection) {
-      if (connection.signalingState === "closed") connections.delete(connection);
+    var now = performance.now();
+    connections.forEach(function (times, connection) {
+      times.failedAt = connection.connectionState === "failed" ? times.failedAt || now : 0;
+      if (connection.signalingState === "closed" || (times.failedAt && now - times.failedAt >= FAILED_MS)) connections.delete(connection);
     });
-    var sending = Array.from(connections).filter(sendsVideo);
-    sending.forEach(measureUpload);
-    var isLive = sending.length > 0 || Array.from(connections).some(receivesVideo);
+    var open = Array.from(connections.keys());
+    var sending = open.filter(sendsVideo);
+    connections.forEach(function (times, connection) {
+      times.sendingSince = sending.indexOf(connection) >= 0 ? times.sendingSince || now : 0;
+      if (times.sendingSince && now - times.sendingSince >= WARM_UP_MS) measureUpload(connection);
+    });
+    var isLive = sending.length > 0 || open.some(receivesVideo);
     if (isLive !== wasLive) {
       wasLive = isLive;
       if (window.ipc) window.ipc.postMessage("streaming:" + (isLive ? "on" : "off"));
@@ -106,7 +135,7 @@
       if (description && description.sdp) {
         args[0] = { type: description.type, sdp: withStartBitrate(description.sdp) };
       }
-      connections.add(this);
+      if (!connections.has(this)) connections.set(this, { sendingSince: 0, failedAt: 0 });
       reportCall();
       if (!checkTimer) checkTimer = setInterval(check, CHECK_MS);
     } catch (error) {

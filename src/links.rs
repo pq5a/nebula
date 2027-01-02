@@ -1,8 +1,8 @@
 //! Which URLs stay inside Nebula and which open in the default browser.
 
-use std::process::Command;
+use std::{process::Command, thread};
 
-use crate::{pane, setup};
+use crate::{pane, setup, updater};
 
 const IN_APP_HOSTS: [&str; 2] = ["discord.com", "discordapp.com"];
 /// Where Discord's calls and streams open when they are popped out.
@@ -32,11 +32,17 @@ pub enum NewWindow {
     Browser,
 }
 
+/// The part of an address before its path, given what follows the scheme. Browsers read a
+/// backslash as a slash.
+fn authority(rest: &str) -> &str {
+    rest.split(['/', '\\', '?', '#']).next().unwrap_or_default()
+}
+
 fn http_host(url: &str) -> Option<&str> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority(rest);
     let host_and_port = authority.rsplit('@').next()?;
     host_and_port.split(':').next()
 }
@@ -46,7 +52,7 @@ pub fn is_discord(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority(rest);
     let host = authority.strip_suffix(":443").unwrap_or(authority);
     host.eq_ignore_ascii_case(IN_APP_HOSTS[0])
 }
@@ -68,15 +74,18 @@ fn is_file(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
 }
 
-/// Whether a built-in page may go to `url`. Such pages are loaded from text, so a link or a file
-/// dropped on one must not replace it.
+/// Whether `url` is a page Nebula made itself. Such pages are loaded from text, so a link or a
+/// file dropped on one must not replace it.
 pub fn is_built_in(url: &str) -> bool {
-    !is_web_url(url) && !is_file(url)
+    ["about:", "data:"].iter().any(|scheme| {
+        url.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
 }
 
 /// Whether a pane may go to `url`. Schemes of other programs are left to the browser.
 pub fn stays_in_pane(url: &str) -> bool {
-    is_in_app(url) || is_built_in(url)
+    is_in_app(url) || !(is_web_url(url) || is_file(url))
 }
 
 /// The part of an address after its host, without the query.
@@ -128,6 +137,12 @@ pub fn is_in_app(url: &str) -> bool {
     })
 }
 
+/// Whether `url` is a picture on Discord's own servers.
+pub fn is_discord_picture(url: &str) -> bool {
+    url.starts_with("https://")
+        && (is_in_app(url) || http_host(url) == Some("media.discordapp.net"))
+}
+
 /// Only Discord's own login page may be given a saved password.
 pub fn is_login_page(url: &str) -> bool {
     url.strip_prefix(pane::LOGIN_URL)
@@ -151,7 +166,10 @@ pub fn open_in_browser(url: &str) {
     let result = Command::new("xdg-open").arg(url).spawn();
 
     if let Err(e) = result {
-        eprintln!("could not open the browser: {e}");
+        // On a thread, as this is called while a page waits for an answer.
+        thread::spawn(move || {
+            updater::show_error(&format!("Nebula could not open your browser: {e}"));
+        });
     }
 }
 
@@ -283,6 +301,30 @@ mod tests {
         assert!(!stays_in_pane("https://example.com/"));
         assert!(!is_built_in("https://discord.com/app"));
         assert!(is_built_in("data:text/html;base64,AA=="));
+        for url in ["spotify:track:1", "blob:null/1", "javascript:x"] {
+            assert!(!is_built_in(url), "{url}");
+            assert_eq!(sender(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn pictures_come_from_discords_servers() {
+        for url in [
+            "https://cdn.discordapp.com/avatars/1/a.webp?size=80",
+            "https://discord.com/assets/a.png",
+            "https://media.discordapp.net/a.png",
+        ] {
+            assert!(is_discord_picture(url), "{url}");
+        }
+        for url in [
+            "http://cdn.discordapp.com/a.png",
+            "https://example.com/a.png",
+            "https://media.discordapp.net.evil.com/a.png",
+            "data:image/png;base64,AA==",
+            "",
+        ] {
+            assert!(!is_discord_picture(url), "{url}");
+        }
     }
 
     #[test]
@@ -290,6 +332,12 @@ mod tests {
         assert_eq!(http_host("https://a.b:8080/c?d#e"), Some("a.b"));
         assert_eq!(http_host("http://u:p@host/"), Some("host"));
         assert_eq!(http_host("mailto:x@y"), None);
+        assert_eq!(
+            http_host(r"https://evil.com\@discord.com/"),
+            Some("evil.com")
+        );
+        assert!(!is_in_app(r"https://evil.com\@discord.com/"));
+        assert!(!is_discord(r"https://evil.com\@discord.com/"));
     }
 
     #[test]

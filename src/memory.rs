@@ -1,15 +1,41 @@
 //! Measures how much memory Nebula and its browser hold, the way Task Manager counts it.
 
-/// The private memory in RAM of `browser`, every process it started, and this one, in bytes.
-#[cfg(target_os = "windows")]
-pub fn in_use(browser: u32) -> u64 {
-    use std::ptr::null_mut;
+use std::{
+    ptr::null_mut,
+    sync::mpsc::{self, Sender},
+    thread,
+};
 
-    use windows_sys::{
-        Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation},
-        Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION,
-    };
+use tao::event_loop::EventLoopProxy;
+use windows_sys::{
+    Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation},
+    Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION,
+};
 
+use crate::{app::AppEvent, siblings};
+
+/// Measures for the browsers it is sent, on a thread of its own, and answers with
+/// `AppEvent::MemoryMeasured`. Windows lists every thread of every program for it.
+pub fn start(proxy: EventLoopProxy<AppEvent>) -> Sender<Vec<u32>> {
+    let (jobs, inbox) = mpsc::channel::<Vec<u32>>();
+    thread::spawn(move || {
+        let mut list = Vec::new();
+        for browsers in inbox {
+            let event = AppEvent::MemoryMeasured {
+                used: in_use(&browsers, &mut list),
+                windows: siblings::count(),
+            };
+            if proxy.send_event(event).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}
+
+/// The private memory in RAM of `browsers`, every process they started, and this one, in bytes.
+/// `list` is only kept to be used again.
+fn in_use(browsers: &[u32], list: &mut Vec<u64>) -> u64 {
     // The list is asked for with some room, as programs may start in between.
     const ROOM: u32 = 64 * 1024;
 
@@ -18,7 +44,10 @@ pub fn in_use(browser: u32) -> u64 {
     unsafe { NtQuerySystemInformation(SystemProcessInformation, null_mut(), 0, &mut needed) };
     let length = needed + ROOM;
     // Numbers of eight bytes, as the entries have to be aligned to that.
-    let mut list = vec![0u64; length as usize / 8 + 1];
+    let size = length as usize / 8 + 1;
+    if list.len() < size {
+        list.resize(size, 0);
+    }
     // SAFETY: `list` holds at least `length` bytes.
     let status = unsafe {
         NtQuerySystemInformation(
@@ -33,6 +62,7 @@ pub fn in_use(browser: u32) -> u64 {
     }
 
     let me = std::process::id() as usize;
+    let is_browser = |id: usize| browsers.iter().any(|browser| *browser as usize == id);
     let mut entry: *const u8 = list.as_ptr().cast();
     let mut total = 0;
     loop {
@@ -46,7 +76,7 @@ pub fn in_use(browser: u32) -> u64 {
             .first_chunk()
             .copied()
             .map_or(0, u64::from_le_bytes);
-        if id == me || id == browser as usize || parent == browser as usize {
+        if id == me || is_browser(id) || is_browser(parent) {
             total += private;
         }
         if process.NextEntryOffset == 0 {
@@ -57,22 +87,19 @@ pub fn in_use(browser: u32) -> u64 {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn in_use(_: u32) -> u64 {
-    0
-}
-
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn memory_that_is_touched_is_counted() {
-        let me = std::process::id();
-        let before = in_use(me);
+        // Other tests may free some meanwhile, so this is far more than they use.
+        const BLOCK: usize = 256 * 1024 * 1024;
+        let mut list = Vec::new();
+        let before = in_use(&[], &mut list);
         assert!(before > 0);
-        let block = std::hint::black_box(vec![1u8; 64 * 1024 * 1024]);
-        assert!(in_use(me) > before + 50 * 1024 * 1024);
+        let block = std::hint::black_box(vec![1u8; BLOCK]);
+        assert!(in_use(&[], &mut list) > before + BLOCK as u64 / 2);
         drop(block);
     }
 }

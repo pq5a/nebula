@@ -1791,6 +1791,13 @@ pub trait WebViewExtWindows {
 
   /// Attaches this webview to the given HWND and removes it from the current one.
   fn reparent(&self, hwnd: isize) -> Result<()>;
+
+  /// NEBULA PATCH 4: clears all browsing data, and calls `done` with the result once that is over.
+  /// It is never called if this returns an error, or if the web view is closed first.
+  fn clear_all_browsing_data_then(
+    &self,
+    done: Box<dyn FnOnce(Result<()>) + 'static>,
+  ) -> Result<()>;
 }
 
 #[cfg(target_os = "windows")]
@@ -1809,6 +1816,13 @@ impl WebViewExtWindows for WebView {
 
   fn reparent(&self, hwnd: isize) -> Result<()> {
     self.webview.reparent(hwnd)
+  }
+
+  fn clear_all_browsing_data_then(
+    &self,
+    done: Box<dyn FnOnce(Result<()>) + 'static>,
+  ) -> Result<()> {
+    self.webview.clear_all_browsing_data_then(done)
   }
 }
 

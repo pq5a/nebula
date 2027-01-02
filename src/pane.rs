@@ -12,17 +12,20 @@ use wry::{
 use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::{
+    accounts::Secret,
     app::AppEvent,
     background, badge,
     dock::{self, Side},
     flavor, fonts,
     links::{self, NewWindow, Sender},
-    prefs, setup, vencord, vencord_data,
+    prefs, region, setup, vencord, vencord_data,
 };
 
 const CHROME_SCRIPT: &str = include_str!("chrome.js");
+const NOTIFICATIONS_SCRIPT: &str = include_str!("notifications.js");
 const STREAMS_SCRIPT: &str = include_str!("streams.js");
 const CHROME_STYLE: &str = include_str!("chrome.css");
+const FORM_HTML: &str = include_str!("form.html");
 const LOCK_HTML: &str = include_str!("lock.html");
 const OFFLINE_HTML: &str = include_str!("offline.html");
 pub const DISCORD_URL: &str = "https://discord.com/app";
@@ -154,22 +157,28 @@ pub fn html_with_startup(html: &str, script: &str) -> String {
     html.replacen("<head>", &format!("<head>\n<script>{script}</script>"), 1)
 }
 
+/// A call of one of the page's `window.__nebula*` functions, if the page has it. `argument` is
+/// JavaScript, such as JSON.
+pub fn page_call(function: &str, argument: &str) -> String {
+    format!("window.{function} && window.{function}({argument});")
+}
+
 /// The scripts a Discord pane runs before the page loads. `profile_dir` holds its browser profile.
 pub fn page_scripts(data_dir: &Path, profile_dir: &Path, dock_on: bool) -> Vec<String> {
     let mut scripts = vec![
         format!(
-            "window.__nebulaPrefs = {};\nwindow.__nebulaStyle = {};",
+            "if (window.top === window) {{ window.__nebulaPrefs = {}; window.__nebulaStyle = {}; }}",
             prefs::page_settings(data_dir, dock_on),
             Value::from(CHROME_STYLE),
         ),
         STREAMS_SCRIPT.to_owned(),
+        NOTIFICATIONS_SCRIPT.to_owned(),
     ];
     // Added before the main script so it can listen for `nebula:ready`.
     scripts.extend(flavor::extra_script());
     scripts.push(CHROME_SCRIPT.to_owned());
     if prefs::vencord(data_dir) {
-        let bundle = vencord::load_cached(data_dir).unwrap_or_else(vencord::embedded);
-        match vencord::init_script(&bundle) {
+        match vencord::script(data_dir) {
             Ok(script) => {
                 scripts.push(vencord_data::script(profile_dir));
                 scripts.push(script);
@@ -187,16 +196,6 @@ pub struct Client<'a> {
     /// Whether it is the second client, which has a button to close itself.
     pub is_split: bool,
     pub url: &'a str,
-    /// Runs before every other script.
-    pub first_script: Option<String>,
-}
-
-/// Puts Vencord's settings back after signing out cleared them, before Vencord reads them.
-pub fn restore_vencord(settings: &str) -> String {
-    format!(
-        r#"if (location.origin === "https://discord.com" && localStorage.getItem("VencordSettings") === null) localStorage.setItem("VencordSettings", {});"#,
-        Value::from(settings)
-    )
 }
 
 pub fn build_discord(
@@ -257,7 +256,7 @@ pub fn build_discord(
     if client.is_split {
         builder = builder.with_initialization_script("window.__nebulaIsSplit = true;");
     }
-    for script in client.first_script.iter().chain(scripts) {
+    for script in scripts {
         builder = builder.with_initialization_script(script);
     }
     builder.build_as_child(window)
@@ -282,6 +281,8 @@ pub fn build_lock(
         .with_bounds(bounds)
         .with_background_color(background)
         .with_devtools(flavor::HAS_DEVTOOLS)
+        // F5 would start the page over, which no longer knows what it was asked for.
+        .with_browser_accelerator_keys(false)
         // A link or file dropped on the page must not replace it.
         .with_navigation_handler(|url| links::is_built_in(&url))
         .with_new_window_req_handler(|_| false)
@@ -289,6 +290,38 @@ pub fn build_lock(
             let body = request.into_body();
             let _ = proxy.send_event(AppEvent::Cover { cover, body });
         });
+    with_browser_args(builder).build_as_child(window)
+}
+
+/// Nebula's own page for passwords and questions. Like the lock screen, nothing in Discord's page
+/// can reach it. `form` names it in every event.
+pub fn build_form(
+    window: &Window,
+    context: &mut WebContext,
+    form: u64,
+    config: &Value,
+    background: RGBA,
+    proxy: EventLoopProxy<AppEvent>,
+    bounds: Rect,
+) -> wry::Result<WebView> {
+    let builder = WebViewBuilder::with_web_context(context)
+        .with_html(html_with_startup(
+            FORM_HTML,
+            &format!("window.__nebulaForm = {config};"),
+        ))
+        .with_bounds(bounds)
+        .with_background_color(background)
+        .with_devtools(flavor::HAS_DEVTOOLS)
+        // A link or file dropped on the page must not replace it.
+        .with_navigation_handler(|url| links::is_built_in(&url))
+        .with_new_window_req_handler(|_| false)
+        .with_ipc_handler(move |request| {
+            let body = Secret::new(request.into_body());
+            let _ = proxy.send_event(AppEvent::Form { form, body });
+        });
+    // Reloading would lose what was typed, and the page with it.
+    #[cfg(target_os = "windows")]
+    let builder = builder.with_browser_accelerator_keys(false);
     with_browser_args(builder).build_as_child(window)
 }
 
@@ -303,14 +336,18 @@ pub fn build_setup(
     bounds: Rect,
 ) -> wry::Result<WebView> {
     let (location, custom_dir) = setup::current_location(data_dir);
+    let (desktop, start_menu) = setup::current_shortcuts(data_dir);
     let current = json!({
         "location": location,
         "customDir": custom_dir,
-        "dir": setup::default_dir().display().to_string(),
-        "prefs": prefs::page_settings(data_dir, dock::saved(data_dir)),
+        "isInstalled": setup::is_installed(data_dir),
+        "desktopShortcut": desktop,
+        "startMenu": start_menu,
+        "prefs": prefs::setup_settings(data_dir, dock::saved(data_dir)),
         "hasBackground": background::exists(data_dir),
         "vencord": prefs::vencord(data_dir),
         "fonts": fonts::installed(),
+        "region": region::json(),
     });
     let builder = WebViewBuilder::with_web_context(context)
         .with_html(html_with_startup(
@@ -319,6 +356,7 @@ pub fn build_setup(
         ))
         .with_bounds(bounds)
         .with_background_color(background)
+        .with_devtools(flavor::HAS_DEVTOOLS)
         // A link or file dropped on the page must not replace it.
         .with_navigation_handler(|url| links::is_built_in(&url))
         .with_new_window_req_handler(|url| {
@@ -359,15 +397,6 @@ mod tests {
         assert!(page.contains(
             r#"window.__nebulaOffline = {"background":[13,10,31],"edges":{"left":false},"isSplit":true};</script>"#
         ));
-    }
-
-    #[test]
-    fn vencord_settings_are_restored_as_text() {
-        let script = restore_vencord(r#"{"a":"\");alert(1)//"}"#);
-        assert!(
-            script.ends_with(r#""{\"a\":\"\\\");alert(1)//\"}");"#),
-            "{script}"
-        );
     }
 
     #[test]

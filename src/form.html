@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nebula</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0a1f;
+    --accent: #a78bfa;
+    --text: #f1f0f7;
+    --danger: #d92f3f;
+    --bad: #fca5a5;
+    --muted: color-mix(in srgb, var(--text) 72%, var(--bg));
+    --display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  }
+
+  :root.light { color-scheme: light; --text: #15151a; --bad: #b3202f; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+
+  body {
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+    cursor: default;
+  }
+
+  button {
+    all: unset;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* ------------------------------------------------------------ title bar */
+
+  #titlebar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 1;
+    height: 32px;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  #titlebar button {
+    width: 42px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+  }
+
+  #titlebar button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 14%, transparent); }
+  #titlebar button:focus-visible { outline-offset: -3px; }
+  #titlebar [data-send="close"]:hover { color: #fff; background: var(--danger); }
+
+  #titlebar svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+  }
+
+  .edge { position: fixed; z-index: 2; }
+
+  /* ------------------------------------------------------------ the form */
+
+  /* A short window scrolls. The automatic margins centre it without cutting off its top. */
+  main {
+    height: 100%;
+    display: flex;
+    overflow: auto;
+    padding: 44px 20px 20px;
+  }
+
+  form {
+    width: min(380px, 100%);
+    margin: auto;
+    display: grid;
+    gap: 14px;
+  }
+
+  h1 {
+    margin: 0;
+    font: 600 24px/1.25 var(--display);
+    overflow-wrap: anywhere;
+  }
+
+  #about {
+    margin: 0;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  #fields { display: grid; gap: 12px; }
+  label { display: grid; gap: 5px; font-weight: 600; }
+
+  input, #command {
+    width: 100%;
+    border: 1px solid color-mix(in srgb, var(--text) 32%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--text) 5%, var(--bg));
+    color: var(--text);
+    user-select: text;
+  }
+
+  input {
+    height: 42px;
+    padding: 0 13px;
+    outline: none;
+    caret-color: var(--accent);
+    font: inherit;
+    font-weight: 400;
+  }
+
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  input::-ms-reveal { display: none; }
+
+  #command {
+    max-height: 32vh;
+    margin: 0;
+    overflow: auto;
+    padding: 10px 13px;
+    font: 12px/1.5 "Cascadia Mono", Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  #command:focus-visible { outline: 2px solid var(--accent); }
+
+  #status { min-height: 21px; margin: 0; }
+  #status.bad { color: var(--bad); }
+
+  #buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+
+  #buttons button {
+    flex: 1 1 130px;
+    min-height: 42px;
+    padding: 6px 14px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+    font-weight: 600;
+  }
+
+  #buttons button:hover { background: color-mix(in srgb, var(--text) 17%, transparent); }
+  #buttons #go { background: var(--accent); color: var(--on-accent, #15151a); }
+  #buttons #go:hover { background: color-mix(in srgb, var(--accent) 86%, var(--text)); }
+  #buttons #go.danger { background: var(--danger); color: #fff; }
+  #buttons #go.danger:hover { background: color-mix(in srgb, var(--danger) 86%, #000); }
+  #buttons button[aria-disabled="true"] { opacity: .45; }
+</style>
+</head>
+<body>
+<div id="titlebar">
+  <button type="button" data-send="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg></button>
+  <button type="button" data-send="maximize" title="Maximize" aria-label="Maximize"></button>
+  <button type="button" data-send="close" title="Close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+</div>
+<main>
+  <form id="form" novalidate aria-labelledby="title" aria-describedby="about">
+    <h1 id="title"></h1>
+    <p id="about"></p>
+    <div id="fields">
+      <label data-field="name">Account name<input id="name" type="text" maxlength="32" autocomplete="off" spellcheck="false"></label>
+      <label data-field="email">Email<input id="email" type="email" maxlength="254" autocomplete="off" spellcheck="false"></label>
+      <label data-field="password"><span id="password-label">Password</span><input id="password" type="password" maxlength="1024" autocomplete="off" aria-describedby="status"></label>
+      <label data-field="repeat">Same password again<input id="repeat" type="password" maxlength="1024" autocomplete="off" aria-describedby="status"></label>
+    </div>
+    <pre id="command" tabindex="0" aria-label="Command" hidden></pre>
+    <p id="status" role="status"></p>
+    <div id="buttons">
+      <button id="cancel" type="button">Cancel</button>
+      <button id="without" type="button"></button>
+      <button id="copy" type="button" hidden>Copy</button>
+      <button id="go" type="submit"></button>
+    </div>
+  </form>
+</main>
+<script>
+(function () {
+  "use strict";
+  var config = window.__nebulaForm || { mode: "add", bg: "#0d0a1f", accent: "#a78bfa", min: 8 };
+  delete window.__nebulaForm;
+  var root = document.documentElement;
+  var byId = function (id) { return document.getElementById(id); };
+  var go = byId("go"), cancel = byId("cancel"), without = byId("without"), copy = byId("copy");
+  var status = byId("status"), command = byId("command");
+  var name = byId("name"), email = byId("email"), password = byId("password"), repeat = byId("repeat");
+  var account = config.account || { name: "", email: "" };
+  // A page in a loop can open this while the user is typing, so a question is not answered at once.
+  var ARM_MS = 700;
+  var isBusy = false, isArmed = false, isDone = false;
+
+  function send(message) {
+    if (window.ipc) window.ipc.postMessage(message);
+  }
+
+  // ------------------------------------------------------------ colours
+
+  function brightness(color) {
+    var part = function (start) { return parseInt(color.slice(start, start + 2), 16); };
+    return part(1) * 0.299 + part(3) * 0.587 + part(5) * 0.114;
+  }
+
+  root.style.setProperty("--bg", config.bg);
+  root.style.setProperty("--accent", config.accent);
+  root.style.setProperty("--on-accent", brightness(config.accent) > 125 ? "#15151a" : "#ffffff");
+  root.classList.toggle("light", brightness(config.bg) > 150);
+
+  // The same shapes as CURSOR_SHAPES in chrome.js.
+  var CURSOR_SHAPES = {
+    cross: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>',
+    dot: '<circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/>',
+    ring: '<circle cx="16" cy="16" r="9"/>',
+    corners: '<path d="M5 12V5h7M20 5h7v7M27 20v7h-7M12 27H5v-7"/>'
+  };
+
+  function cursorValue() {
+    var shape = CURSOR_SHAPES[config.cursor];
+    if (config.isStill) return "";
+    if (config.cursor === "own" && config.cursorPicture) {
+      // Where it points and its picture, like `0,0;data:image/…`.
+      var split = config.cursorPicture.indexOf(";");
+      return "url(\"" + config.cursorPicture.slice(split + 1) + "\") " + config.cursorPicture.slice(0, split).replace(",", " ") + ", auto";
+    }
+    return shape ? "url(\"data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke-linecap="square">' +
+      '<g stroke="#000" color="#000" stroke-width="4" stroke-opacity=".75">' + shape.replace(' stroke="none"', "") + "</g>" +
+      '<g stroke="#fff" color="#fff" stroke-width="2">' + shape + "</g></svg>") + "\") 16 16, crosshair" : "";
+  }
+
+  if (cursorValue()) {
+    var cursorStyle = document.createElement("style");
+    cursorStyle.textContent = "body, body :not(.edge) { cursor: " + cursorValue() + " !important; }";
+    document.head.appendChild(cursorStyle);
+  }
+
+  // ------------------------------------------------------------ what it asks for
+
+  var VIEWS = {
+    add: {
+      title: "Save an account",
+      about: "It is encrypted on this PC, for your Windows user only. The password is only given to Discord's login page, when you switch to this account.",
+      fields: ["name", "email", "password"], go: "Save", busy: "Saving…"
+    },
+    remove: {
+      title: "Remove " + account.name + "?",
+      about: account.email + "\nIts saved password is deleted from this PC.",
+      go: "Remove", isDanger: true, cancel: "Keep", busy: "Removing…"
+    },
+    switch: {
+      title: "Switch to " + account.name + "?",
+      about: account.email + "\nThis signs you out of Discord first, and closes every other Nebula window.",
+      go: "Switch", busy: "Signing out…"
+    },
+    export: {
+      title: "Lock your saved accounts",
+      about: "Choose a password for the accounts in the file, of " + config.min + " characters or more. You need it to import them, and Nebula cannot recover it.",
+      fields: ["password", "repeat"], go: "Export", without: "Leave accounts out"
+    },
+    import: {
+      title: "This file has saved accounts",
+      about: "Enter the password it was exported with. Accounts you already have stay as they are. Your settings are replaced by those in the file.",
+      fields: ["password"], go: "Import", without: "Skip accounts", busy: "Unlocking…", canCancelBusy: true
+    },
+    setup: {
+      title: "Restart set up?",
+      about: "Setup opens again, with your choices filled in. Your saved accounts are kept. Every other Nebula window closes.",
+      go: "Restart set up"
+    },
+    wipe: {
+      title: "Wipe all data?",
+      about: "This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.",
+      go: "Continue", isDanger: true, busy: "Preparing…"
+    }
+  };
+  var view = VIEWS[config.mode];
+  var fields = view.fields || [];
+
+  byId("title").textContent = view.title;
+  byId("about").textContent = view.about;
+  go.textContent = view.go;
+  go.classList.toggle("danger", !!view.isDanger);
+  cancel.textContent = view.cancel || "Cancel";
+  without.textContent = view.without || "";
+  without.hidden = !view.without;
+  byId("fields").hidden = !fields.length;
+  document.querySelectorAll("[data-field]").forEach(function (label) {
+    label.hidden = fields.indexOf(label.dataset.field) < 0;
+  });
+
+  function showStatus(text, isBad) {
+    status.textContent = text;
+    status.classList.toggle("bad", !!isBad);
+  }
+
+  function syncButtons() {
+    go.setAttribute("aria-disabled", String(isBusy || !isArmed));
+    without.setAttribute("aria-disabled", String(isBusy || !isArmed));
+    cancel.setAttribute("aria-disabled", String(isBusy && !view.canCancelBusy));
+    [name, email, password, repeat].forEach(function (field) { field.readOnly = isBusy; });
+  }
+
+  function setBusy(isNowBusy) {
+    isBusy = isNowBusy;
+    syncButtons();
+    if (isBusy) showStatus(view.busy || "");
+  }
+
+  // The first field, or the button that changes nothing.
+  function focusFirst() {
+    if (isDone) return copy.focus();
+    (fields.length ? byId(fields[0]) : cancel).focus();
+  }
+
+  function ask(field, text) {
+    showStatus(text, true);
+    field.focus();
+    if (field.select) field.select();
+  }
+
+  // ------------------------------------------------------------ answers
+
+  // Counted as Nebula counts them, where an emoji is not two.
+  function lengthOf(text) {
+    return Array.from(text).length;
+  }
+
+  function submit() {
+    if (isDone) return send("form:quit");
+    if (isBusy || !isArmed) return;
+    if (!fields.length) {
+      setBusy(true);
+      return send("form:yes");
+    }
+    if (config.mode === "add") {
+      if (!name.value.trim()) return ask(name, "Enter a name for this account.");
+      if (!email.value.trim()) return ask(email, "Enter the email for this account.");
+      if (!password.value) return ask(password, "Enter the password for this account.");
+      setBusy(true);
+      return send("form:account:" + JSON.stringify({ name: name.value.trim(), email: email.value.trim(), password: password.value }));
+    }
+    if (!password.value) return ask(password, "Type a password, or press “" + view.without + "”.");
+    if (config.mode === "export") {
+      if (lengthOf(password.value) < config.min) return ask(password, "That is too short. Use at least " + config.min + " characters.");
+      if (!repeat.value) return ask(repeat, "Type the same password once more.");
+      if (repeat.value !== password.value) return ask(repeat, "The two passwords are different. Type the same one again.");
+    }
+    setBusy(true);
+    send("form:password:" + password.value);
+  }
+
+  function giveUp() {
+    if (isDone || (isBusy && !view.canCancelBusy)) return;
+    send("form:cancel");
+  }
+
+  byId("form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    submit();
+  });
+  cancel.addEventListener("click", giveUp);
+  without.addEventListener("click", function () {
+    if (isBusy || !isArmed) return;
+    setBusy(true);
+    send("form:without-accounts");
+  });
+  copy.addEventListener("click", function () {
+    getSelection().selectAllChildren(command);
+    var didCopy = false;
+    try { didCopy = document.execCommand("copy"); } catch (error) { didCopy = false; }
+    if (didCopy) getSelection().removeAllRanges();
+    showStatus(didCopy ? "Copied." : "Press Ctrl+C to copy the command.");
+  });
+
+  var CAPS_TEXT = "Caps Lock is on.";
+  [name, email, password, repeat].forEach(function (field) {
+    field.addEventListener("input", function () { if (!isBusy) showStatus(""); });
+  });
+  [password, repeat].forEach(function (field) {
+    field.addEventListener("keyup", function (event) {
+      if (!event.getModifierState || (status.textContent && status.textContent !== CAPS_TEXT)) return;
+      showStatus(event.getModifierState("CapsLock") ? CAPS_TEXT : "");
+    });
+  });
+
+  // ------------------------------------------------------------ answers from Nebula
+
+  window.__nebulaFormError = function (text) {
+    setBusy(false);
+    if (config.mode === "import") ask(password, text);
+    else {
+      focusFirst();
+      showStatus(text, true);
+    }
+  };
+
+  window.__nebulaFormCommand = function (text) {
+    isDone = true;
+    setBusy(false);
+    byId("title").textContent = "One step is left";
+    byId("about").textContent = "Copy this command and close Nebula. Then open PowerShell as administrator, paste it and press Enter.";
+    command.textContent = text;
+    command.hidden = copy.hidden = false;
+    cancel.hidden = true;
+    go.textContent = "Close Nebula";
+    showStatus("");
+    copy.focus();
+  };
+
+  // ------------------------------------------------------------ window
+
+  var titlebar = byId("titlebar");
+  titlebar.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (button) send(button.dataset.send);
+  });
+  titlebar.addEventListener("mousedown", function (event) {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    send(event.detail === 2 ? "maximize" : "drag");
+  });
+
+  window.__nebulaMaximized = function (isMaximized) {
+    var button = titlebar.querySelector('[data-send="maximize"]');
+    button.innerHTML = isMaximized
+      ? '<svg viewBox="0 0 12 12"><path d="M4.4 1.8h4a1.8 1.8 0 0 1 1.8 1.8v4"/><rect x="1.8" y="4" width="6.2" height="6.2" rx="1.6"/></svg>'
+      : '<svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="2"/></svg>';
+    button.title = isMaximized ? "Restore" : "Maximize";
+    button.setAttribute("aria-label", button.title);
+  };
+  window.__nebulaMaximized(false);
+
+  window.addEventListener("keydown", function (event) {
+    if (event.key === "F11") {
+      event.preventDefault();
+      if (!event.repeat) send("fullscreen:toggle");
+    } else if (event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r")) {
+      event.preventDefault();
+    } else if (event.key === "Escape" && !event.isComposing && !event.repeat) {
+      giveUp();
+    }
+  });
+
+  window.addEventListener("focus", function () {
+    if (document.activeElement === document.body) focusFirst();
+  });
+  document.addEventListener("mousedown", function (event) {
+    if (!event.target.closest("input, button, label, pre")) event.preventDefault();
+  });
+  document.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+  var strips = [
+    ["n", "ns", "top:0;left:0;right:0;height:5px"], ["s", "ns", "bottom:0;left:0;right:0;height:5px"],
+    ["w", "ew", "top:0;bottom:0;left:0;width:5px"], ["e", "ew", "top:0;bottom:0;right:0;width:5px"],
+    ["nw", "nwse", "top:0;left:0;width:10px;height:10px"], ["se", "nwse", "bottom:0;right:0;width:10px;height:10px"],
+    ["ne", "nesw", "top:0;right:0;width:10px;height:10px"], ["sw", "nesw", "bottom:0;left:0;width:10px;height:10px"]
+  ].map(function (edge) {
+    var strip = document.createElement("div");
+    strip.className = "edge";
+    strip.style.cssText = edge[2] + ";cursor:" + edge[1] + "-resize";
+    strip.addEventListener("mousedown", function (event) {
+      if (event.button === 0) send("resize:" + edge[0]);
+    });
+    document.body.appendChild(strip);
+    return { direction: edge[0], element: strip };
+  });
+
+  // Only the sides that lie on the window's own edge can be dragged.
+  window.__nebulaEdges = function (edges) {
+    strips.forEach(function (strip) {
+      strip.element.hidden = edges.fullscreen || (/w$/.test(strip.direction) && !edges.left) || (/e$/.test(strip.direction) && !edges.right);
+    });
+  };
+
+  syncButtons();
+  setTimeout(function () {
+    isArmed = true;
+    syncButtons();
+  }, fields.length ? 0 : ARM_MS);
+  focusFirst();
+  send("form:ready");
+})();
+</script>
+</body>
+</html>

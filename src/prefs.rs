@@ -4,8 +4,16 @@ use std::{io, path::Path};
 
 use serde_json::{json, Value};
 
-use crate::{background, dock, flavor, lock, places, startup, themes, userdata};
+use crate::{background, dock, flavor, lock, places, region, startup, themes, userdata};
 
+pub const CURSOR_KEY: &str = "cursor";
+pub const GLASS_KEY: &str = "glass";
+pub const WALL_SIDES_KEY: &str = "wall-sides";
+pub const THROTTLE_KEY: &str = "throttle";
+pub const HOME_COLOR_KEY: &str = "home-color";
+pub const HOME_LOGO_KEY: &str = "home-logo";
+/// There only while Vencord is switched off.
+pub const NO_VENCORD_KEY: &str = "no-vencord";
 pub const ZOOM_KEY: &str = "zoom";
 pub const ON_TOP_KEY: &str = "on-top";
 pub const CLOSE_TO_TRAY_KEY: &str = "close-to-tray";
@@ -159,6 +167,11 @@ fn is_on(data_dir: &Path, key: &str) -> bool {
     userdata::get(data_dir, key).is_some_and(|value| value == "on")
 }
 
+/// On unless explicitly turned off.
+fn is_not_off(data_dir: &Path, key: &str) -> bool {
+    userdata::get(data_dir, key).is_none_or(|value| value != "off")
+}
+
 pub fn on_top(data_dir: &Path) -> bool {
     is_on(data_dir, ON_TOP_KEY)
 }
@@ -173,13 +186,12 @@ pub fn performance(data_dir: &Path) -> bool {
     is_on(data_dir, PERFORMANCE_KEY)
 }
 
-/// On unless explicitly turned off.
 pub fn badge(data_dir: &Path) -> bool {
-    userdata::get(data_dir, BADGE_KEY).is_none_or(|value| value != "off")
+    is_not_off(data_dir, BADGE_KEY)
 }
 
 pub fn cursor(data_dir: &Path) -> &'static str {
-    userdata::get(data_dir, "cursor")
+    userdata::get(data_dir, CURSOR_KEY)
         .and_then(|id| known_cursor(&id))
         .filter(|id| *id != OWN_CURSOR || cursor_picture(data_dir).is_some())
         .unwrap_or(CURSORS[0])
@@ -192,13 +204,13 @@ pub fn cursor_picture(data_dir: &Path) -> Option<String> {
 /// Saves the user's own pointer and switches to it. An empty `picture` removes it.
 pub fn save_cursor_picture(data_dir: &Path, picture: &str) -> io::Result<()> {
     if !picture.is_empty() {
-        userdata::set(data_dir, CURSOR_PICTURE_KEY, picture)?;
-        return userdata::set(data_dir, "cursor", OWN_CURSOR);
+        userdata::set_later(data_dir, CURSOR_PICTURE_KEY, picture)?;
+        return userdata::set_later(data_dir, CURSOR_KEY, OWN_CURSOR);
     }
-    if userdata::get(data_dir, "cursor").is_some_and(|id| id == OWN_CURSOR) {
-        userdata::set(data_dir, "cursor", CURSORS[0])?;
+    if userdata::get(data_dir, CURSOR_KEY).is_some_and(|id| id == OWN_CURSOR) {
+        userdata::set_later(data_dir, CURSOR_KEY, CURSORS[0])?;
     }
-    userdata::remove(data_dir, CURSOR_PICTURE_KEY)
+    userdata::remove_later(data_dir, CURSOR_PICTURE_KEY)
 }
 
 pub fn font(data_dir: &Path) -> String {
@@ -209,7 +221,7 @@ pub fn font(data_dir: &Path) -> String {
 
 /// Whether the home button shows Nebula's logo instead of Discord's.
 fn home_logo(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "home-logo").is_some_and(|value| value == "on")
+    is_on(data_dir, HOME_LOGO_KEY)
 }
 
 fn home_picture(data_dir: &Path) -> Option<String> {
@@ -219,25 +231,24 @@ fn home_picture(data_dir: &Path) -> Option<String> {
 /// An empty `picture` goes back to the logo.
 pub fn save_home_picture(data_dir: &Path, picture: &str) -> io::Result<()> {
     if picture.is_empty() {
-        userdata::remove(data_dir, HOME_PICTURE_KEY)
+        userdata::remove_later(data_dir, HOME_PICTURE_KEY)
     } else {
-        userdata::set(data_dir, HOME_PICTURE_KEY, picture)
+        userdata::set_later(data_dir, HOME_PICTURE_KEY, picture)
     }
 }
 
 fn home_color(data_dir: &Path) -> &'static str {
-    userdata::get(data_dir, "home-color")
+    userdata::get(data_dir, HOME_COLOR_KEY)
         .and_then(|id| known_home_color(&id))
         .unwrap_or(HOME_COLORS[0])
 }
 
-/// On unless explicitly turned off.
 pub fn throttle(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "throttle").is_none_or(|value| value != "off")
+    is_not_off(data_dir, THROTTLE_KEY)
 }
 
 pub fn glass(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "glass").is_some_and(|value| value == "on")
+    is_on(data_dir, GLASS_KEY)
 }
 
 pub fn is_glass_look(look: &[u32; 4]) -> bool {
@@ -256,7 +267,7 @@ pub fn parse_glass_look(text: &str) -> Option<[u32; 4]> {
 }
 
 pub fn save_glass_look(data_dir: &Path, look: [u32; 4]) -> io::Result<()> {
-    userdata::set(
+    userdata::set_later(
         data_dir,
         GLASS_LOOK_KEY,
         &look.map(|v| v.to_string()).join(","),
@@ -271,52 +282,76 @@ pub fn glass_look(data_dir: &Path) -> [u32; 4] {
 
 /// The background picture also behind the server list, sidebars and profile panel.
 pub fn wall_sides(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "wall-sides").is_some_and(|value| value == "on")
+    is_on(data_dir, WALL_SIDES_KEY)
 }
 
 pub fn vencord(data_dir: &Path) -> bool {
-    userdata::get(data_dir, "no-vencord").is_none()
+    userdata::get(data_dir, NO_VENCORD_KEY).is_none_or(|value| value != "yes")
 }
 
 pub fn set_switch(data_dir: &Path, key: &str, is_on: bool) -> io::Result<()> {
-    userdata::set(data_dir, key, if is_on { "on" } else { "off" })
+    userdata::set_later(data_dir, key, if is_on { "on" } else { "off" })
 }
 
-/// Everything the Discord page needs to draw itself.
+/// Everything the Discord page needs to draw itself. Scripts of others run there too, so it gets
+/// the names of the chosen places without where they are.
 pub fn page_settings(data_dir: &Path, dock_on: bool) -> Value {
-    let custom = themes::saved_custom(data_dir)
-        .map(|colors| json!({ "bg": colors.bg, "accent": colors.accent }));
-    json!({
-        "theme": themes::saved_theme(data_dir),
-        "custom": custom,
-        "performance": performance(data_dir),
-        "throttle": throttle(data_dir),
-        "cursor": cursor(data_dir),
-        "cursorPicture": cursor_picture(data_dir),
-        "font": font(data_dir),
-        "glass": glass(data_dir),
-        "glassLook": glass_look(data_dir),
-        "wallSides": wall_sides(data_dir),
-        "home": home_color(data_dir),
-        "homeLogo": home_logo(data_dir),
-        "homePicture": home_picture(data_dir),
-        "dock": dock_on,
-        "dockSide": dock::side(data_dir).id(),
-        "hiddenWidgets": dock::hidden(data_dir),
-        "blur": background::blur(data_dir),
-        "weatherPlace": places::saved(data_dir, places::WEATHER_KEY).map(|place| place.to_json()),
-        "clockPlace": places::saved(data_dir, places::CLOCK_KEY).map(|place| place.to_json()),
-        "zoom": zoom(data_dir),
-        "onTop": on_top(data_dir),
-        "closeToTray": close_to_tray(data_dir),
-        "startup": startup::is_enabled(),
-        "badge": badge(data_dir),
-        "clockHours": clock_hours(data_dir),
-        "tempUnit": temp_unit(data_dir),
-        "hasPin": lock::is_set(data_dir),
-        "version": env!("CARGO_PKG_VERSION"),
-        "canUpdate": flavor::CHECKS_FOR_UPDATES,
+    userdata::read_once(data_dir, || {
+        let custom = themes::saved_custom(data_dir)
+            .map(|colors| json!({ "bg": colors.bg, "accent": colors.accent }));
+        let named = |place: places::Place| json!({ "name": place.name, "region": place.region, "country": place.country });
+        // The menu also writes the time there.
+        let clock_place = places::saved(data_dir, places::CLOCK_KEY).map(|place| {
+            let timezone = place.timezone.clone();
+            let mut named = named(place);
+            named["timezone"] = timezone.into();
+            named
+        });
+        json!({
+            "theme": themes::saved_theme(data_dir),
+            "custom": custom,
+            "performance": performance(data_dir),
+            "throttle": throttle(data_dir),
+            "cursor": cursor(data_dir),
+            "cursorPicture": cursor_picture(data_dir),
+            "font": font(data_dir),
+            "glass": glass(data_dir),
+            "glassLook": glass_look(data_dir),
+            "wallSides": wall_sides(data_dir),
+            "home": home_color(data_dir),
+            "homeLogo": home_logo(data_dir),
+            "homePicture": home_picture(data_dir),
+            "dock": dock_on,
+            "dockSide": dock::side(data_dir).id(),
+            "hiddenWidgets": dock::hidden(data_dir),
+            "blur": background::blur(data_dir),
+            "weatherPlace": places::saved(data_dir, places::WEATHER_KEY).map(named),
+            "clockPlace": clock_place,
+            "zoom": zoom(data_dir),
+            "onTop": on_top(data_dir),
+            "closeToTray": close_to_tray(data_dir),
+            "startup": startup::is_enabled(),
+            "badge": badge(data_dir),
+            "clockHours": clock_hours(data_dir),
+            "tempUnit": temp_unit(data_dir),
+            "region": region::json(),
+            "hasPin": lock::is_set(data_dir),
+            "version": env!("CARGO_PKG_VERSION"),
+            "canUpdate": flavor::CHECKS_FOR_UPDATES,
+        })
     })
+}
+
+/// The same for Nebula's own setup page, which hands the places back whole.
+pub fn setup_settings(data_dir: &Path, dock_on: bool) -> Value {
+    let mut settings = page_settings(data_dir, dock_on);
+    for (name, key) in [
+        ("weatherPlace", places::WEATHER_KEY),
+        ("clockPlace", places::CLOCK_KEY),
+    ] {
+        settings[name] = json!(places::saved(data_dir, key).map(|place| place.to_json()));
+    }
+    settings
 }
 
 #[cfg(test)]
@@ -334,8 +369,7 @@ mod tests {
 
     #[test]
     fn a_new_user_gets_the_defaults() {
-        let dir = std::env::temp_dir().join(format!("nebula-prefs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("prefs");
         let settings = page_settings(&dir, false);
         for (key, value) in [
             ("zoom", json!(100)),
@@ -360,6 +394,27 @@ mod tests {
     }
 
     #[test]
+    fn the_page_is_not_told_where_a_place_is() {
+        let dir = userdata::Scratch::new("prefs-places");
+        let leeds = places::Place::parse(
+            r#"{"name":"Leeds","region":"England","country":"United Kingdom","latitude":53.8,"longitude":-1.55,"timezone":"Europe/London"}"#,
+        );
+        for key in [places::WEATHER_KEY, places::CLOCK_KEY] {
+            places::save(&dir, key, leeds.as_ref()).unwrap();
+        }
+        let settings = page_settings(&dir, false);
+        assert_eq!(
+            settings["weatherPlace"],
+            json!({ "name": "Leeds", "region": "England", "country": "United Kingdom" })
+        );
+        assert_eq!(settings["clockPlace"]["timezone"], "Europe/London");
+        assert!(!settings.to_string().contains("latitude"));
+        let whole = leeds.unwrap().to_json();
+        assert_eq!(setup_settings(&dir, false)["weatherPlace"], whole);
+        assert_eq!(setup_settings(&dir, false)["clockPlace"], whole);
+    }
+
+    #[test]
     fn glass_sliders_stay_in_range() {
         assert_eq!(parse_glass_look("0,0,0,0"), Some([0; 4]));
         assert_eq!(parse_glass_look("60,100,200,200\n"), Some(MAX_GLASS_LOOK));
@@ -375,19 +430,16 @@ mod tests {
             assert_eq!(parse_glass_look(text), None, "{text}");
         }
 
-        let dir = std::env::temp_dir().join(format!("nebula-prefs-glass-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("prefs-glass");
         save_glass_look(&dir, [10, 80, 150, 0]).unwrap();
         assert_eq!(glass_look(&dir), [10, 80, 150, 0]);
         userdata::set(&dir, GLASS_LOOK_KEY, "broken").unwrap();
         assert_eq!(glass_look(&dir), DEFAULT_GLASS_LOOK);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn full_performance_leaves_the_saved_looks_alone() {
-        let dir = std::env::temp_dir().join(format!("nebula-prefs-fast-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("prefs-fast");
         for (key, value) in [
             ("theme", "rose"),
             ("glass", "on"),
@@ -406,13 +458,11 @@ mod tests {
         set_switch(&dir, PERFORMANCE_KEY, false).unwrap();
         assert!(dock::is_wanted(&dir));
         assert_eq!(page_settings(&dir, true), before);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_home_picture_is_checked_saved_and_removed() {
-        let dir = std::env::temp_dir().join(format!("nebula-prefs-home-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("prefs-home");
         let picture = "data:image/webp;base64,UklGRg==";
         save_home_picture(&dir, picture).unwrap();
         assert_eq!(home_picture(&dir).as_deref(), Some(picture));
@@ -424,7 +474,6 @@ mod tests {
             "data:image/webp;base64,{}",
             "A".repeat(MAX_HOME_PICTURE_BYTES)
         )));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -438,8 +487,7 @@ mod tests {
 
     #[test]
     fn an_own_cursor_is_checked_saved_and_removed() {
-        let dir = std::env::temp_dir().join(format!("nebula-prefs-cursor-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("prefs-cursor");
         userdata::set(&dir, "cursor", "own").unwrap();
         assert_eq!(cursor(&dir), "system");
         let picture = "3,31;data:image/webp;base64,UklGRg==";
@@ -467,7 +515,6 @@ mod tests {
         ] {
             assert!(!is_cursor_picture(text), "{text}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -538,8 +585,7 @@ mod tests {
 
     #[test]
     fn damaged_saved_values_fall_back_to_the_defaults() {
-        let dir = std::env::temp_dir().join(format!("nebula-prefs-bad-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = userdata::Scratch::new("prefs-bad");
         for (key, value) in [
             (ZOOM_KEY, "5000"),
             (ON_TOP_KEY, "ON"),
@@ -559,6 +605,5 @@ mod tests {
             userdata::set(&dir, ZOOM_KEY, text).unwrap();
             assert_eq!(zoom(&dir), percent, "{text}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,13 +1,23 @@
-// Nebula's in-page UI: title bar, settings and account menus, theming, cursor,
-// update prompt, background picture, and the profile and user lookup for the dock.
+// Nebula's in-page UI: the title bar, settings, saved accounts, the friend messenger and the update
+// prompt. It also themes Discord, draws the glass, cursor, font and background picture, slows the
+// page down in the background, skips needless canvas wipes, runs the keyboard shortcuts, asks for
+// backups, and finds the profile and looked-up users for the dock.
 // Nebula defines `window.__nebulaPrefs` and `window.__nebulaStyle` before this runs.
 (function () {
   "use strict";
+
+  // Read once and taken away at once, as every other script on the page could read them too.
+  var startPrefs = window.__nebulaPrefs || {};
+  var chromeCss = window.__nebulaStyle || "";
+  delete window.__nebulaPrefs;
+  delete window.__nebulaStyle;
 
   var host = location.hostname;
   if (host !== "discord.com" && !host.endsWith(".discord.com")) return;
   if (window.top !== window || window.__nebulaChrome) return;
   window.__nebulaChrome = true;
+  // The dev build's menu, whose script runs before this one.
+  var hasDevMenu = window.__nebulaDevStyle !== undefined;
   // Discord removes `localStorage` from the page later on.
   var storage = null;
   try { storage = window.localStorage; } catch (error) { storage = null; }
@@ -15,14 +25,14 @@
   // ---------------------------------------------------------------- constants
 
   var THEMES = [
-    { id: "nebula", name: "Nebula", blurb: "Deep violet with a soft glow", bg: "#0d0a1f", panel: "#15112e", accent: "#a78bfa", text: "#ede9ff", muted: "#8b82b5", hue: 258, tint: 55, accentHue: 262 },
-    { id: "midnight", name: "Midnight", blurb: "Cold blue, crisp edges", bg: "#05080f", panel: "#0a1322", accent: "#38bdf8", text: "#dbeafe", muted: "#64748b", hue: 212, tint: 50, accentHue: 198 },
-    { id: "ember", name: "Ember", blurb: "Warm dark with orange heat", bg: "#140a08", panel: "#22120d", accent: "#fb923c", text: "#ffedd5", muted: "#9a6b57", hue: 22, tint: 48, accentHue: 24 },
+    { id: "nebula", name: "Nebula", blurb: "Deep violet with a soft glow", bg: "#0d0a1f", panel: "#15112e", accent: "#a78bfa", text: "#ede9ff", muted: "#a59dd0", hue: 258, tint: 55, accentHue: 262 },
+    { id: "midnight", name: "Midnight", blurb: "Cold blue, crisp edges", bg: "#05080f", panel: "#0a1322", accent: "#38bdf8", text: "#dbeafe", muted: "#8fa3bd", hue: 212, tint: 50, accentHue: 198 },
+    { id: "ember", name: "Ember", blurb: "Warm dark with orange heat", bg: "#140a08", panel: "#22120d", accent: "#fb923c", text: "#ffedd5", muted: "#c09a86", hue: 22, tint: 48, accentHue: 24 },
     { id: "aurora", name: "Aurora", blurb: "Teal green, cool and calm", bg: "#07130f", panel: "#0c1d18", accent: "#34d399", text: "#d9fbeb", muted: "#7aa893", hue: 165, tint: 50, accentHue: 160 },
     { id: "rose", name: "Rose", blurb: "Soft pink on deep plum", bg: "#170a12", panel: "#251020", accent: "#f472b6", text: "#ffe4f1", muted: "#b38a9e", hue: 330, tint: 50, accentHue: 330 },
     { id: "forest", name: "Forest", blurb: "Moss green, earthy and quiet", bg: "#09120a", panel: "#0f1d12", accent: "#84cc16", text: "#e6f5d9", muted: "#86a374", hue: 105, tint: 45, accentHue: 100 },
     { id: "solar", name: "Solar", blurb: "Gold on warm charcoal", bg: "#15110a", panel: "#221b0e", accent: "#fbbf24", text: "#fef3c7", muted: "#b5a074", hue: 42, tint: 50, accentHue: 40 },
-    { id: "graphite", name: "Graphite", blurb: "Neutral grey, no colour cast", bg: "#0b0c0f", panel: "#16181d", accent: "#94a3b8", text: "#e2e8f0", muted: "#7b8594", hue: 215, tint: 8, accentHue: 215 },
+    { id: "graphite", name: "Graphite", blurb: "Neutral grey, no colour cast", bg: "#0b0c0f", panel: "#16181d", accent: "#94a3b8", text: "#e2e8f0", muted: "#8b95a4", hue: 215, tint: 8, accentHue: 215 },
     { id: "eclipse", name: "Eclipse", blurb: "True black, white light", bg: "#000000", panel: "#0d0d0d", accent: "#e5e5e5", text: "#f5f5f5", muted: "#9a9a9a", hue: 0, tint: 0, accentHue: 0 },
     { id: "crimson", name: "Crimson", blurb: "Bright red on near black", bg: "#12060a", panel: "#200b11", accent: "#ff5c6c", text: "#ffe4e6", muted: "#b58089", hue: 350, tint: 45, accentHue: 354 },
     { id: "orchid", name: "Orchid", blurb: "Electric magenta at dusk", bg: "#130717", panel: "#200d27", accent: "#e879f9", text: "#fbe8ff", muted: "#aa86b5", hue: 288, tint: 48, accentHue: 292 },
@@ -125,12 +135,19 @@
   var DRIFT_MAX_STEP_MS = 150;
   var IDLE_CHECK_MS = 1000;
   var PROFILE_POLL_MS = 3000;
+  // Discord has no user while it connects either, so only after this long does that mean signed out.
+  var SIGNED_OUT_AFTER_MS = 15000;
+  // How long the login form may take to appear after switching accounts.
+  var LOGIN_WAIT_MS = 60000;
+  // How long the arrow keys rest on a choice before it is made.
+  var CHOICE_SETTLE_MS = 150;
   var DISCORD_BRAND = "#5865f2";
   var INVITE_URL = "https://discord.gg/59pW6tTu4N";
   var REPO_URL = "https://github.com/pq5a/nebula";
   var DISCORD_EPOCH_MS = 1420070400000n;
-  // Searching all of Discord's code takes a moment, so a failed search waits before the next.
-  var STORE_SEARCH_WAIT_MS = 10000;
+  // Searching all of Discord's code takes a moment, so each failed search waits longer before the next.
+  var SEARCH_WAIT_MS = 1000;
+  var MAX_SEARCH_WAIT_MS = 60000;
   // Larger pictures are shrunk to this. More would only cost memory.
   var MAX_BACKGROUND_SIDE = 2560;
   // The home button is 40 pixels wide. This stays sharp when zoomed in or on a dense screen.
@@ -210,7 +227,7 @@
     return saved;
   }
 
-  var settings = readSettings(window.__nebulaPrefs || {});
+  var settings = readSettings(startPrefs);
   var currentTheme = themeById(settings.themeId);
   var isPreviewingTheme = false;
   var rootElement = null;
@@ -219,6 +236,27 @@
 
   function send(message) {
     if (window.ipc) window.ipc.postMessage(message);
+  }
+
+  // Makes a function for Nebula to call. Read-only, so no other script can take its place and
+  // receive what it is given.
+  function expose(name, run) {
+    Object.defineProperty(window, name, { value: run, writable: hasDevMenu });
+  }
+
+  // Calls from Nebula that arrive while the page is still being built wait until it is.
+  var isBuilt = false;
+  var waitingCalls = [];
+
+  function onceBuilt(run) {
+    return function (value) {
+      if (isBuilt) run(value);
+      else waitingCalls.push(function () { run(value); });
+    };
+  }
+
+  function isLoginPage() {
+    return location.pathname.indexOf("/login") === 0;
   }
 
   function createElement(tag, className, text) {
@@ -269,6 +307,7 @@
         setTimeout(function () { throw error; });
       }
     });
+    runningFrames.clear();
   }
 
   window.requestAnimationFrame = function (callback) {
@@ -297,9 +336,15 @@
     var states = new WeakMap();
 
     function stateOf(context) {
-      var state = states.get(context);
-      if (!state) states.set(context, state = { wiped: null, isClipped: false, saved: [] });
+      var state = states.get(context.canvas);
+      if (!state) states.set(context.canvas, state = { wiped: null, isClipped: false, saved: [] });
       return state;
+    }
+
+    function startOver(state) {
+      state.wiped = null;
+      state.isClipped = false;
+      state.saved = [];
     }
 
     function before(name, run) {
@@ -312,11 +357,12 @@
     }
 
     ["fill", "fillRect", "stroke", "strokeRect", "fillText", "strokeText", "drawImage",
-      "putImageData", "drawFocusIfNeeded", "reset"].forEach(function (name) {
+      "putImageData", "drawFocusIfNeeded"].forEach(function (name) {
       before(name, function (state) { state.wiped = null; });
     });
     // While only part of the canvas can be drawn on, a wipe may leave the rest as it is.
     before("clip", function (state) { state.isClipped = true; });
+    before("reset", startOver);
     before("save", function (state) { state.saved.push(state.isClipped); });
     before("restore", function (state) {
       if (state.saved.length) state.isClipped = state.saved.pop();
@@ -332,6 +378,21 @@
       state.wiped = state.isClipped ? null : wipe;
       nativeClear.call(this, x, y, width, height);
     };
+
+    // Setting a canvas's size blanks it and drops its clip.
+    ["width", "height"].forEach(function (name) {
+      var size = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, name);
+      Object.defineProperty(HTMLCanvasElement.prototype, name, {
+        configurable: true,
+        enumerable: size.enumerable,
+        get: size.get,
+        set: function (value) {
+          size.set.call(this, value);
+          var state = states.get(this);
+          if (state) startOver(state);
+        }
+      });
+    });
   }
 
   skipRepeatedWipes(CanvasRenderingContext2D.prototype);
@@ -418,10 +479,13 @@
     }
   }
 
-  window.__nebulaForeground = function (isInFront) {
+  expose("__nebulaForeground", function (isInFront) {
     isForeground = isInFront;
     updateSlowdown();
-  };
+    if (!isBuilt) return;
+    syncProfileTimer();
+    if (isInFront) reportProfile();
+  });
 
   // ---------------------------------------------------------------- full performance
 
@@ -429,20 +493,35 @@
   // listens for that to change. Full performance gives it the same answer.
   var MOTION_QUERY = /^\s*\(\s*prefers-reduced-motion\s*(:\s*reduce\s*)?\)\s*$/i;
   var nativeMatchMedia = window.matchMedia.bind(window);
-  var motionList = nativeMatchMedia("(prefers-reduced-motion: reduce)");
   var nativeMatches = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, "matches").get;
+  // The answers still in use, to tell them when it changes.
+  var motionLists = new Set();
+  var unusedMotionLists = new FinalizationRegistry(function (reference) { motionLists.delete(reference); });
 
-  Object.defineProperty(motionList, "matches", {
-    configurable: true,
-    get: function () { return settings.performance || nativeMatches.call(motionList); }
-  });
+  // Each caller gets its own, as the browser does, so that one cannot overwrite another's `onchange`.
+  function createMotionList(query) {
+    var list = nativeMatchMedia(query);
+    var reference = new WeakRef(list);
+    Object.defineProperty(list, "matches", {
+      configurable: true,
+      get: function () { return settings.performance || nativeMatches.call(this); }
+    });
+    motionLists.add(reference);
+    unusedMotionLists.register(list, reference);
+    return list;
+  }
 
   window.matchMedia = function (query) {
-    return MOTION_QUERY.test(query) ? motionList : nativeMatchMedia(query);
+    return MOTION_QUERY.test(query) ? createMotionList(query) : nativeMatchMedia(query);
   };
 
+  var ownMotionList = window.matchMedia("(prefers-reduced-motion: reduce)");
+
   function announceMotion() {
-    motionList.dispatchEvent(new MediaQueryListEvent("change", { media: motionList.media, matches: motionList.matches }));
+    Array.from(motionLists).forEach(function (reference) {
+      var list = reference.deref();
+      if (list) list.dispatchEvent(new MediaQueryListEvent("change", { media: list.media, matches: list.matches }));
+    });
   }
 
   // Nebula's marks on the root element, which Discord removes when it rewrites its classes.
@@ -451,6 +530,9 @@
     rootElement.classList.toggle("nb-glass", settings.glass);
     rootElement.classList.toggle("nb-has-wall", hasWall);
     rootElement.classList.toggle("nb-wall-sides", settings.wallSides);
+    rootElement.classList.toggle("nb-home", !!findById(HOME_COLORS, settings.homeId).color);
+    rootElement.classList.toggle("nb-home-moon", settings.homeLogo);
+    rootElement.classList.toggle("nb-home-picture", !!settings.homePicture);
   }
 
   // ---------------------------------------------------------------- colour maths
@@ -529,16 +611,22 @@
   }
 
   var colorParser = document.createElement("canvas").getContext("2d");
-  var UNPARSED_SENTINEL = "#010203";
+
+  // The colour as the browser writes it, or `unparsed` if it is not one.
+  function normalizeColor(value, unparsed) {
+    colorParser.fillStyle = unparsed;
+    colorParser.fillStyle = value;
+    return colorParser.fillStyle;
+  }
 
   // Any CSS colour to [red, green, blue, alpha], or null if it is not a colour.
   function readColor(value) {
-    colorParser.fillStyle = UNPARSED_SENTINEL;
-    colorParser.fillStyle = value;
-    var normalized = colorParser.fillStyle;
-    if (normalized === UNPARSED_SENTINEL) return null;
+    var normalized = normalizeColor(value, "#010203");
+    // It may also really be that colour, which a second try with another one tells.
+    if (normalized === "#010203" && normalizeColor(value, "#030201") === "#030201") return null;
     if (normalized.charAt(0) === "#") return hexToRgb(normalized).concat(1);
-    var numbers = (normalized.match(/-?[\d.]+/g) || []).map(Number);
+    // The names of some colour spaces have digits too, as in `color(display-p3 1 0 0)`.
+    var numbers = (normalized.replace(/^color\(\s*[\w-]+/, "").match(/-?[\d.]+/g) || []).map(Number);
     if (numbers.length < 3) return null;
     var alpha = numbers.length > 3 ? numbers[3] : 1;
     if (normalized.indexOf("oklab(") === 0) return oklabToRgb(numbers[0], numbers[1], numbers[2]).concat(alpha);
@@ -709,6 +797,28 @@
     });
   }
 
+  // What an import brings in, or null while it loads. Throws for another site's sheet.
+  function importedRules(rule) {
+    return rule.styleSheet && rule.styleSheet.cssRules;
+  }
+
+  // The state of a sheet's imports, as they finish loading without the sheet itself changing.
+  function describeImports(rules) {
+    var states = [];
+    for (var i = 0; i < rules.length; i++) {
+      // Only layer names may come before an import.
+      if (window.CSSLayerStatementRule && rules[i] instanceof CSSLayerStatementRule) continue;
+      if (!(rules[i] instanceof CSSImportRule)) break;
+      try {
+        var imported = importedRules(rules[i]);
+        states.push(imported ? imported.length + "(" + describeImports(imported) + ")" : "loading");
+      } catch (error) {
+        states.push("unreadable");
+      }
+    }
+    return states.join();
+  }
+
   // Discord loads sheets that only add sizes all the time, and reading its colours again for
   // those would restyle the whole page for nothing.
   function setsRootVariables(rules) {
@@ -722,6 +832,10 @@
       if (rule instanceof CSSKeyframesRule || rule instanceof CSSFontFaceRule) return false;
       if (window.CSSPropertyRule && rule instanceof CSSPropertyRule) return /color|image|\*/.test(rule.syntax);
       if (rule.cssRules) return setsRootVariables(rule.cssRules);
+      try {
+        var imported = rule instanceof CSSImportRule && importedRules(rule);
+        if (imported) return setsRootVariables(imported);
+      } catch (error) { /* another site's sheet may set anything */ }
       return true;
     });
   }
@@ -729,14 +843,12 @@
   function describeSheet(sheet, previous) {
     var rules = null;
     try { rules = sheet.cssRules; } catch (error) { /* another site's sheet cannot be read */ }
-    var mark = (rules ? rules.length : -1) + "|" + sheet.disabled + "|" + sheet.media.mediaText;
+    var mark = (rules ? rules.length : -1) + "|" + sheet.disabled + "|" + sheet.media.mediaText + "|" + (rules ? describeImports(rules) : "");
     if (previous && previous.mark === mark) return previous;
     // The first sheets are covered by the first read, so they are not looked through.
     return {
       mark: mark,
-      setsColors: !rules || (knownSheets ? setsRootVariables(rules) : "unknown"),
-      // An import can finish loading later without the sheet itself changing.
-      hasImport: !!rules && Array.prototype.some.call([0, 1, 2, 3], function (i) { return rules[i] instanceof CSSImportRule; })
+      setsColors: !rules || (knownSheets ? setsRootVariables(rules) : "unknown")
     };
   }
 
@@ -760,7 +872,8 @@
         } catch (error) { /* it may be about the root */ }
         return true;
       }
-      return !!rule.cssRules && followsFocus(rule.cssRules);
+      var inner = rule instanceof CSSImportRule ? importedRules(rule) : rule.cssRules;
+      return !!inner && followsFocus(inner);
     });
   }
 
@@ -785,7 +898,7 @@
       var old = before.get(sheet);
       var entry = describeSheet(sheet, old);
       now.set(sheet, entry);
-      if (entry.hasImport || (entry !== old && (entry.setsColors || (old && old.setsColors)))) change = "colors";
+      if (entry !== old && (entry.setsColors || (old && old.setsColors))) change = "colors";
       else if (entry !== old && change === "same") change = "other";
     });
     before.forEach(function (entry, sheet) {
@@ -1023,7 +1136,9 @@
   function clearColors() {
     Object.keys(appliedColors).forEach(function (name) { rootElement.style.removeProperty(name); });
     appliedColors = {};
-    settledStyle = nestedNames = "";
+    // No style text equals this, so the colours are always put back.
+    settledStyle = null;
+    nestedNames = "";
     if (nestedThemeStyle.textContent) nestedThemeStyle.textContent = "";
     rootElement.removeAttribute("data-nb-light");
     if (styleObserver) styleObserver.takeRecords();
@@ -1089,6 +1204,17 @@
     markSelected(themeList, ".nb-opt", currentTheme.id);
   }
 
+  // ---------------------------------------------------------------- loading pictures
+
+  // A large picture can finish after a smaller one that was chosen later, or after it was removed.
+  var pictureLoads = { cursor: 0, home: 0, wall: 0 };
+
+  // Starts a load, or calls off the last one. Returns whether it is still the newest.
+  function startPictureLoad(kind) {
+    var id = ++pictureLoads[kind];
+    return function () { return pictureLoads[kind] === id; };
+  }
+
   // ---------------------------------------------------------------- cursor
 
   var cursorStyle = null;
@@ -1120,7 +1246,7 @@
         (cursor.id === "own" ? ownCursorValue(settings.cursorPicture) : cursorValue(cursor.shape)) + " !important; }\n" +
         "body.nb-cursor-on :fullscreen, body.nb-cursor-on :fullscreen * { cursor: auto !important; }"
       : "";
-    markSelected(cursorPicker, ".nb-cur", cursor.id);
+    markSelected(cursorPicker, ".nb-cursor-opt", cursor.id);
   }
 
   // Asks what the element would be without Nebula's override. Only the elements asked about
@@ -1138,6 +1264,11 @@
     return region === "drag";
   }
 
+  // A press on a bar drags the window, and every second one of a fast row is a double-click.
+  function moveWindow(event) {
+    send(event.detail && event.detail % 2 === 0 ? "maximize" : "drag");
+  }
+
   // Discord marks its own top bar as a native drag area, where Windows shows its own pointer.
   // chrome.css turns that off while a custom one is chosen, so dragging the window by that bar
   // is done here instead.
@@ -1145,7 +1276,7 @@
     document.addEventListener("mousedown", function (event) {
       if (!isCustomCursor || event.button !== 0 || event.target.closest("#nb-titlebar")) return;
       if (!isNativeDragArea(event.target)) return;
-      send(event.detail === 2 ? "maximize" : "drag");
+      moveWindow(event);
     });
   }
 
@@ -1164,7 +1295,7 @@
     if (settings.cursorPicture === shownCursorPicture) return;
     shownCursorPicture = settings.cursorPicture;
     renderCursorPicker();
-    markSelected(cursorPicker, ".nb-cur", settings.cursorId);
+    markSelected(cursorPicker, ".nb-cursor-opt", settings.cursorId);
   }
 
   function setCursorPicture(saved) {
@@ -1212,11 +1343,13 @@
   }
 
   function useCursorFile(file) {
+    var isNewest = startPictureLoad("cursor");
     createImageBitmap(file).then(encodeCursor).then(function (saved) {
+      if (!isNewest()) return;
       showStatus(".nb-cursor-status", "");
       setCursorPicture(saved);
     }).catch(function () {
-      showStatus(".nb-cursor-status", "Nebula cannot read that file as a picture.", true);
+      if (isNewest()) showStatus(".nb-cursor-status", "Nebula cannot read that file as a picture.", true);
     });
   }
 
@@ -1237,7 +1370,7 @@
   function renderCursorPicker() {
     cursorPicker.textContent = "";
     cursors().forEach(function (cursor) {
-      var button = createElement("button", "nb-cur");
+      var button = createElement("button", "nb-cursor-opt nb-choice");
       button.type = "button";
       button.setAttribute("role", "radio");
       button.dataset.id = cursor.id;
@@ -1271,11 +1404,11 @@
     return { id: id, family: '"' + id.slice(OWN_FONT.length) + "\", var(--font-primary, 'Segoe UI'), sans-serif" };
   }
 
-  window.__nebulaFonts = function (names) {
+  expose("__nebulaFonts", function (names) {
     if (!ownFontPicker || names.join() === installedFonts.join()) return;
     installedFonts = names;
     renderOwnFonts();
-  };
+  });
 
   function renderOwnFonts() {
     var chosen = settings.fontId.indexOf(OWN_FONT) === 0 ? settings.fontId.slice(OWN_FONT.length) : "";
@@ -1307,7 +1440,7 @@
   function renderFontPicker() {
     fontPicker.textContent = "";
     FONTS.forEach(function (font) {
-      var button = createElement("button", "nb-font nb-cur");
+      var button = createElement("button", "nb-font nb-choice");
       button.type = "button";
       button.setAttribute("role", "radio");
       button.dataset.id = font.id;
@@ -1373,8 +1506,11 @@
   }
 
   function useHomePictureFile(file) {
-    createImageBitmap(file).then(encodeHomePicture).then(setHomePicture).catch(function () {
-      showStatus(".nb-home-status", "Nebula cannot read that file as a picture.", true);
+    var isNewest = startPictureLoad("home");
+    createImageBitmap(file).then(encodeHomePicture).then(function (dataUrl) {
+      if (isNewest()) setHomePicture(dataUrl);
+    }).catch(function () {
+      if (isNewest()) showStatus(".nb-home-status", "Nebula cannot read that file as a picture.", true);
     });
   }
 
@@ -1462,10 +1598,10 @@
   var knownEdges = null;
   var isMaximized = false;
 
-  window.__nebulaEdges = function (edges) {
+  expose("__nebulaEdges", function (edges) {
     knownEdges = edges;
     syncEdges();
-  };
+  });
 
   // Until then: the split client has the first one on its left, and the dock is beside them both.
   function ownEdges() {
@@ -1662,7 +1798,7 @@
   }
 
   function noteInput() {
-    if (!ambientLayer || !settings.glass || hasWall || !isDriftSeen()) return;
+    if (!ambientLayer || !settings.glass || hasWall || ownMotionList.matches || !isDriftSeen()) return;
     lastInputAt = performance.now();
     if (!driftRestTimer) driftRestTimer = setTimeout(restDriftWhenIdle, DRIFT_REST_MS);
     if (isDriftWanted) return;
@@ -1715,8 +1851,8 @@
   function applyBlur() {
     wallImage.style.setProperty("--blur", settings.blur + "px");
     wallImage.style.filter = settings.blur ? "" : "none";
-    inMenu(".nb-blur").value = settings.blur;
-    inMenu(".nb-blur-value").textContent = settings.blur ? settings.blur + " px" : "Off";
+    inMenu(".nb-wall-blur").value = settings.blur;
+    inMenu(".nb-wall-blur-value").textContent = settings.blur ? settings.blur + " px" : "Off";
   }
 
   // A blob keeps the picture as bytes, where a data URL would stay in memory as text.
@@ -1738,11 +1874,11 @@
   function syncWallControls() {
     inMenu(".nb-wall-choose").textContent = hasWall ? "Change picture" : "Choose picture";
     inMenu(".nb-wall-remove").hidden = !hasWall;
-    inMenu(".nb-blur-row").hidden = !hasWall;
+    inMenu(".nb-wall-blur-row").hidden = !hasWall;
     inMenu(".nb-wall-sides-toggle").closest(".nb-wall-sides-row").hidden = !hasWall;
   }
 
-  window.__nebulaBackground = function (dataUrl) {
+  expose("__nebulaBackground", function (dataUrl) {
     if (!menuPanel) return;
     if (wallUrl) URL.revokeObjectURL(wallUrl);
     wallBlob = dataUrl ? pictureBlob(dataUrl) : null;
@@ -1754,18 +1890,18 @@
     showWallStatus("");
     syncWallControls();
     retheme(false);
-  };
+  });
 
-  window.__nebulaBackgroundError = function (text) {
+  expose("__nebulaBackgroundError", function (text) {
     if (menuPanel) showWallStatus(text, true);
-  };
+  });
 
   // The picture is laid out across the whole window, and each view shows its own part.
-  window.__nebulaSpan = function (span) {
+  expose("__nebulaSpan", function (span) {
     if (!wallImage) return;
     wallImage.style.setProperty("--span-x", -span.x + "px");
     wallImage.style.setProperty("--span-width", span.width + "px");
-  };
+  });
 
   function encodePicture(bitmap) {
     var scale = Math.min(1, MAX_BACKGROUND_SIDE / Math.max(bitmap.width, bitmap.height));
@@ -1793,10 +1929,11 @@
   function useBackgroundFile(file) {
     showWallStatus("Loading…");
     isLoadingWall = true;
+    var isNewest = startPictureLoad("wall");
     createImageBitmap(file).then(encodePicture).then(function (dataUrl) {
-      send("background-set:" + dataUrl);
+      if (isNewest()) send("background-set:" + dataUrl);
     }).catch(function () {
-      showWallStatus("Nebula cannot read that file as a picture.", true);
+      if (isNewest()) showWallStatus("Nebula cannot read that file as a picture.", true);
     });
   }
 
@@ -1864,11 +2001,25 @@
 
   // ---------------------------------------------------------------- profile for the dock
 
-  var userStore = null;
-  var restApi = null;
-  var nextStoreSearchAt = 0;
+  // The parts of Discord's own code Nebula uses, each by functions only it has.
+  var DISCORD_PARTS = {
+    users: ["getCurrentUser", "getUser"],
+    presence: ["getStatus", "getActivities", "isMobileOnline"],
+    guilds: ["getGuild", "getGuilds", "getGuildCount"],
+    friends: ["getFriendIDs", "isFriend"],
+    channels: ["getOrEnsurePrivateChannel"],
+    messages: ["sendMessage", "editMessage"],
+    rest: ["get", "post", "put", "patch", "del"]
+  };
+  var foundParts = {};
+  // When a missing part may be searched for again, and how long the wait after that is.
+  var partSearches = {};
+  var discordLoaders = [];
   var lastProfileJson = "";
   var profileTimer = 0;
+  var isUserKnown = false;
+  // Since when Discord has had no user, or 0.
+  var noUserSince = 0;
 
   function hasFunctions(object, names) {
     return names.every(function (name) { return typeof object[name] === "function"; });
@@ -1879,33 +2030,65 @@
     return object.nebulaNoSuchName !== undefined;
   }
 
-  // Looks through Discord's loaded code for an object that has all of the given functions.
-  function findExport(names) {
-    var loaders = [];
+  function isPart(candidate, name) {
     try {
-      // Discord runs several loaders at once, and each one answers with its own modules.
-      window.webpackChunkdiscord_app.push([[Symbol("nebula")], {}, function (loader) { loaders.push(loader); }]);
+      return hasFunctions(candidate, DISCORD_PARTS[name]) && !answersToAnything(candidate);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Discord runs several loaders at once, and each one answers with its own modules. One that
+  // starts later still gets to see what was pushed before.
+  function findLoaders() {
+    if (discordLoaders.length) return;
+    try {
+      window.webpackChunkdiscord_app.push([[Symbol("nebula")], {}, function (loader) {
+        if (discordLoaders.indexOf(loader) < 0) discordLoaders.push(loader);
+      }]);
     } catch (error) { /* Discord's loader is not ready yet */ }
-    for (var i = 0; i < loaders.length; i++) {
-      for (var key in loaders[i].c) {
+  }
+
+  // Looks through Discord's loaded code once, for every part that is still missing.
+  function searchDiscord() {
+    findLoaders();
+    var missing = Object.keys(DISCORD_PARTS).filter(function (name) { return !foundParts[name]; });
+    discordLoaders.forEach(function (loader) {
+      for (var key in loader.c) {
+        if (!missing.length) return;
         try {
-          var exported = loaders[i].c[key].exports;
+          var exported = loader.c[key].exports;
           if (!exported || typeof exported !== "object" || exported === window) continue;
-          var found = [exported].concat(Object.values(exported)).find(function (candidate) {
-            return candidate && typeof candidate === "object" && hasFunctions(candidate, names) && !answersToAnything(candidate);
+          [exported].concat(Object.values(exported)).forEach(function (candidate) {
+            if (!candidate || typeof candidate !== "object") return;
+            missing = missing.filter(function (name) {
+              if (!isPart(candidate, name)) return true;
+              foundParts[name] = candidate;
+              return false;
+            });
           });
-          if (found) return found;
         } catch (error) { /* some exports throw when read */ }
       }
-    }
-    return null;
+    });
+    return missing;
+  }
+
+  // One of DISCORD_PARTS, or null if it is not there or was looked for only just now.
+  function discordPart(name) {
+    if (foundParts[name]) return foundParts[name];
+    var now = performance.now();
+    if (partSearches[name] && now < partSearches[name].nextAt) return null;
+    searchDiscord().forEach(function (other) {
+      var search = partSearches[other] = partSearches[other] || { nextAt: 0, wait: SEARCH_WAIT_MS };
+      search.nextAt = Math.max(search.nextAt, now + search.wait);
+      // Only what was asked for waits longer next time. The others may just not be loaded yet.
+      if (other === name && discordLoaders.length) search.wait = Math.min(MAX_SEARCH_WAIT_MS, search.wait * 2);
+    });
+    return foundParts[name] || null;
   }
 
   function findUserStore() {
-    if (userStore || performance.now() < nextStoreSearchAt) return userStore;
-    userStore = findExport(["getCurrentUser", "getUser"]);
-    nextStoreSearchAt = performance.now() + STORE_SEARCH_WAIT_MS;
-    return userStore;
+    return discordPart("users");
   }
 
   function currentUser(store) {
@@ -1930,41 +2113,36 @@
     return "https://cdn.discordapp.com/embed/avatars/" + (BigInt(user.id) >> 22n) % 6n + ".png";
   }
 
+  function describeProfile(name, username, id, avatar) {
+    return { name: name, username: username, id: id, joined: id ? accountCreatedAt(id) : "", avatar: avatar, status: "Signed in", isSignedIn: true };
+  }
+
+  // What Discord's user panel shows, for when its code cannot be asked.
+  function readUserPanel(panel) {
+    var image = panel.querySelector('img[class*="avatar"]') || panel.querySelector("img");
+    var label = panel.querySelector('[class*="nameTag"] :is(div, span)');
+    var avatar = image ? image.src : "";
+    var match = /avatars\/(\d{15,})\//.exec(avatar);
+    return describeProfile(label ? label.textContent.trim() : "", "", match ? match[1] : "", avatar);
+  }
+
   // The signed-in user, a "signed out" placeholder, or null while Discord loads.
   function readProfile() {
-    var panel = document.querySelector('section[class*="panels_"]') || document.querySelector('[class*="panels_"]');
     var store = findUserStore();
     var user = currentUser(store);
-    var profile = {
-      name: user ? user.globalName || user.username || "" : "",
-      username: user ? user.username || "" : "",
-      id: user ? user.id : "",
-      joined: "",
-      avatar: "",
-      status: "Signed in"
-    };
-    var isLoggedOut = location.pathname.indexOf("/login") === 0 || (!user && !panel && !!store);
-    if (!user && isLoggedOut) {
-      profile.name = "N/A";
-      profile.status = "Signed out";
-      return profile;
+    var profile = null;
+    if (user) {
+      profile = describeProfile(user.globalName || user.username || "", user.username || "", user.id, avatarUrl(user));
+    } else if (!isLoginPage()) {
+      var panel = document.querySelector('section[class*="panels_"]') || document.querySelector('[class*="panels_"]');
+      if (panel) profile = readUserPanel(panel);
     }
-    if (panel) {
-      var image = panel.querySelector('img[class*="avatar"]') || panel.querySelector("img");
-      profile.avatar = image ? image.src : "";
-      if (!profile.name) {
-        var label = panel.querySelector('[class*="nameTag"] :is(div, span)');
-        profile.name = label ? label.textContent.trim() : "";
-      }
-      if (!profile.id) {
-        var match = /avatars\/(\d{15,})\//.exec(profile.avatar);
-        if (match) profile.id = match[1];
-      }
+    var isMissing = !profile && !!store;
+    noUserSince = isMissing ? noUserSince || performance.now() : 0;
+    if (!user && (isLoginPage() || (isMissing && performance.now() - noUserSince >= SIGNED_OUT_AFTER_MS))) {
+      return { name: "N/A", username: "", id: "", joined: "", avatar: "", status: "Signed out", isSignedIn: false };
     }
-    if (!profile.avatar && user) profile.avatar = avatarUrl(user);
-    if (!profile.name) return null;
-    if (profile.id) profile.joined = accountCreatedAt(profile.id);
-    return profile;
+    return profile && profile.name ? profile : null;
   }
 
   // The dock shows the first client's user, so the second one has nothing to report.
@@ -1976,6 +2154,8 @@
     if (!wantsProfile()) return;
     var profile = readProfile();
     if (!profile) return;
+    isUserKnown = profile.isSignedIn;
+    syncProfileTimer();
     var json = JSON.stringify(profile);
     if (json === lastProfileJson) return;
     lastProfileJson = json;
@@ -1991,7 +2171,7 @@
   }
 
   // Asks Discord, as the signed-in user, who owns an ID. The dock cannot, as it is signed out.
-  window.__nebulaLookup = function (id) {
+  expose("__nebulaLookup", function (id) {
     function answer(result) {
       result.id = id;
       send("lookup-result:" + JSON.stringify(result));
@@ -2002,6 +2182,8 @@
         name: user.globalName || user.global_name || "",
         username: user.username + (tag && tag !== "0" && tag !== "0000" ? "#" + tag : ""),
         avatar: user.avatar || "",
+        // Picks the default picture of accounts that still have one.
+        discriminator: tag || "",
         joined: accountCreatedAt(id)
       });
     }
@@ -2009,19 +2191,21 @@
     var known = null;
     try { known = store && store.getUser(id); } catch (error) { /* ask Discord instead */ }
     if (known && known.username) return describe(known);
-    restApi = restApi || findExport(["get", "post", "put", "patch", "del"]);
+    var restApi = discordPart("rest");
     if (!restApi) return answer({ error: "Discord is still loading. Try again in a moment." });
     restApi.get({ url: "/users/" + id }).then(function (response) {
       describe(response.body);
     }).catch(function (failure) {
       answer({ error: lookupError(failure) });
     });
-  };
+  });
 
   function syncProfileTimer() {
-    if (wantsProfile() && !profileTimer) {
+    // In the background a user who is known stays the same.
+    var shouldPoll = wantsProfile() && (isForeground || !isUserKnown);
+    if (shouldPoll && !profileTimer) {
       profileTimer = setInterval(reportProfile, PROFILE_POLL_MS);
-    } else if (!wantsProfile() && profileTimer) {
+    } else if (!shouldPoll && profileTimer) {
       clearInterval(profileTimer);
       profileTimer = 0;
     }
@@ -2094,6 +2278,8 @@
   // Stopping a key here hides it from Discord. Typing, Tab and copying still work, as the
   // browser does those itself.
   function onKeyDown(event) {
+    // Filling in a saved login can send one that names no key.
+    if (typeof event.key !== "string") return;
     var front = frontWindow();
     if (runShortcut(event) || (colorPicker && colorPicker.onKey(event))) { /* done */ }
     else if (front) front.onKey(event);
@@ -2143,12 +2329,27 @@
     };
   }
 
-  // Keeps typing and the Tab key inside the window in front.
+  // Keeps the Tab key inside a window. The title bar stays usable with the mouse, so it is not inert.
+  function keepTabInside(event, panel) {
+    var stops = Array.from(panel.querySelectorAll("a[href], button, input, select, textarea, [tabindex]")).filter(function (element) {
+      return element.tabIndex >= 0 && !element.disabled && !element.closest("[inert]") && element.checkVisibility({ visibilityProperty: true });
+    });
+    var current = document.activeElement;
+    var edge = stops[event.shiftKey ? 0 : stops.length - 1];
+    var isInside = panel.contains(current);
+    // From the window itself, going back also leaves it.
+    if (isInside && current !== edge && !(event.shiftKey && stops.indexOf(current) < 0)) return;
+    event.preventDefault();
+    var next = stops[event.shiftKey ? stops.length - 1 : 0];
+    if (next) next.focus();
+  }
+
+  // Keeps typing and clicks inside the window in front.
   function syncInert() {
     var isPrompting = !!updatePrompt && updatePrompt.isOpen();
     var app = document.getElementById("app-mount");
     if (app) app.inert = isPrompting || menuPopover.isOpen();
-    menuPanel.inert = isPrompting;
+    popovers.forEach(function (popover) { popover.panel.inert = isPrompting; });
   }
 
   // ---------------------------------------------------------------- popover menus
@@ -2158,6 +2359,7 @@
   // A panel opened from a title bar button. Only one is open at a time.
   function createPopover(panel, trigger, hooks) {
     var popover = {
+      panel: panel,
       isOpen: function () { return panel.classList.contains("open"); },
       open: function () {
         if (popover.isOpen()) return;
@@ -2168,6 +2370,7 @@
       },
       close: function () {
         if (!popover.isOpen()) return;
+        if (hooks && hooks.beforeClose) hooks.beforeClose();
         if (colorPicker) colorPicker.closeIn(panel);
         panel.classList.remove("open");
         trigger.setAttribute("aria-expanded", "false");
@@ -2179,7 +2382,12 @@
       },
       contains: function (node) { return panel.contains(node) || trigger.contains(node); }
     };
+    trigger.setAttribute("aria-expanded", "false");
     trigger.addEventListener("click", popover.toggle);
+    // Discord moves typing and pasting on its page into the open chat.
+    ["keydown", "keypress", "paste"].forEach(function (name) {
+      panel.addEventListener(name, function (event) { event.stopPropagation(); });
+    });
     popovers.push(popover);
     return popover;
   }
@@ -2467,7 +2675,7 @@
 
   // One settings section. Search hides its `nb-item` parts one by one, going by their text and `keys`.
   function group(title, items, keys) {
-    return '<div class="nb-group" data-keys="' + (keys || "") + '"><div class="nb-m-head">' + title + "</div>" + items.join("") + "</div>";
+    return '<div class="nb-group" data-keys="' + (keys || "") + '"><h4 class="nb-m-head">' + title + "</h4>" + items.join("") + "</div>";
   }
 
   function item(html, keys) {
@@ -2531,22 +2739,22 @@
         '<div class="nb-data-btns"><button class="nb-wall-choose nb-gbtn" type="button">Choose picture</button>' +
         '<button class="nb-wall-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
         '<input class="nb-wall-file" type="file" accept="image/*" aria-label="Background picture" hidden>' +
-        '<label class="nb-blur-row" hidden><span>Blur</span><input class="nb-blur" type="range" min="0" max="40" step="1"><span class="nb-blur-value"></span></label>' +
+        '<label class="nb-slider-row nb-wall-blur-row" hidden><span>Blur</span><input class="nb-slider nb-wall-blur" type="range" min="0" max="40" step="1"><span class="nb-slider-value nb-wall-blur-value"></span></label>' +
         status("nb-wall-status") + hint("Shown behind Discord instead of a solid colour. Animated pictures stay still."), "wallpaper image"),
         '<div class="nb-wall-sides-row" hidden>' + switchItem("nb-wall-sides-toggle", "Picture behind sidebars", "Also shows it behind the server list, channel and message lists, your user panel and profile panels.", "background wallpaper transparent sidebar") + '</div>']) +
       group("Look", [switchItem("nb-glass-toggle", "Liquid glass", "Frosted, see-through panels in your theme colours.", "transparent blur")].concat(
         GLASS_SLIDERS.map(function (slider) {
-          return item('<label class="nb-blur-row nb-glass-row"><span>' + slider.name + '</span><input class="nb-blur nb-glass-slider" type="range" min="0" max="' +
-            slider.max + '" step="1"><span class="nb-blur-value"></span></label>', "liquid glass " + slider.keys);
+          return item('<label class="nb-slider-row nb-glass-row"><span>' + slider.name + '</span><input class="nb-slider nb-glass-slider" type="range" min="0" max="' +
+            slider.max + '" step="1"><span class="nb-slider-value"></span></label>', "liquid glass " + slider.keys);
         }),
         item('<div class="nb-glass-demo" aria-hidden="true"><p>Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula Nebula</p><span>Example button</span></div>' +
           '<button class="nb-glass-reset nb-gbtn" type="button">Reset glass</button>' +
           hint("The example follows as you drag. Let go and everything made of liquid glass changes, the dock too. This window always keeps some blur and tint, so you can read it."), "liquid glass default preview example"))) +
-      group("Font", [item('<div class="nb-m-cursors nb-m-fonts" role="radiogroup" aria-label="Font"></div>' +
+      group("Font", [item('<div class="nb-m-choices nb-m-fonts" role="radiogroup" aria-label="Font"></div>' +
         hint("Changes the text in all of Discord and the dock's widgets. Code blocks stay monospaced."), "text typeface typography serif mono sans"),
         item('<select class="nb-font-own nb-field" aria-label="Your own font"></select>' +
           hint("Or any font installed on this PC."), "your own font custom installed typeface")]) +
-      group("Cursor", [item('<div class="nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer"),
+      group("Cursor", [item('<div class="nb-m-choices nb-m-cursors" role="radiogroup" aria-label="Cursor"></div>', "mouse pointer"),
         item('<div class="nb-data-btns"><button class="nb-cursor-choose nb-gbtn" type="button">Use your own picture</button>' +
           '<button class="nb-cursor-remove nb-gbtn" type="button" hidden>Remove</button></div>' +
           '<input class="nb-cursor-file" type="file" accept="image/*,.cur" aria-label="Cursor picture" hidden>' +
@@ -2569,8 +2777,8 @@
       ]) },
     { id: "window", name: "Window", icon: ICONS.window, html:
       group("Zoom", [item(
-        '<div class="nb-blur-row"><input class="nb-blur nb-zoom" type="range" min="' + MIN_ZOOM + '" max="' + MAX_ZOOM + '" step="' + ZOOM_STEP + '" aria-label="Zoom">' +
-        '<span class="nb-blur-value nb-zoom-value"></span><button class="nb-zoom-reset nb-gbtn" type="button" aria-label="Reset zoom">Reset</button></div>', "size scale text bigger smaller")]) +
+        '<div class="nb-slider-row"><input class="nb-slider nb-zoom" type="range" min="' + MIN_ZOOM + '" max="' + MAX_ZOOM + '" step="' + ZOOM_STEP + '" aria-label="Zoom">' +
+        '<span class="nb-slider-value nb-zoom-value"></span><button class="nb-zoom-reset nb-gbtn" type="button" aria-label="Reset zoom">Reset</button></div>', "size scale text bigger smaller")]) +
       group("Windows", [item('<div class="nb-data-btns"><button class="nb-new-window nb-gbtn" type="button">Open another window</button></div>' +
         hint("Every window uses the same Discord login and settings. Starting Nebula again opens one too."), "new multiple second instance")]) +
       group("App lock", [item('<div class="nb-data-btns"><button class="nb-pin-set nb-gbtn" type="button">Set a PIN</button>' +
@@ -2580,7 +2788,7 @@
         switchItem("nb-top-toggle", "Always on top", "Keeps Nebula above other windows.", "pin behavior"),
         switchItem("nb-tray-toggle", "Close to tray", "The close button hides Nebula beside the clock instead of quitting.", "minimize background quit exit behavior"),
         switchItem("nb-startup-toggle", "Start with Windows", "", "startup boot autostart login behavior"),
-        switchItem("nb-badge-toggle", "Unread badge", "Shows unread messages on the taskbar button.", "notifications mentions count behavior")
+        switchItem("nb-badge-toggle", "Unread badge", "Shows unread mentions on the taskbar button.", "notifications mentions count behavior")
       ]) },
     { id: "power", name: "Performance", icon: ICONS.power, html:
       group("Full performance", [switchItem("nb-fast-toggle", "Make everything as fast as possible",
@@ -2594,23 +2802,13 @@
       }), "hotkeys") },
     { id: "data", name: "Data & setup", icon: ICONS.data, html:
       group("Setup", [item(
-        '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>' +
-        '<div class="nb-confirm nb-restart-confirm" hidden><span>Are you sure? Setup opens again. Your saved accounts are kept.</span>' +
-        '<div class="nb-confirm-btns"><button class="nb-yes nb-gbtn nb-primary" type="button">Yes</button><button class="nb-no nb-gbtn" type="button">No</button></div></div>')]) +
+        '<button class="nb-restart nb-gbtn" type="button">Restart set up</button>')]) +
       group("Data", [item(
-        '<div class="nb-data-btns nb-backup-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
+        '<div class="nb-data-btns"><button class="nb-export nb-gbtn" type="button">Export data</button>' +
         '<button class="nb-import nb-gbtn" type="button">Import data</button></div>' +
-        '<form class="nb-data-form" hidden><span class="nb-data-text"></span>' +
-        '<input class="nb-field nb-data-pass" type="password" maxlength="1024" placeholder="Password" autocomplete="off" aria-label="Password">' +
-        '<div class="nb-confirm-btns"><button class="nb-data-go nb-gbtn nb-primary" type="submit"></button><button class="nb-data-cancel nb-gbtn" type="button">Cancel</button></div></form>' +
         status("nb-backup-status") + hint("Exports leave out your background picture."), "backup save restore")]) +
       group("Remove Nebula", [item(
-        '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>' +
-        '<div class="nb-confirm nb-wipe-confirm" hidden><span>This deletes everything Nebula saved: accounts, Discord logins and settings. It also removes Nebula, its shortcuts and every copy of Nebula.exe. Nothing can be undone.</span>' +
-        '<div class="nb-confirm-btns"><button class="nb-wipe-yes nb-gbtn nb-danger" type="button">Continue</button><button class="nb-wipe-no nb-gbtn" type="button">Cancel</button></div></div>' +
-        '<div class="nb-wipe-cmd" hidden><span>Open powershell as administrator and run this</span>' +
-        '<div class="nb-cmd-box"><code class="nb-cmd-text"></code><button class="nb-copy nb-gbtn" type="button">Copy</button></div>' +
-        '<button class="nb-close-app nb-gbtn nb-danger" type="button">Close app</button></div>', "uninstall delete")]) },
+        '<button class="nb-wipe nb-gbtn nb-danger" type="button">Wipe all data</button>', "uninstall delete")]) },
     { id: "info", name: "Info", icon: ICONS.info, html:
       group("Updates", [item(
         '<div class="nb-version-row"><span class="nb-version"></span><button class="nb-check nb-gbtn" type="button">Check for updates</button></div>' +
@@ -2698,17 +2896,22 @@
       page.querySelectorAll(".nb-group").forEach(function (section) {
         var sectionText = [tab.name, section.querySelector(".nb-m-head").textContent, section.dataset.keys].join(" ");
         var foundHere = 0;
-        section.querySelectorAll(".nb-item").forEach(function (item) {
-          var text = [sectionText, item.textContent, item.dataset.keys].join(" ").toLowerCase();
+        section.querySelectorAll(".nb-item").forEach(function (entry) {
+          var text = [sectionText, entry.textContent, entry.dataset.keys].join(" ").toLowerCase();
           var isMatch = words.every(function (word) { return text.indexOf(word) >= 0; });
-          item.classList.toggle("nb-unmatched", !isMatch);
-          if (isMatch) foundHere++;
+          entry.classList.toggle("nb-unmatched", !isMatch);
+          // Some only show once there is a picture to set them for.
+          var hiddenPart = entry.closest("[hidden]");
+          var isShown = !hiddenPart || !section.contains(hiddenPart);
+          if (isMatch && isShown) foundHere++;
         });
-        section.classList.toggle("nb-unmatched", !foundHere);
+        section.classList.toggle("nb-unmatched", isSearching && !foundHere);
         found += foundHere;
       });
       page.hidden = isSearching ? !found : tab.id !== currentTab;
-      inMenu("#nb-tab-" + tab.id).classList.toggle("active", !isSearching && tab.id === currentTab);
+      var isOpen = !isSearching && tab.id === currentTab;
+      inMenu("#nb-tab-" + tab.id).classList.toggle("active", isOpen);
+      inMenu("#nb-tab-" + tab.id).setAttribute("aria-selected", String(isOpen));
       total += found;
     });
     moveTabGlow();
@@ -2719,19 +2922,36 @@
 
   var ARROW_STEPS = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
 
-  // Arrow keys move through a group of choices and pick as they go, like the browser's own.
+  var pendingChoice = null;
+  var choiceTimer = 0;
+
+  // Makes the choice the arrow keys rest on, if it still waits.
+  function settleChoice() {
+    clearTimeout(choiceTimer);
+    var choice = pendingChoice;
+    pendingChoice = null;
+    if (choice) choice.click();
+  }
+
+  // Arrow keys move through a group of choices and pick the one they rest on. Picking each one on
+  // the way would restyle all of Discord over and over while a key is held.
   function moveBetweenChoices(event, step) {
     var choice = event.target.closest('[role="radiogroup"] [role="radio"]');
     if (!choice) return;
     event.preventDefault();
-    var choices = Array.from(choice.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]'));
+    var group = choice.closest('[role="radiogroup"]');
+    var choices = Array.from(group.querySelectorAll('[role="radio"]'));
     var next = choices[(choices.indexOf(choice) + step + choices.length) % choices.length];
+    if (pendingChoice && !group.contains(pendingChoice)) settleChoice();
     next.focus();
-    next.click();
+    pendingChoice = next;
+    clearTimeout(choiceTimer);
+    choiceTimer = setTimeout(settleChoice, CHOICE_SETTLE_MS);
   }
 
   function onMenuKey(event) {
     if (event.isComposing) return;
+    if (event.key === "Tab") return keepTabInside(event, menuPanel);
     if (event.key === "Escape") {
       if (isProfileCardOpen()) {
         event.preventDefault();
@@ -2764,7 +2984,7 @@
   // The signed-in Discord user, in the corner of the settings window.
   function syncMe() {
     var profile = readProfile();
-    var isSignedIn = !!profile && profile.status === "Signed in";
+    var isSignedIn = !!profile && profile.isSignedIn;
     var picture = inMenu(".nb-me-pic");
     inMenu(".nb-me-name").textContent = isSignedIn ? profile.name : "Not signed in";
     inMenu(".nb-me-user").textContent = isSignedIn && profile.username ? "@" + profile.username : "";
@@ -2778,20 +2998,13 @@
 
   var PREMIUM_NAMES = ["None", "Nitro Classic", "Nitro", "Nitro Basic"];
   var STATUS_NAMES = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Invisible", invisible: "Invisible", streaming: "Streaming" };
-  // Discord's own stores, by functions only they have.
-  var INFO_STORES = {
-    presence: ["getStatus", "getActivities", "isMobileOnline"],
-    guilds: ["getGuild", "getGuilds", "getGuildCount"],
-    friends: ["getFriendIDs", "isFriend"]
-  };
-  var infoStores = {};
   var infoTimer = 0;
 
   // What a store answers, or undefined if Discord has changed it.
   function askStore(name, ask) {
     try {
-      infoStores[name] = infoStores[name] || findExport(INFO_STORES[name]);
-      return infoStores[name] ? ask(infoStores[name]) : undefined;
+      var store = discordPart(name);
+      return store ? ask(store) : undefined;
     } catch (error) {
       return undefined;
     }
@@ -2932,24 +3145,7 @@
     status.classList.toggle("nb-error", !!isError);
   }
 
-  // Swaps a button for its confirmation block, or back again.
-  function showConfirmation(buttonSelector, confirmSelector, isConfirming) {
-    inMenu(buttonSelector).hidden = isConfirming;
-    inMenu(confirmSelector).hidden = !isConfirming;
-  }
-
-  function setWipeBusy(isBusy) {
-    var button = inMenu(".nb-wipe-yes");
-    button.disabled = isBusy;
-    button.textContent = isBusy ? "Preparing…" : "Continue";
-    inMenu(".nb-wipe-no").disabled = isBusy;
-  }
-
-  function resetConfirmations() {
-    showConfirmation(".nb-restart", ".nb-restart-confirm", false);
-    // Once asked for, the wipe command cannot be called off, so its place on screen is kept.
-    if (inMenu(".nb-wipe-cmd").hidden && !inMenu(".nb-wipe-yes").disabled) showConfirmation(".nb-wipe", ".nb-wipe-confirm", false);
-    closeDataForm();
+  function closePlaceRows() {
     placeRows.forEach(function (row) { row.setOpen(false); });
   }
 
@@ -3107,12 +3303,19 @@
     "nb-home-choose": function () { inMenu(".nb-home-file").click(); },
     "nb-cursor-choose": function () { inMenu(".nb-cursor-file").click(); },
     "nb-cursor-remove": function () {
+      startPictureLoad("cursor");
       showStatus(".nb-cursor-status", "");
       setCursorPicture("");
       inMenu(".nb-cursor-choose").focus();
     },
-    "nb-home-remove": function () { setHomePicture(""); },
-    "nb-wall-remove": function () { send("background-clear"); },
+    "nb-home-remove": function () {
+      startPictureLoad("home");
+      setHomePicture("");
+    },
+    "nb-wall-remove": function () {
+      startPictureLoad("wall");
+      send("background-clear");
+    },
     "nb-opt": function (button) {
       isPreviewingTheme = false;
       applyTheme(themeById(button.dataset.id), true);
@@ -3143,7 +3346,7 @@
       applyFont(findById(FONTS, button.dataset.id));
       send("font:" + settings.fontId);
     },
-    "nb-cur": function (button) {
+    "nb-cursor-opt": function (button) {
       applyCursor(findById(cursors(), button.dataset.id));
       send("cursor:" + settings.cursorId);
     },
@@ -3151,31 +3354,17 @@
       applyHomeColor(button.dataset.id);
       send("home:" + settings.homeId);
     },
-    "nb-restart": function () { showConfirmation(".nb-restart", ".nb-restart-confirm", true); },
-    "nb-no": function () { showConfirmation(".nb-restart", ".nb-restart-confirm", false); },
-    "nb-yes": function () {
-      menuPopover.close();
-      send("setup:restart");
-    },
+    // Nebula asks about these in a page of its own, which covers this one.
+    "nb-restart": function () { send("setup:restart"); },
     "nb-export": function () {
       showDataStatus("");
-      if (hasSavedAccounts) return openDataForm("export");
-      send("export:");
+      send("export");
     },
     "nb-import": function () {
-      closeDataForm();
       showDataStatus("");
       send("import");
     },
-    "nb-data-cancel": closeDataForm,
-    "nb-wipe": function () { showConfirmation(".nb-wipe", ".nb-wipe-confirm", true); },
-    "nb-wipe-no": function () { showConfirmation(".nb-wipe", ".nb-wipe-confirm", false); },
-    "nb-wipe-yes": function () {
-      setWipeBusy(true);
-      send("wipe:all");
-    },
-    "nb-copy": function (button) { copyText(inMenu(".nb-cmd-text").textContent, button, "Copy"); },
-    "nb-close-app": function () { send("wipe:close"); }
+    "nb-wipe": function () { send("wipe:all"); }
   };
 
   // ---------------------------------------------------------------- weather and clock places
@@ -3194,8 +3383,18 @@
     try {
       // Written as the dock's clock writes it.
       var format = { hour: settings.clockHours === "24" ? "2-digit" : "numeric", minute: "2-digit", timeZone: timezone };
-      if (settings.clockHours !== "auto") format.hourCycle = settings.clockHours === "12" ? "h12" : "h23";
-      return new Date().toLocaleTimeString([], format);
+      if (settings.clockHours !== "auto") {
+        format.hourCycle = settings.clockHours === "12" ? "h12" : "h23";
+        return new Date().toLocaleTimeString([], format);
+      }
+      var region = settings.region || {};
+      format.hour = region.hour || "numeric";
+      format.hourCycle = region.hourCycle;
+      var locale = [];
+      try {
+        if (region.locale) locale = Intl.getCanonicalLocales(region.locale);
+      } catch (error) { /* an old name only Windows knows */ }
+      return new Date().toLocaleTimeString(locale, format);
     } catch (error) {
       return "";
     }
@@ -3209,12 +3408,13 @@
       '<span class="nb-place-text"><span class="nb-place-label"></span><span class="nb-place-value"></span></span>' +
       '<span class="nb-place-chevron">' + ICONS.chevron + "</span></button>" +
       '<div class="nb-place-body" inert><div class="nb-place-inner"><label class="nb-place-search">' + ICONS.search +
-      '<input type="text" maxlength="80" placeholder="Search for a city" spellcheck="false" autocomplete="off"></label>' +
-      '<div class="nb-place-list" role="listbox"></div></div></div>';
+      '<input type="text" maxlength="80" placeholder="Search for a city" aria-label="Search for a city" spellcheck="false" autocomplete="off"></label>' +
+      '<p class="nb-place-status" role="status"></p><div class="nb-place-list" role="group" aria-label="Places"></div></div></div>';
     var head = row.querySelector(".nb-place-head");
     var body = row.querySelector(".nb-place-body");
     var input = row.querySelector("input");
     var list = row.querySelector(".nb-place-list");
+    var statusText = row.querySelector(".nb-place-status");
     var value = row.querySelector(".nb-place-value");
     var timer = 0;
     // Whether the list answers what is typed now, rather than an earlier query.
@@ -3232,14 +3432,15 @@
     function addOption(place, name, detail, note) {
       var option = createElement("button", "nb-place-opt" + (isChosen(place) ? " active" : ""));
       option.type = "button";
-      option.setAttribute("role", "option");
-      option.setAttribute("aria-selected", String(isChosen(place)));
+      if (isChosen(place)) option.setAttribute("aria-current", "true");
       var text = createElement("span", "nb-place-text");
       text.appendChild(createElement("span", "nb-place-name", name));
       if (detail) text.appendChild(createElement("span", "nb-place-detail", detail));
       option.appendChild(text);
       if (note) option.appendChild(createElement("span", "nb-place-note", note));
-      option.appendChild(createElement("span", "nb-place-tick", "✓"));
+      var tick = createElement("span", "nb-place-tick", "✓");
+      tick.setAttribute("aria-hidden", "true");
+      option.appendChild(tick);
       option.addEventListener("click", function () {
         settings[options.setting] = place;
         send(options.message + ":" + (place ? JSON.stringify(place) : "auto"));
@@ -3258,15 +3459,22 @@
       hasResults = false;
       // Enter picks from search results only, never the default at the top.
       isListCurrent = false;
+      say("");
       list.textContent = "";
       addOption(null, options.automatic, options.automaticDetail, "");
       if (settings[options.setting]) addPlace(settings[options.setting]);
     }
 
+    // The list shows by itself how much was found, so that is only read out.
+    function say(text, isUnseen) {
+      statusText.textContent = text;
+      statusText.classList.toggle("nb-unseen", !!isUnseen);
+    }
+
     function showMessage(text) {
       hasResults = false;
       list.textContent = "";
-      list.appendChild(createElement("div", "nb-place-empty", text));
+      say(text);
     }
 
     function search() {
@@ -3279,6 +3487,7 @@
           if (!reply.places.length) return showMessage("No places found for “" + query + "”.");
           list.textContent = "";
           reply.places.forEach(addPlace);
+          say(reply.places.length + (reply.places.length === 1 ? " place found" : " places found"), true);
           hasResults = true;
           isListCurrent = true;
         }
@@ -3326,19 +3535,19 @@
     return api;
   }
 
-  window.__nebulaPlaces = function (reply) {
+  expose("__nebulaPlaces", function (reply) {
     // Answers to searches that have since changed are ignored.
     if (!pendingSearch || pendingSearch.id !== reply.id) return;
     var search = pendingSearch;
     pendingSearch = null;
     search.show(reply);
-  };
+  });
 
   function buildPlaceRows() {
     placeRows = [
       createPlaceRow({
         setting: "weatherPlace", message: "weather-place", label: "Weather", icon: ICONS.pin,
-        automatic: "Automatic", automaticDetail: "Near you, from your connection"
+        automatic: "Automatic", automaticDetail: "Near you. Sends your IP address to ipapi.co"
       }),
       createPlaceRow({
         setting: "clockPlace", message: "clock-place", label: "Time", icon: ICONS.clock, showsTime: true,
@@ -3350,63 +3559,20 @@
 
   // ---------------------------------------------------------------- export and import
 
-  var hasSavedAccounts = false;
-  var dataFormMode = "";
-
   function showDataStatus(text, isError) {
     showStatus(".nb-backup-status", text, isError);
   }
 
-  function syncDataForm() {
-    var hasPassword = !!inMenu(".nb-data-pass").value;
-    inMenu(".nb-data-go").textContent = dataFormMode === "export"
-      ? (hasPassword ? "Export" : "Without accounts")
-      : (hasPassword ? "Import" : "Skip accounts");
-  }
-
-  function openDataForm(mode) {
-    dataFormMode = mode;
-    inMenu(".nb-data-text").textContent = mode === "export"
-      ? "Choose a password to lock your saved accounts in the file. You need it to import them. Leave it empty to leave accounts out."
-      : "This file has saved accounts. Enter the password it was exported with, or leave it empty to skip them.";
-    inMenu(".nb-backup-btns").hidden = true;
-    inMenu(".nb-data-form").hidden = false;
-    inMenu(".nb-data-pass").value = "";
-    syncDataForm();
-    inMenu(".nb-data-pass").focus();
-  }
-
-  function closeDataForm() {
-    if (dataFormMode === "import") send("import-cancel");
-    dataFormMode = "";
-    inMenu(".nb-data-pass").value = "";
-    inMenu(".nb-data-form").hidden = true;
-    inMenu(".nb-backup-btns").hidden = false;
-  }
-
-  function submitDataForm(event) {
-    event.preventDefault();
-    var message = dataFormMode === "export" ? "export:" : "import-unlock:";
-    var password = inMenu(".nb-data-pass").value;
-    var isUnlocking = dataFormMode === "import" && password;
-    dataFormMode = "";
-    closeDataForm();
-    showDataStatus(isUnlocking ? "Unlocking accounts…" : "");
-    send(message + password);
-  }
-
-  window.__nebulaData = function (status) {
+  expose("__nebulaData", function (status) {
     if (!menuPanel) return;
     // The file dialog may have closed the menu; bring it back for the answer.
-    if (status.locked || status.error || status.done) {
+    if (status.error || status.done) {
       menuPopover.open();
       showTab("data");
     }
-    if (status.locked) openDataForm("import");
     showDataStatus(status.error || status.done || "", !!status.error);
-    if (status.done) send(JSON.stringify({ op: "list" }));
     inMenu(".nb-backup-status").scrollIntoView({ block: "nearest" });
-  };
+  });
 
   function buildMenu(trigger) {
     menuPanel = createElement("div");
@@ -3420,7 +3586,7 @@
     inMenu(".nb-pick-bg").prepend(backgroundPicker);
     inMenu(".nb-pick-accent").prepend(accentPicker);
     fontPicker = inMenu(".nb-m-fonts");
-    cursorPicker = inMenu(".nb-m-cursors:not(.nb-m-fonts)");
+    cursorPicker = inMenu(".nb-m-cursors");
     homePicker = inMenu(".nb-m-homes");
     renderThemeList();
     renderFontPicker();
@@ -3433,10 +3599,9 @@
     applyBlur();
     showTab(TABS[0].id);
     buildPlaceRows();
-    inMenu(".nb-data-form").addEventListener("submit", submitDataForm);
-    inMenu(".nb-data-pass").addEventListener("input", syncDataForm);
 
     menuPanel.addEventListener("click", function (event) {
+      if (pendingChoice) settleChoice();
       var button = event.target.closest("button");
       if (!button) return;
       for (var i = 0; i < button.classList.length; i++) {
@@ -3499,11 +3664,11 @@
       event.target.value = "";
       if (file) useHomePictureFile(file);
     });
-    inMenu(".nb-blur").addEventListener("input", function (event) {
+    inMenu(".nb-wall-blur").addEventListener("input", function (event) {
       settings.blur = Number(event.target.value);
       applyBlur();
     });
-    inMenu(".nb-blur").addEventListener("change", function () { send("background-blur:" + settings.blur); });
+    inMenu(".nb-wall-blur").addEventListener("change", function () { send("background-blur:" + settings.blur); });
     // The area around the window counts as outside it.
     menuPanel.addEventListener("mousedown", function (event) {
       if (!event.target.closest(".nb-card, .nb-me")) closeProfileCard();
@@ -3516,23 +3681,26 @@
       onOpen: function () {
         focusKeeper.remember();
         syncMe();
-        resetConfirmations();
+        closePlaceRows();
         showDataStatus("");
         showStatus(".nb-invite-status", "");
         if (!isLoadingWall) showWallStatus("");
         clearThemeNotes();
-        // The other client may have changed the accounts, which decides what Export asks.
-        send(JSON.stringify({ op: "list" }));
         send("font-list");
         syncInert();
         moveTabGlow(true);
         inMenu(".nb-win").focus({ preventScroll: true });
       },
+      beforeClose: function () {
+        settleChoice();
+        // Closing puts the saved theme back, so a colour still being tried is not applied first.
+        pickerPreview.cancel();
+      },
       onClose: function () {
         closeProfileCard();
         syncInert();
         revertPreview();
-        resetConfirmations();
+        closePlaceRows();
         showTab(currentTab);
         focusKeeper.restore();
       }
@@ -3564,154 +3732,113 @@
     navigator.clipboard.writeText(text).then(function () { showResult(true); }, copyWithSelection);
   }
 
-  window.__nebulaWipeReady = function (command) {
-    if (!menuPanel) return;
-    inMenu(".nb-cmd-text").textContent = command;
-    setWipeBusy(false);
-    inMenu(".nb-wipe").hidden = true;
-    inMenu(".nb-wipe-confirm").hidden = true;
-    inMenu(".nb-wipe-cmd").hidden = false;
-  };
-
-  window.__nebulaWipeFailed = function () {
-    if (menuPanel) setWipeBusy(false);
-  };
-
   // ---------------------------------------------------------------- accounts
 
   var ACCOUNTS_HTML =
     '<div class="nb-acc-head">Accounts</div>' +
     '<div class="nb-acc-list"></div>' +
     '<div class="nb-acc-add">' +
-    '<div class="nb-acc-form"><input class="nb-in-name" type="text" maxlength="32" placeholder="Account name" aria-label="Account name" spellcheck="false"></div>' +
-    '<div class="nb-acc-form"><input class="nb-in-email" type="email" maxlength="254" placeholder="Email" aria-label="Email" spellcheck="false" autocomplete="off"></div>' +
-    '<div class="nb-acc-form"><input class="nb-in-pass" type="password" maxlength="1024" placeholder="Password" aria-label="Password" autocomplete="off">' +
-    '<button class="nb-acc-save nb-gbtn nb-primary" type="button">Save</button></div><div class="nb-acc-error" role="alert"></div></div>';
+    '<button class="nb-acc-save nb-gbtn nb-primary" type="button">Add account</button>' +
+    '<div class="nb-acc-error" role="alert"></div></div>';
+
+  var showAccounts = null;
+  expose("__nebulaSetAccounts", function (status) { if (showAccounts) showAccounts(status); });
+
+  // Opens the panel to say that a login could not be filled in.
+  var showLoginFailure = null;
 
   function buildAccounts(trigger) {
     var panel = createElement("div");
     panel.id = "nb-accounts";
+    panel.tabIndex = -1;
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Accounts");
     panel.innerHTML = ACCOUNTS_HTML;
     document.body.appendChild(panel);
 
     var list = panel.querySelector(".nb-acc-list");
-    var nameInput = panel.querySelector(".nb-in-name");
-    var emailInput = panel.querySelector(".nb-in-email");
-    var passwordInput = panel.querySelector(".nb-in-pass");
     var errorBox = panel.querySelector(".nb-acc-error");
+    // Stays up while the list is filled in again.
+    var loginError = "";
 
-    function showError(message) {
-      errorBox.textContent = message || "";
-    }
-
+    // The account in use has nothing to switch to, so its row is not a button.
     function accountRow(account) {
       var row = createElement("div", "nb-acc-row");
-      var switchButton = createElement("button", "nb-acc-switch");
-      switchButton.type = "button";
-      switchButton.dataset.op = "switch";
-      switchButton.dataset.id = account.id;
-      switchButton.title = "Switch to " + account.name;
-      switchButton.appendChild(createElement("span", "nb-acc-letter", (account.name.charAt(0) || "?").toUpperCase()));
+      var label = createElement(account.isCurrent ? "div" : "button", "nb-acc-switch");
+      if (!account.isCurrent) {
+        label.type = "button";
+        label.dataset.op = "switch";
+        label.dataset.id = account.id;
+      }
+      label.title = (account.isCurrent ? "" : "Switch to ") + account.name + " (" + account.email + ")";
+      label.appendChild(createElement("span", "nb-acc-letter", (account.name.charAt(0) || "?").toUpperCase()));
       var text = createElement("span", "nb-acc-text");
       text.appendChild(createElement("span", "nb-acc-name", account.name));
-      if (isSignedIn(account)) {
+      if (account.isCurrent) {
         row.classList.add("nb-current");
         text.appendChild(createElement("span", "nb-acc-current", "Signed in"));
       }
-      switchButton.appendChild(text);
+      label.appendChild(text);
       var removeButton = createElement("button", "nb-acc-remove", "✕");
       removeButton.type = "button";
+      removeButton.dataset.op = "remove";
+      removeButton.dataset.id = account.id;
       removeButton.title = "Remove " + account.name;
       removeButton.setAttribute("aria-label", removeButton.title);
-      removeButton.addEventListener("click", function () { askToRemove(account, row); });
-      row.appendChild(switchButton);
+      row.appendChild(label);
       row.appendChild(removeButton);
       return row;
     }
 
-    // Compared here only. Discord's copy of the email never leaves the page.
-    function isSignedIn(account) {
-      var user = currentUser(findUserStore());
-      var email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
-      return !!email && email === String(account.email || "").trim().toLowerCase();
-    }
-
-    function askToRemove(account, row) {
-      var question = createElement("div", "nb-acc-row nb-acc-ask");
-      question.setAttribute("role", "group");
-      question.setAttribute("aria-label", "Remove " + account.name + "?");
-      question.appendChild(createElement("span", "nb-acc-name", "Remove " + account.name + "?"));
-      var yes = createElement("button", "nb-acc-yes nb-gbtn nb-danger", "Remove");
-      yes.dataset.op = "remove";
-      yes.dataset.id = account.id;
-      var no = createElement("button", "nb-acc-no nb-gbtn", "Keep");
-      no.addEventListener("click", function () {
-        question.replaceWith(row);
-        row.querySelector(".nb-acc-remove").focus();
-      });
-      [no, yes].forEach(function (button) {
-        button.type = "button";
-        question.appendChild(button);
-      });
-      row.replaceWith(question);
-      no.focus();
-    }
-
-    window.__nebulaSetAccounts = function (status) {
+    showAccounts = function (status) {
       var accounts = status.accounts || [];
-      hasSavedAccounts = accounts.length > 0;
-      showError(status.error);
-      if (status.added) {
-        nameInput.value = "";
-        emailInput.value = "";
-        passwordInput.value = "";
-      }
+      errorBox.textContent = status.error || loginError;
       list.textContent = "";
       if (!accounts.length) list.appendChild(createElement("div", "nb-acc-empty", "No saved accounts yet."));
       accounts.forEach(function (account) { list.appendChild(accountRow(account)); });
     };
 
-    function saveAccount() {
-      var name = nameInput.value.trim();
-      var email = emailInput.value.trim();
-      var password = passwordInput.value;
-      if (!name) return showError("Enter a name for this account.");
-      if (!email) return showError("Enter the email for this account.");
-      if (!password) return showError("Enter the password for this account.");
-      showError("");
-      send(JSON.stringify({ op: "add", name: name, email: email, password: password }));
+    // Nebula compares the email with the saved ones, as the page does not get those whole.
+    function askForList() {
+      var user = currentUser(findUserStore());
+      send(JSON.stringify({ op: "list", email: user && typeof user.email === "string" ? user.email : "" }));
     }
 
+    // A click on the button leaves the focus where it was, to be given back on closing.
+    trigger.addEventListener("mousedown", function (event) { event.preventDefault(); });
+    var focusKeeper = createFocusKeeper(panel);
     var popover = createPopover(panel, trigger, {
       onOpen: function () {
-        showError("");
-        send(JSON.stringify({ op: "list" }));
+        focusKeeper.remember();
+        errorBox.textContent = "";
+        askForList();
+        panel.focus({ preventScroll: true });
+      },
+      onClose: function () {
+        loginError = "";
+        focusKeeper.restore();
       }
     });
 
+    showLoginFailure = function () {
+      popover.open();
+      loginError = "Discord's login form did not show up, so Nebula could not sign you in. Try to switch again.";
+      errorBox.textContent = loginError;
+    };
+
+    // Nebula asks for the password, and whether to go on, in a page of its own.
     panel.addEventListener("click", function (event) {
       var button = event.target.closest("button");
       if (!button) return;
-      if (button.classList.contains("nb-acc-save")) return saveAccount();
+      if (button.classList.contains("nb-acc-save")) return send(JSON.stringify({ op: "add" }));
       if (!button.dataset.id) return;
       var request = { op: button.dataset.op, id: button.dataset.id };
-      // The row goes away with the focus in it.
-      if (request.op === "remove") nameInput.focus({ preventScroll: true });
-      if (request.op === "switch") {
-        popover.close();
-        // Signing out clears what Vencord saved, so Nebula gets all of it first and puts it back.
-        var signOut = function () {
-          request.vencord = storage && storage.getItem("VencordSettings");
-          send(JSON.stringify(request));
-        };
-        if (window.__nebulaVencordFlush) window.__nebulaVencordFlush(signOut);
-        else signOut();
-        return;
-      }
-      send(JSON.stringify(request));
-    });
-    panel.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && event.target.tagName === "INPUT") saveAccount();
+      if (request.op !== "switch") return send(JSON.stringify(request));
+      popover.close();
+      // Signing out clears what Vencord saved, so Nebula gets all of it first and puts it back.
+      var signOut = function () { send(JSON.stringify(request)); };
+      if (window.__nebulaVencordFlush) window.__nebulaVencordFlush(signOut);
+      else signOut();
     });
   }
 
@@ -3722,7 +3849,7 @@
     '<div class="nb-dm-body"><textarea class="nb-dm-text" maxlength="2000" placeholder="Write your message" aria-label="Message"></textarea>' +
     '<label class="nb-dm-search">' + ICONS.search + '<input class="nb-dm-find" type="text" maxlength="60" placeholder="Find a friend" aria-label="Find a friend" spellcheck="false" autocomplete="off"></label></div>' +
     '<div class="nb-dm-bar"><span class="nb-dm-count"></span><button class="nb-dm-clear" type="button" hidden>Clear</button></div>' +
-    '<div class="nb-dm-list" role="group" aria-label="Friends"></div>' +
+    '<p class="nb-dm-none" role="status"></p><div class="nb-dm-list" role="group" aria-label="Friends"></div>' +
     '<div class="nb-dm-foot"><div class="nb-dm-status" role="status"></div>' +
     '<button class="nb-dm-stop nb-gbtn" type="button" hidden>Stop</button>' +
     '<button class="nb-dm-send nb-gbtn nb-primary" type="button" disabled>Send</button></div>';
@@ -3732,18 +3859,16 @@
   // Discord holds messages back when there are too many. After this long the rest are not sent.
   var DM_WAIT_MS = 60000;
 
-  var friendStore = null;
-  var dmActions = null;
-  var messageActions = null;
-
   function findMessaging() {
-    friendStore = friendStore || findExport(["getFriendIDs", "isFriend"]);
-    dmActions = dmActions || findExport(["getOrEnsurePrivateChannel"]);
-    messageActions = messageActions || findExport(["sendMessage", "editMessage"]);
-    return !!(friendStore && dmActions && messageActions && currentUser(findUserStore()));
+    return ["friends", "channels", "messages"].every(discordPart) && !!currentUser(findUserStore());
+  }
+
+  function isFriend(id) {
+    return discordPart("friends").isFriend(id);
   }
 
   function readFriends() {
+    var friendStore = discordPart("friends");
     return friendStore.getFriendIDs().map(function (id) {
       var user = findUserStore().getUser(id);
       if (!user) return null;
@@ -3758,9 +3883,12 @@
     var tooLong = new Promise(function (resolve, reject) {
       timer = setTimeout(function () { reject({ isHeldBack: true }); }, DM_WAIT_MS);
     });
-    var sending = dmActions.getOrEnsurePrivateChannel(id).then(function (channelId) {
+    // Started in a promise, so that it counts as failed if Discord's code throws or answers with none.
+    var sending = Promise.resolve().then(function () {
+      return discordPart("channels").getOrEnsurePrivateChannel(id);
+    }).then(function (channelId) {
       var message = { content: text, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] };
-      return messageActions.sendMessage(channelId, message, false, {});
+      return discordPart("messages").sendMessage(channelId, message, false, {});
     });
     return Promise.race([sending, tooLong]).finally(function () { clearTimeout(timer); });
   }
@@ -3778,12 +3906,15 @@
   function buildMessenger(trigger) {
     var panel = createElement("div");
     panel.id = "nb-dm";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Message friends");
     panel.innerHTML = MESSENGER_HTML;
     document.body.appendChild(panel);
 
     var textBox = panel.querySelector(".nb-dm-text");
     var findBox = panel.querySelector(".nb-dm-find");
     var list = panel.querySelector(".nb-dm-list");
+    var noneText = panel.querySelector(".nb-dm-none");
     var statusBox = panel.querySelector(".nb-dm-status");
     var stopButton = panel.querySelector(".nb-dm-stop");
     var sendButton = panel.querySelector(".nb-dm-send");
@@ -3799,15 +3930,24 @@
       statusBox.classList.toggle("nb-bad", !!isError);
     }
 
+    function syncSendButton() {
+      sendButton.disabled = !picked.size || !textBox.value.trim();
+    }
+
     function sync() {
-      textBox.disabled = !!run;
       list.querySelectorAll("input").forEach(function (box) {
         box.checked = picked.has(box.value);
         box.disabled = !!run;
       });
+      syncControls();
+    }
+
+    // Everything but the list, which can be long.
+    function syncControls() {
+      textBox.disabled = !!run;
       stopButton.hidden = !run;
       sendButton.hidden = !!run;
-      sendButton.disabled = !picked.size || !textBox.value.trim();
+      syncSendButton();
       sendButton.textContent = picked.size ? "Send to " + countFriends(picked.size) : "Send";
       countText.textContent = picked.size ? picked.size + " selected" : "Friends";
       clearButton.hidden = !picked.size || !!run;
@@ -3832,17 +3972,15 @@
 
     function filterFriends() {
       var wanted = findBox.value.trim().toLowerCase();
-      var shown = 0;
-      list.querySelectorAll(".nb-dm-row").forEach(function (row) {
-        row.hidden = row.dataset.keys.indexOf(wanted) < 0;
-        if (!row.hidden) shown++;
-      });
-      list.classList.toggle("nb-none", !shown);
+      var rows = Array.from(list.querySelectorAll(".nb-dm-row"));
+      rows.forEach(function (row) { row.hidden = row.dataset.keys.indexOf(wanted) < 0; });
+      var hasMatch = rows.some(function (row) { return !row.hidden; });
+      noneText.textContent = rows.length && !hasMatch ? "No friend by that name." : "";
     }
 
     function showFriends() {
       clearTimeout(loadTimer);
-      list.textContent = "";
+      list.textContent = noneText.textContent = "";
       var friends = findMessaging() ? readFriends() : null;
       // Opened before Discord was ready, so look again until it is.
       if (!friends && popover.isOpen()) loadTimer = setTimeout(showFriends, 1000);
@@ -3850,7 +3988,7 @@
         list.appendChild(createElement("div", "nb-acc-empty", friends ? "No friends to message yet." : "Discord is still loading, or you are signed out."));
         return sync();
       }
-      if (!run) picked.forEach(function (id) { if (!friendStore.isFriend(id)) picked.delete(id); });
+      if (!run) picked.forEach(function (id) { if (!isFriend(id)) picked.delete(id); });
       friends.forEach(function (friend) { list.appendChild(friendRow(friend)); });
       filterFriends();
       sync();
@@ -3877,7 +4015,7 @@
       }
       var id = current.queue.shift();
       showStatusText("Sending " + (current.sent + current.failed + 1) + " of " + current.total + "…");
-      if (!friendStore.isFriend(id)) {
+      if (!isFriend(id)) {
         picked.delete(id);
         current.failed++;
         current.unfriended++;
@@ -3921,8 +4059,11 @@
       sendNext();
     }
 
+    trigger.addEventListener("mousedown", function (event) { event.preventDefault(); });
+    var focusKeeper = createFocusKeeper(panel);
     var popover = createPopover(panel, trigger, {
       onOpen: function () {
+        focusKeeper.remember();
         trigger.classList.remove("nb-attention");
         showFriends();
         textBox.focus({ preventScroll: true });
@@ -3930,15 +4071,16 @@
       onClose: function () {
         clearTimeout(loadTimer);
         if (!run) showStatusText("");
+        focusKeeper.restore();
       }
     });
 
     list.addEventListener("change", function (event) {
       if (event.target.checked) picked.add(event.target.value);
       else picked.delete(event.target.value);
-      sync();
+      syncControls();
     });
-    textBox.addEventListener("input", sync);
+    textBox.addEventListener("input", syncSendButton);
     findBox.addEventListener("input", filterFriends);
     clearButton.addEventListener("click", function () {
       picked.clear();
@@ -3947,10 +4089,6 @@
     });
     sendButton.addEventListener("click", startSending);
     stopButton.addEventListener("click", stopSending);
-    // Discord moves typing and pasting on its page into the open chat.
-    ["keydown", "keypress", "paste"].forEach(function (name) {
-      panel.addEventListener(name, function (event) { event.stopPropagation(); });
-    });
   }
 
   // Sets a value the way typing would, so Discord's form notices it.
@@ -3961,33 +4099,51 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  // Waits for Discord's login form, which takes a while on a slow connection.
   function fillLogin(credentials) {
-    var attempts = 0;
-    function findOutsideNebula(selector) {
-      var matches = document.querySelectorAll(selector);
-      for (var i = 0; i < matches.length; i++) {
-        if (!matches[i].closest("#nb-accounts, #nb-menu")) return matches[i];
-      }
-      return null;
+    var fillTimer = 0;
+    var observer = new MutationObserver(fillSoon);
+    var giveUpTimer = setTimeout(function () {
+      stop();
+      if (isLoginPage() && showLoginFailure) showLoginFailure();
+    }, LOGIN_WAIT_MS);
+
+    function stop() {
+      observer.disconnect();
+      clearTimeout(fillTimer);
+      clearTimeout(giveUpTimer);
     }
-    var timer = setInterval(function () {
-      attempts++;
+
+    function findOutsideNebula(selector) {
+      return Array.from(document.querySelectorAll(selector)).filter(function (input) {
+        return !input.closest("#nb-accounts, #nb-menu");
+      })[0];
+    }
+
+    // The form comes in many small steps, and is left a moment to finish.
+    function fillSoon() {
+      if (!fillTimer) fillTimer = setTimeout(fill, 250);
+    }
+
+    function fill() {
+      fillTimer = 0;
+      // The page to create an account has the same fields.
+      if (!isLoginPage()) return;
       var email = findOutsideNebula('input[name="email"]') || findOutsideNebula('input[type="email"]');
       var password = findOutsideNebula('input[name="password"]') || findOutsideNebula('input[type="password"]');
-      if (!email || !password) {
-        if (attempts > 40) clearInterval(timer);
-        return;
-      }
-      clearInterval(timer);
+      if (!email || !password) return;
+      stop();
       setInputValue(email, credentials.email);
       setInputValue(password, credentials.password);
-      var form = password.form || document;
-      var submit = form.querySelector('button[type="submit"]');
+      // Without a form of its own, any button found could belong to something else.
+      var submit = password.form && password.form.querySelector('button[type="submit"]');
       if (submit) setTimeout(function () { submit.click(); }, 150);
-    }, 250);
+    }
+
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    fillSoon();
   }
-  // Read-only, so no other script can take its place and receive the password.
-  Object.defineProperty(window, "__nebulaFill", { value: fillLogin });
+  expose("__nebulaFill", fillLogin);
 
   // ---------------------------------------------------------------- updates
 
@@ -3999,7 +4155,6 @@
   }
 
   function showUpdateStatus(status) {
-    if (!menuPanel) return;
     var isFound = status.state === "found";
     if (isFound) foundUpdate = status;
     inMenu(".nb-check").disabled = status.state === "checking";
@@ -4014,7 +4169,7 @@
     notes.hidden = !notes.textContent;
   }
 
-  window.__nebulaUpdateStatus = showUpdateStatus;
+  expose("__nebulaUpdateStatus", onceBuilt(showUpdateStatus));
 
   // ---------------------------------------------------------------- update prompt
 
@@ -4050,6 +4205,7 @@
     var percentText = panel.querySelector(".nb-u-percent");
     var focusKeeper = createFocusKeeper(panel);
     var isTest = false;
+    var testTimer = 0;
 
     function isOpen() {
       return panel.classList.contains("open");
@@ -4090,6 +4246,7 @@
     }
 
     function show(text, errorText, buttonLabel) {
+      clearTimeout(testTimer);
       setBusy(false);
       setProgress(null);
       message.textContent = text;
@@ -4119,7 +4276,7 @@
       errorBox.hidden = true;
       if (isTest) {
         message.textContent = "Test only. Nothing was downloaded.";
-        setTimeout(close, 1200);
+        testTimer = setTimeout(close, 1200);
         return;
       }
       message.textContent = "Downloading the new version. Nebula restarts when it is ready.";
@@ -4129,6 +4286,7 @@
     return {
       isOpen: isOpen,
       onKey: function (event) {
+        if (event.key === "Tab") return keepTabInside(event, panel);
         if (event.key !== "Escape") return;
         event.preventDefault();
         if (!event.repeat) dismiss();
@@ -4155,46 +4313,50 @@
     return updatePrompt;
   }
 
-  window.__nebulaUpdate = function (info) { getUpdatePrompt().offer(info); };
-  window.__nebulaUpdateProgress = function (percent) { getUpdatePrompt().progress(percent); };
-  window.__nebulaUpdateError = function (errorText) { getUpdatePrompt().fail(errorText); };
+  expose("__nebulaUpdate", onceBuilt(function (info) { getUpdatePrompt().offer(info); }));
+  expose("__nebulaUpdateProgress", onceBuilt(function (percent) { getUpdatePrompt().progress(percent); }));
+  expose("__nebulaUpdateError", onceBuilt(function (errorText) { getUpdatePrompt().fail(errorText); }));
 
   // ---------------------------------------------------------------- title bar
 
-  function titlebarButton(className, action, label, icon) {
+  function titlebarButton(className, action, label, icon, opensDialog) {
     return '<button type="button" class="' + className + '" data-act="' + action + '" title="' + label +
-      '" aria-label="' + label + '">' + icon + "</button>";
+      '" aria-label="' + label + '"' + (opensDialog ? ' aria-haspopup="dialog"' : "") + ">" + icon + "</button>";
   }
+
+  var maximizeButton = null;
+
+  expose("__nebulaMaximized", function (isNowMaximized) {
+    if (!maximizeButton) return;
+    isMaximized = isNowMaximized;
+    syncEdges();
+    maximizeButton.innerHTML = isMaximized ? ICONS.restore : ICONS.maximize;
+    maximizeButton.title = isMaximized ? "Restore" : "Maximize";
+    maximizeButton.setAttribute("aria-label", maximizeButton.title);
+  });
 
   function buildTitlebar() {
     var bar = createElement("div");
     bar.id = "nb-titlebar";
     bar.innerHTML =
-      titlebarButton("nb-settings", "settings", "Nebula settings", ICONS.settings) +
+      titlebarButton("nb-settings", "settings", "Nebula settings", ICONS.settings, true) +
       '<div class="nb-brand"><span class="nb-dot"></span>Nebula</div><div class="nb-spacer"></div>' +
       // Only the client that F12 opened can close itself.
       (window.__nebulaIsSplit ? titlebarButton("nb-unsplit", "unsplit", "Close split", ICONS.close) : "") +
       titlebarButton("nb-lock", "lock", "Lock Nebula", ICONS.lock) +
-      titlebarButton("nb-message", "message", "Message friends", ICONS.message) +
-      titlebarButton("nb-account", "accounts", "Accounts", '<span class="nb-avatar">' + ICONS.user + "</span>") +
+      titlebarButton("nb-message", "message", "Message friends", ICONS.message, true) +
+      titlebarButton("nb-account", "accounts", "Accounts", '<span class="nb-avatar">' + ICONS.user + "</span>", true) +
       '<span class="nb-sep"></span>' +
       titlebarButton("nb-wc", "minimize", "Minimize", ICONS.minimize) +
       titlebarButton("nb-wc", "maximize", "Maximize", ICONS.maximize) +
       titlebarButton("nb-wc nb-close", "close", "Close", ICONS.close);
     document.body.appendChild(bar);
 
-    var maximizeButton = bar.querySelector('[data-act="maximize"]');
-    window.__nebulaMaximized = function (isNowMaximized) {
-      isMaximized = isNowMaximized;
-      syncEdges();
-      maximizeButton.innerHTML = isMaximized ? ICONS.restore : ICONS.maximize;
-      maximizeButton.title = isMaximized ? "Restore" : "Maximize";
-      maximizeButton.setAttribute("aria-label", maximizeButton.title);
-    };
+    maximizeButton = bar.querySelector('[data-act="maximize"]');
 
     bar.addEventListener("mousedown", function (event) {
       if (event.button !== 0 || event.target.closest("button")) return;
-      send(event.detail === 2 ? "maximize" : "drag");
+      moveWindow(event);
     });
     bar.querySelectorAll(".nb-wc, .nb-unsplit, .nb-lock").forEach(function (button) {
       button.addEventListener("click", function () { send(button.dataset.act); });
@@ -4204,13 +4366,25 @@
 
   // ---------------------------------------------------------------- startup
 
+  // The theme settings as text, to tell whether they changed.
+  function savedTheme() {
+    var colors = settings.customColors;
+    return settings.themeId + (colors ? " " + colors.bg + " " + colors.accent : "");
+  }
+
   // Re-applies everything when Nebula reports settings changed elsewhere.
-  window.__nebulaApply = function (prefs) {
+  expose("__nebulaApply", function (prefs) {
     if (!menuPanel) return;
     var wasFast = settings.performance;
+    var themeBefore = savedTheme();
     settings = readSettings(prefs);
-    isPreviewingTheme = false;
-    currentTheme = themeById(settings.themeId);
+    var isSameTheme = savedTheme() === themeBefore;
+    // Colours being tried here stay when something else changed.
+    var keepsPreview = isPreviewingTheme && isSameTheme;
+    if (!keepsPreview) {
+      isPreviewingTheme = false;
+      currentTheme = themeById(settings.themeId);
+    }
     markRoot();
     if (settings.performance !== wasFast) announceMotion();
     noteInput();
@@ -4221,16 +4395,24 @@
     applyHomePicture(settings.homePicture);
     applyBlur();
     applyGlassLook();
-    retheme(true);
-    applyTheme(currentTheme, false);
-    renderThemeList();
-    syncColorPickers();
+    // Discord's own colours were not followed under full performance.
+    if (settings.performance !== wasFast) retheme(true);
+    if (keepsPreview) {
+      lastPaletteJson = "";
+      retheme(false);
+    } else {
+      applyTheme(currentTheme, false);
+    }
+    if (!isSameTheme) {
+      renderThemeList();
+      syncColorPickers();
+    }
     syncToggles();
     placeRows.forEach(function (row) { row.sync(); });
     syncProfileTimer();
     syncEdges();
     updateSlowdown();
-  };
+  });
 
   function addStyle(id, css) {
     var style = createElement("style");
@@ -4257,9 +4439,6 @@
     new MutationObserver(function () {
       if (rootElement.className === lastClassName) return;
       markRoot();
-      applyHomeColor(settings.homeId);
-      applyHomeLogo(settings.homeLogo);
-      applyHomePicture(settings.homePicture);
       lastClassName = rootElement.className;
       queueRescan();
     }).observe(rootElement, { attributes: true, attributeFilter: ["class"] });
@@ -4275,16 +4454,35 @@
       });
       if (addedStylesheet) queueRescan();
     }).observe(document.head, { childList: true });
-    // A linked stylesheet only has its colours once it has loaded.
-    document.head.addEventListener("load", function (event) {
-      if (event.target.nodeName === "LINK" && event.target.sheet) queueRescan();
+
+    // Vencord keeps its styles, themes and the user's own CSS in an element beside the head, and
+    // changes the text of the ones that are there.
+    var vencordObserver = new MutationObserver(queueRescan);
+    var isVencordWatched = false;
+    function watchVencordStyles() {
+      var container = rootElement.querySelector(":scope > vencord-root");
+      if (!container || isVencordWatched) return;
+      isVencordWatched = true;
+      vencordObserver.observe(container, { childList: true, subtree: true, characterData: true });
+      queueRescan();
+    }
+    new MutationObserver(watchVencordStyles).observe(rootElement, { childList: true });
+    watchVencordStyles();
+
+    // A linked stylesheet, or one that imports others, only has its colours once it has loaded.
+    rootElement.addEventListener("load", function (event) {
+      var sheet = event.target.sheet;
+      if (!sheet || /^nb-/.test(event.target.id)) return;
+      if (event.target.nodeName === "LINK" || (event.target.nodeName === "STYLE" && describeImports(sheet.cssRules))) queueRescan();
     }, true);
   }
 
   function build() {
     rootElement = document.documentElement;
     // Theme rules come last so they win over the default colours.
-    addStyle("nb-chrome-css", window.__nebulaStyle + "\n" + THEMES.concat(PERFORMANCE_THEME).map(themeRule).join("\n"));
+    addStyle("nb-chrome-css", chromeCss + "\n" + THEMES.concat(PERFORMANCE_THEME).map(themeRule).join("\n"));
+    // It is on the page now, so its text is not kept a second time.
+    chromeCss = "";
     customThemeStyle = addStyle("nb-custom-css", currentTheme.id === "custom" ? themeRule(currentTheme) : "");
     nestedThemeStyle = addStyle("nb-nested-css", "");
     cursorStyle = addStyle("nb-cursor-css", "");
@@ -4316,9 +4514,8 @@
     retheme(true);
     watchDiscordStyles();
     send("background-get");
-    send(JSON.stringify({ op: "list" }));
     syncProfileTimer();
-    if (location.pathname.indexOf("/login") === 0) send(JSON.stringify({ op: "login-page" }));
+    if (isLoginPage()) send(JSON.stringify({ op: "login-page" }));
 
     function reportReady() {
       retheme(true);
@@ -4334,7 +4531,11 @@
     });
     if (document.hasFocus()) send("focus");
 
-    // Extension point for optional scripts, such as the dev menu.
+    isBuilt = true;
+    waitingCalls.splice(0).forEach(function (call) { call(); });
+
+    // Extension point for the dev menu. No other script is handed these functions.
+    if (!hasDevMenu) return;
     document.dispatchEvent(new CustomEvent("nebula:ready", {
       detail: { titlebar: titlebar, createPopover: createPopover, createColorPreview: createColorPreview, createColorField: createColorField, copyText: copyText }
     }));

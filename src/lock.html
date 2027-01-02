@@ -198,6 +198,8 @@
     text-wrap: balance;
   }
 
+  #countdown { margin: -6px 0 6px; font-variant-numeric: tabular-nums; }
+
   .link {
     padding: 4px 10px;
     border-radius: 8px;
@@ -242,11 +244,13 @@
   <h1 id="title"></h1>
   <p id="about"></p>
   <form id="form" novalidate>
-    <input id="pin" type="password" autocomplete="off" spellcheck="false" aria-describedby="status">
+    <input id="pin" type="password" autocomplete="off" spellcheck="false" aria-describedby="about status">
     <input id="repeat" type="password" autocomplete="off" spellcheck="false" placeholder="Same PIN again" aria-label="Same PIN again" aria-describedby="status" hidden>
     <button class="main-button" id="go" type="submit"></button>
   </form>
   <p id="status" role="status"></p>
+  <!-- Changes every second, which a screen reader should not read out. -->
+  <p id="countdown" aria-hidden="true" hidden></p>
   <button class="link" id="other" type="button"></button>
 </main>
 <script>
@@ -255,7 +259,7 @@
   var config = window.__nebulaLock || { mode: "unlock", bg: "#0d0a1f", accent: "#a78bfa", min: 4, max: 64, wait: 0 };
   var root = document.documentElement;
   var byId = function (id) { return document.getElementById(id); };
-  var pin = byId("pin"), repeat = byId("repeat"), go = byId("go"), other = byId("other"), status = byId("status");
+  var pin = byId("pin"), repeat = byId("repeat"), go = byId("go"), other = byId("other"), status = byId("status"), countdown = byId("countdown");
   var mode = config.mode;
   var isBusy = false;
   var isStill = config.isStill || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -375,15 +379,10 @@
 
   var PIN_RULE = "Use " + config.min + " to " + config.max + " characters. Letters, numbers and symbols all work.";
   var VIEWS = {
-    unlock: { title: "Nebula is locked", about: "", hint: "Enter your PIN", go: "Unlock", other: "Forgot PIN?" },
+    unlock: { title: "Nebula is locked", about: "", hint: "Enter your PIN", go: "Unlock" },
     set: { title: "Choose a PIN", about: PIN_RULE, hint: "New PIN", go: "Save PIN", other: "Cancel", isNew: true },
     change: { title: "Change your PIN", about: "Enter the one you use now first.", hint: "Current PIN", go: "Continue", other: "Cancel" },
-    remove: { title: "Turn off app lock", about: "Nebula will open without asking for a PIN.", hint: "Enter your PIN", go: "Turn off", other: "Cancel" },
-    reset: {
-      title: "Reset without your PIN",
-      about: "This signs you out of Discord and deletes your saved accounts and dock notes from this PC. Your settings, themes and plugins stay. Nebula then restarts without a PIN.",
-      go: "Sign out and reset", other: "Back"
-    }
+    remove: { title: "Turn off app lock", about: "Nebula will open without asking for a PIN.", hint: "Enter your PIN", go: "Turn off", other: "Cancel" }
   };
 
   function show(name) {
@@ -392,18 +391,18 @@
     byId("title").textContent = view.title;
     byId("about").textContent = view.about;
     byId("about").hidden = !view.about;
-    pin.hidden = !view.hint;
-    pin.placeholder = view.hint || "";
-    pin.setAttribute("aria-label", view.hint || "");
+    pin.placeholder = view.hint;
+    pin.setAttribute("aria-label", view.hint);
     repeat.hidden = !view.isNew;
     go.textContent = view.go;
-    other.textContent = view.other;
+    other.hidden = !view.other;
+    other.textContent = view.other || "";
     pin.value = repeat.value = "";
     status.textContent = "";
     lightMoon(NEW_MOON);
-    if (waitUntil > Date.now()) tickWait();
+    tickWait();
     syncButton();
-    (pin.hidden ? other : pin).focus();
+    pin.focus();
   }
 
   function setBusy(isNowBusy) {
@@ -413,7 +412,7 @@
   }
 
   function syncButton() {
-    var isWaiting = mode !== "set" && mode !== "reset" && waitUntil > Date.now();
+    var isWaiting = mode !== "set" && waitUntil > Date.now();
     go.setAttribute("aria-disabled", String(isBusy || isWaiting));
   }
 
@@ -425,19 +424,20 @@
     waitUntil = Date.now() + seconds * 1000;
     clearInterval(waitTimer);
     waitTimer = setInterval(tickWait, 1000);
+    status.textContent = "Too many wrong PINs. Wait " + (seconds < 90 ? seconds + (seconds === 1 ? " second." : " seconds.") : Math.ceil(seconds / 60) + " minutes.");
     tickWait();
     syncButton();
   }
 
   function tickWait() {
     var left = Math.ceil((waitUntil - Date.now()) / 1000);
-    if (left <= 0) {
-      clearInterval(waitTimer);
-      if (mode !== "reset") status.textContent = "You can try again now.";
-      return syncButton();
-    }
-    if (mode === "reset" || mode === "set") return;
-    status.textContent = "Too many wrong PINs. Try again in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + ".";
+    countdown.hidden = left <= 0 || mode === "set";
+    countdown.textContent = "Try again in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    if (left > 0 || !waitTimer) return;
+    clearInterval(waitTimer);
+    waitTimer = 0;
+    if (mode !== "set") status.textContent = "You can try again now.";
+    syncButton();
   }
 
   // ------------------------------------------------------------ typing
@@ -455,16 +455,11 @@
 
   function submit() {
     if (isBusy || go.getAttribute("aria-disabled") === "true") return;
-    if (mode === "reset") {
-      setBusy(true);
-      other.hidden = true;
-      status.textContent = "Signing out…";
-      return send("cover:reset");
-    }
     if (!pin.value) return ask(pin, mode === "set" ? "Type a PIN first." : "Type your PIN first.");
     if (mode === "set") {
       if (lengthOf(pin.value) < config.min) return ask(pin, "That is too short. Use at least " + config.min + " characters.");
       if (lengthOf(pin.value) > config.max) return ask(pin, "That is too long. Use at most " + config.max + " characters.");
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(pin.value)) return ask(pin, "That has a tab or another hidden character in it, which cannot be used.");
       if (!repeat.value) return ask(repeat, "Type the same PIN once more.");
       if (repeat.value !== pin.value) return ask(repeat, "The two PINs are different. Type the same one again.");
     }
@@ -481,20 +476,19 @@
   [pin, repeat].forEach(function (field) {
     field.addEventListener("input", function () {
       lightForText(field.value);
-      if (waitUntil <= Date.now()) status.textContent = "";
+      if (waitUntil <= Date.now() && status.textContent !== CAPS_TEXT) status.textContent = "";
     });
     field.addEventListener("keyup", function (event) {
       if (!event.getModifierState || status.textContent && status.textContent !== CAPS_TEXT) return;
-      status.textContent = event.getModifierState("CapsLock") ? CAPS_TEXT : "";
+      var text = event.getModifierState("CapsLock") ? CAPS_TEXT : "";
+      // Setting it again would have a screen reader say it with every key.
+      if (status.textContent !== text) status.textContent = text;
     });
   });
   var CAPS_TEXT = "Caps Lock is on.";
 
   other.addEventListener("click", function () {
-    if (isBusy) return;
-    if (mode === "unlock") show("reset");
-    else if (mode === "reset") show("unlock");
-    else send("cover:cancel");
+    if (!isBusy) send("cover:cancel");
   });
 
   // ------------------------------------------------------------ answers from Nebula
@@ -503,8 +497,8 @@
     setBusy(false);
     pin.value = "";
     lightMoon(NEW_MOON);
-    status.textContent = "That PIN is wrong. Try again.";
     if (wait) startWait(wait);
+    else status.textContent = "That PIN is wrong. Try again.";
     root.classList.remove("wrong");
     void root.offsetWidth;
     root.classList.add("wrong");
@@ -524,7 +518,6 @@
 
   window.__nebulaLockError = function (text) {
     setBusy(false);
-    other.hidden = false;
     status.textContent = text;
   };
 
@@ -556,12 +549,15 @@
       if (!event.repeat) send("fullscreen:toggle");
     } else if (event.key === "Escape" && !event.isComposing && mode !== "unlock") {
       other.click();
+    } else if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey &&
+        document.activeElement.tagName !== "INPUT" && (event.key !== " " || document.activeElement.tagName !== "BUTTON")) {
+      // The character lands in the field, as that has the keyboard by then.
+      pin.focus();
     }
   });
 
-  // Typing goes into the PIN wherever the keyboard was.
   window.addEventListener("focus", function () {
-    if (document.activeElement === document.body && !pin.hidden) pin.focus();
+    if (document.activeElement === document.body) pin.focus();
   });
   document.addEventListener("mousedown", function (event) {
     if (!event.target.closest("input, button")) event.preventDefault();

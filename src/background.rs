@@ -63,15 +63,28 @@ pub fn save(data_dir: &Path, data_url: &str) -> Result<(), String> {
         return Err("That picture could not be used.".into());
     }
     let _guard = lock();
+    let file = data_dir.join(FILE_NAME);
     let staged = data_dir.join(format!("{FILE_NAME}.tmp"));
-    fs::write(&staged, data_url)
-        .and_then(|()| fs::rename(&staged, data_dir.join(FILE_NAME)))
+    // The other windows use the same files.
+    userdata::lock(&file)
+        .and_then(|_file_lock| {
+            let result = userdata::replace_file(&file, &staged, data_url.as_bytes());
+            if result.is_err() {
+                let _ = fs::remove_file(&staged);
+            }
+            result
+        })
         .map_err(|e| format!("The picture could not be saved: {e}"))
 }
 
 pub fn remove(data_dir: &Path) -> io::Result<()> {
     let _guard = lock();
-    match fs::remove_file(data_dir.join(FILE_NAME)) {
+    let file = data_dir.join(FILE_NAME);
+    if !file.exists() {
+        return Ok(());
+    }
+    let _file_lock = userdata::lock(&file)?;
+    match fs::remove_file(file) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -102,10 +115,30 @@ mod tests {
     }
 
     #[test]
+    fn setup_encodes_pictures_as_the_settings_do() {
+        let function = |page: &str, name: &str| {
+            let page = page.replace('\r', "");
+            let rest = page.split_once(&format!("  function {name}(")).unwrap().1;
+            let body = rest.split_once("\n  }\n").unwrap().0;
+            // The settings also add where a cursor points here, and setup does that later.
+            body.split("    return encodeCanvas(small")
+                .next()
+                .and_then(|body| body.split("    var centre =").next())
+                .unwrap()
+                .to_owned()
+        };
+        for name in ["encodeCanvas", "encodeCursor"] {
+            assert_eq!(
+                function(include_str!("setup.html"), name),
+                function(include_str!("chrome.js"), name),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_picture_can_be_saved_and_removed() {
-        let dir = std::env::temp_dir().join(format!("nebula-background-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = userdata::Scratch::new("background");
         let picture = "data:image/webp;base64,UklGRg==";
         assert_eq!(load(&dir), None);
         remove(&dir).unwrap();
@@ -118,6 +151,11 @@ mod tests {
         assert!(is_wanted(&dir));
         remove(&dir).unwrap();
         assert!(!exists(&dir));
+
+        // A folder is in the way, so the write fails and leaves nothing behind.
+        fs::create_dir(dir.join(FILE_NAME)).unwrap();
+        assert!(save(&dir, picture).is_err());
+        assert!(!dir.join(format!("{FILE_NAME}.tmp")).exists());
     }
 
     #[test]

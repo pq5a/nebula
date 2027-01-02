@@ -34,7 +34,6 @@
     font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     background: var(--bg);
     user-select: none;
-    -webkit-user-select: none;
     cursor: default;
   }
 
@@ -282,7 +281,7 @@
   }
 
   .page {
-    flex: 1 1 0 !important;
+    flex: 1 1 0;
     align-self: stretch;
     min-height: 0;
     margin-top: 14px;
@@ -399,7 +398,8 @@
     cursor: pointer;
   }
 
-  .check .t {
+  .check .t,
+  .panel > .t {
     font-weight: 600;
   }
 
@@ -532,10 +532,6 @@
     cursor: pointer;
   }
 
-  .pick[hidden] {
-    display: none;
-  }
-
   .pick:hover {
     background: var(--hover);
   }
@@ -573,10 +569,6 @@
   .cursor-pic {
     border-radius: 0;
     object-fit: contain;
-  }
-
-  .own-picture[hidden] {
-    display: none;
   }
 
   .own-picture {
@@ -1142,13 +1134,13 @@
     <p class="paused" hidden>Full performance is on, so these stay paused until you turn it off.</p>
     <label class="check"><input type="checkbox" id="glass"><div><div class="t">Liquid glass</div><div class="d">Frosted, see-through panels in your theme colours.</div></div></label>
     <div class="panel" id="glassPanel" hidden>
-      <label class="slider"><span>Blur</span><input type="range" id="glassBlur" min="0" max="60" step="1"><output for="glassBlur"></output></label><label class="slider"><span>Opacity</span><input type="range" id="glassOpacity" min="0" max="100" step="1"><output for="glassOpacity"></output></label><label class="slider"><span>Colour</span><input type="range" id="glassColour" min="0" max="200" step="1"><output for="glassColour"></output></label><label class="slider"><span>Shine</span><input type="range" id="glassShine" min="0" max="200" step="1"><output for="glassShine"></output></label>
+      <label class="slider"><span>Blur</span><input type="range" id="glassBlur" aria-label="Glass blur" min="0" max="60" step="1"><output for="glassBlur"></output></label><label class="slider"><span>Opacity</span><input type="range" id="glassOpacity" min="0" max="100" step="1"><output for="glassOpacity"></output></label><label class="slider"><span>Colour</span><input type="range" id="glassColour" min="0" max="200" step="1"><output for="glassColour"></output></label><label class="slider"><span>Shine</span><input type="range" id="glassShine" min="0" max="200" step="1"><output for="glassShine"></output></label>
     </div>
     <div class="section-title">Background picture</div>
     <div class="panel">
-      <div class="row"><span>Behind Discord</span><div class="picks"><img class="home-pic" id="backgroundPreview" alt="" hidden><button class="small-btn" type="button" id="backgroundChoose">Choose picture</button><button class="small-btn" type="button" id="backgroundRemove" hidden>Remove</button></div></div>
-      <input type="file" id="backgroundFile" accept="image/*" aria-label="Behind Discord" hidden>
-      <div id="backgroundOptions" hidden><label class="slider"><span>Blur</span><input type="range" id="blur" min="0" max="40" step="1"><output for="blur"></output></label>
+      <div class="row"><span>Behind Discord</span><div class="picks"><img class="home-pic" id="backgroundPreview" alt="" hidden><button class="small-btn" type="button" id="backgroundChoose">Choose picture</button><button class="small-btn" type="button" id="backgroundRemove" aria-label="Remove background picture" hidden>Remove</button></div></div>
+      <input type="file" id="backgroundFile" accept="image/*" hidden>
+      <div id="backgroundOptions" hidden><label class="slider"><span>Blur</span><input type="range" id="blur" aria-label="Background picture blur" min="0" max="40" step="1"><output for="blur"></output></label>
       <label class="row-check"><input type="checkbox" id="wallSides"> Also show it behind the sidebars</label></div>
       <p class="note" id="backgroundNote" role="status"></p>
     </div>
@@ -1159,8 +1151,8 @@
     <div class="section-title">Cursor</div>
     <div class="picks" id="cursor" role="radiogroup" aria-label="Cursor"></div>
     <div class="panel">
-      <div class="row own-picture"><span>Or your own picture</span><div class="picks"><img class="home-pic cursor-pic" id="cursorPicturePreview" alt="" hidden><button class="small-btn" type="button" id="cursorPictureChoose">Choose picture</button><button class="small-btn" type="button" id="cursorPictureRemove" hidden>Remove</button></div></div>
-      <input type="file" id="cursorPictureFile" accept="image/*,.cur" aria-label="Or your own picture" hidden>
+      <div class="row own-picture"><span>Or your own picture</span><div class="picks"><img class="home-pic cursor-pic" id="cursorPicturePreview" alt="" hidden><button class="small-btn" type="button" id="cursorPictureChoose">Choose picture</button><button class="small-btn" type="button" id="cursorPictureRemove" aria-label="Remove cursor picture" hidden>Remove</button></div></div>
+      <input type="file" id="cursorPictureFile" accept="image/*,.cur" hidden>
       <div class="row own-picture" id="cursorPointRow" hidden><span>Clicks with</span><div class="picks" id="cursorPoint" role="radiogroup" aria-label="Clicks with"></div></div>
       <p class="note" id="cursorPictureNote" role="status"></p>
     </div>
@@ -1168,8 +1160,8 @@
     <label class="check"><input type="checkbox" id="homeLogo"><div><div class="t">Nebula logo</div><div class="d">Shows Nebula's moon on the button that opens your direct messages.</div></div></label>
     <div class="panel">
       <div class="picks" id="home" role="radiogroup" aria-label="Home button colour"></div>
-      <div class="row own-picture"><span>Or your own picture</span><div class="picks"><img class="home-pic" id="homePicturePreview" alt="" hidden><button class="small-btn" type="button" id="homePictureChoose">Choose picture</button><button class="small-btn" type="button" id="homePictureRemove" hidden>Remove</button></div></div>
-      <input type="file" id="homePictureFile" accept="image/*" aria-label="Or your own picture" hidden>
+      <div class="row own-picture"><span>Or your own picture</span><div class="picks"><img class="home-pic" id="homePicturePreview" alt="" hidden><button class="small-btn" type="button" id="homePictureChoose">Choose picture</button><button class="small-btn" type="button" id="homePictureRemove" aria-label="Remove home button picture" hidden>Remove</button></div></div>
+      <input type="file" id="homePictureFile" accept="image/*" hidden>
       <p class="note" id="homePictureNote" role="status"></p>
     </div>
     </div>
@@ -1185,10 +1177,11 @@
     <div class="panel"><div class="row"><span>Clock</span><div class="picks" id="clockHours" role="radiogroup" aria-label="Clock"></div></div></div>
     <div class="panel"><div class="row"><span>Temperature</span><div class="picks" id="tempUnit" role="radiogroup" aria-label="Temperature"></div></div></div>
     <div class="panel">
-      <div class="place"><div class="row"><span>Weather: <b id="weatherPlaceValue"></b></span><button class="small-btn" type="button" id="weatherPlaceReset" hidden>Reset</button></div>
-      <input class="custom-dir" type="text" id="weatherPlaceSearch" maxlength="60" placeholder="Search for a city" spellcheck="false" autocomplete="off" aria-label="Weather city"><div class="place-list" id="weatherPlaceList" role="status"></div></div>
-      <div class="place"><div class="row"><span>Time: <b id="clockPlaceValue"></b></span><button class="small-btn" type="button" id="clockPlaceReset" hidden>Reset</button></div>
-      <input class="custom-dir" type="text" id="clockPlaceSearch" maxlength="60" placeholder="Search for a city" spellcheck="false" autocomplete="off" aria-label="Time city"><div class="place-list" id="clockPlaceList" role="status"></div></div>
+      <div class="place"><div class="row"><span>Weather: <b id="weatherPlaceValue"></b></span><button class="small-btn" type="button" id="weatherPlaceReset" aria-label="Reset weather city" hidden>Reset</button></div>
+      <input class="custom-dir" type="text" id="weatherPlaceSearch" maxlength="60" placeholder="Search for a city" spellcheck="false" autocomplete="off" aria-label="Weather city"><p class="note" id="weatherPlaceStatus" role="status"></p><div class="place-list" id="weatherPlaceList"></div>
+      <p class="note">Without a city, the weather card sends your IP address to ipapi.co to find roughly where you are.</p></div>
+      <div class="place"><div class="row"><span>Time: <b id="clockPlaceValue"></b></span><button class="small-btn" type="button" id="clockPlaceReset" aria-label="Reset time city" hidden>Reset</button></div>
+      <input class="custom-dir" type="text" id="clockPlaceSearch" maxlength="60" placeholder="Search for a city" spellcheck="false" autocomplete="off" aria-label="Time city"><p class="note" id="clockPlaceStatus" role="status"></p><div class="place-list" id="clockPlaceList"></div></div>
     </div>
     </div>
     </div>
@@ -1199,7 +1192,7 @@
     <label class="check"><input type="checkbox" id="startup"><div><div class="t">Start with Windows</div><div class="d">Opens Nebula when you sign in.</div></div></label>
     <label class="check"><input type="checkbox" id="closeToTray"><div><div class="t">Close to tray</div><div class="d">The close button hides Nebula beside the clock instead of quitting.</div></div></label>
     <label class="check"><input type="checkbox" id="onTop"><div><div class="t">Always on top</div><div class="d">Keeps Nebula above other windows.</div></div></label>
-    <label class="check"><input type="checkbox" id="badge"><div><div class="t">Unread badge</div><div class="d">Shows unread messages on the taskbar button.</div></div></label>
+    <label class="check"><input type="checkbox" id="badge"><div><div class="t">Unread badge</div><div class="d">Shows unread mentions on the taskbar button.</div></div></label>
     </div>
 
     <div class="page" data-name="Speed" data-title="Speed and mods" data-lead="Trade looks for speed, and choose whether to use Vencord.">
@@ -1214,9 +1207,10 @@
     <div class="section-title">In the title bar</div>
     <div class="panel"><div class="t">Message several friends</div><p class="note">The speech bubble sends one message to the friends you tick.</p></div>
     <div class="panel"><div class="t">Switch accounts</div><p class="note">The person icon saves accounts, encrypted on this PC, and switches between them.</p></div>
+    <div class="panel"><div class="t">Lock Nebula</div><p class="note">The padlock hides Discord until you enter a PIN. You choose one the first time.</p></div>
     <div class="panel"><div class="t">Settings</div><p class="note">The icon at the top left has everything from this setup, plus backups and updates.</p></div>
     <div class="section-title">Shortcuts</div>
-    <div class="panel keys"><span>Two Discords side by side</span><kbd>F12</kbd><span>Open another window</span><kbd>Alt + Shift + N</kbd><span>Full screen</span><kbd>F11</kbd><span>Zoom in or out</span><kbd>Ctrl + = / -</kbd><span>Reset zoom</span><kbd>Ctrl + 0</kbd><span>Open settings</span><kbd>Alt + Shift + S</kbd><span>Show or hide the dock</span><kbd>Alt + Shift + D</kbd><span>Always on top</span><kbd>Alt + Shift + T</kbd></div>
+    <div class="panel keys"><span>Two Discords side by side</span><kbd>F12</kbd><span>Open another window</span><kbd>Alt + Shift + N</kbd><span>Full screen</span><kbd>F11</kbd><span>Zoom in or out</span><kbd>Ctrl + = / -</kbd><span>Reset zoom</span><kbd>Ctrl + 0</kbd><span>Open settings</span><kbd>Alt + Shift + S</kbd><span>Show or hide the dock</span><kbd>Alt + Shift + D</kbd><span>Always on top</span><kbd>Alt + Shift + T</kbd><span>Lock Nebula</span><kbd>Alt + Shift + L</kbd></div>
     </div>
 
     <div class="nav">
@@ -1246,7 +1240,7 @@
 
 <section class="screen" id="s4" aria-labelledby="h-installed">
   <h2 id="h-installed" tabindex="-1">Nebula is installed</h2>
-  <p class="text"><span id="installedAt"></span> You can delete the file you downloaded.</p>
+  <p class="text"><span id="installedAt"></span> <span id="deleteDownload">You can delete the file you downloaded.</span></p>
   <button class="btn primary big" id="closeSetup">Open Nebula</button>
 </section>
 </main>
@@ -1281,6 +1275,8 @@
 (function () {
   "use strict";
 
+  // THEMES, CURSORS, FONTS, HOME_COLORS and WIDGETS in chrome.js have the same, and tests
+  // compare them.
   var THEMES = [
     { id: "nebula", name: "Nebula", bg: "#0d0a1f", accent: "#a78bfa" },
     { id: "midnight", name: "Midnight", bg: "#05080f", accent: "#38bdf8" },
@@ -1300,7 +1296,6 @@
     glass: false, wallSides: false, homeLogo: false, dock: false, startup: false, closeToTray: false,
     onTop: false, badge: true, performance: false, throttle: true, vencord: true
   };
-  // CURSORS, FONTS and HOME_COLORS in chrome.js have the same.
   var CURSORS = [
     { id: "system", name: "System", shape: '<path d="M9 4v18l4.6-4.4 3 6.4 2.6-1.2-3-6.3H22z" fill="currentColor" stroke-width="1"/>' },
     { id: "cross", name: "Cross", shape: '<path d="M16 3v9.5M16 19.5V29M3 16h9.5M19.5 16H29"/>' },
@@ -1321,7 +1316,7 @@
     { id: "handwritten", name: "Handwritten", family: "'Segoe Print', cursive" }
   ];
   var HOME_COLORS = [
-    { id: "default", name: "Discord's own", color: "#5865f2" },
+    { id: "default", name: "Discord's own colour", color: "#5865f2" },
     { id: "blue", name: "Blue", color: "#3b82f6" },
     { id: "red", name: "Red", color: "#ef4444" },
     { id: "green", name: "Green", color: "#22c55e" },
@@ -1407,7 +1402,6 @@
   function previewTheme(theme) {
     document.documentElement.style.setProperty("--bg", theme.bg);
     document.documentElement.style.setProperty("--accent", theme.accent);
-    document.body.style.background = theme.bg;
   }
 
   choices.forEach(function (theme) {
@@ -1423,7 +1417,6 @@
     swatch.style.background = theme.bg;
     swatch.style.boxShadow = "inset 12px 0 0 " + theme.accent;
     var name = document.createElement("span");
-    name.className = "nm";
     name.textContent = theme.name;
     label.appendChild(input);
     label.appendChild(swatch);
@@ -1477,6 +1470,10 @@
     if (event.key !== " " && event.key !== "Enter") return;
     event.preventDefault();
     if (!event.repeat) startHold();
+  });
+  // Screen readers, voice control and switches click without a pointer or key to hold.
+  holdButton.addEventListener("click", function (event) {
+    if (event.detail === 0 && !isHolding) showScreen(2);
   });
   ["pointerup", "pointerleave", "pointercancel", "keyup", "blur"].forEach(function (name) {
     holdButton.addEventListener(name, function () {
@@ -1643,6 +1640,8 @@
   function syncOptions() {
     byId("glassPanel").hidden = !byId("glass").checked;
     byId("dockOptions").hidden = !byId("dock").checked;
+    // Full performance always slows the background.
+    byId("throttle").disabled = byId("performance").checked;
     document.querySelectorAll(".paused").forEach(function (note) { note.hidden = !byId("performance").checked; });
   }
   ["glass", "dock", "performance"].forEach(function (id) { byId(id).addEventListener("change", syncOptions); });
@@ -1656,6 +1655,9 @@
   var homeImage = "";
   var cursorImage = "";
   var isPreviewReady = false;
+  // What the small dock and window show now.
+  var drawnDock = "";
+  var drawnWall = "";
 
   function isOn(id) {
     return byId(id).checked;
@@ -1670,7 +1672,18 @@
     var options = { hour: "numeric", minute: "2-digit" };
     if (hours !== "auto") options.hour12 = hours === "12";
     if (clockPlace.choice) options.timeZone = clockPlace.choice.timezone;
-    return new Date().toLocaleTimeString([], options);
+    return hours === "auto" ? regionTime(options) : new Date().toLocaleTimeString([], options);
+  }
+
+  // Written in Windows' regional format. The browser only knows the display language.
+  function regionTime(options) {
+    var region = config.region || {};
+    var format = Object.assign({}, options, { hour: region.hour || "numeric", hourCycle: region.hourCycle });
+    try {
+      return new Date().toLocaleTimeString(region.locale || [], format);
+    } catch (error) {
+      return new Date().toLocaleTimeString([], format);
+    }
   }
 
   // What each widget shows in the small dock.
@@ -1683,9 +1696,14 @@
 
   function drawDock() {
     var dock = byId("pDock");
+    var texts = Array.from(byId("widgets").querySelectorAll("input:checked")).map(function (input) {
+      return widgetText(input.value);
+    });
+    var drawn = JSON.stringify(texts);
+    if (drawn === drawnDock) return;
+    drawnDock = drawn;
     dock.textContent = "";
-    byId("widgets").querySelectorAll("input:checked").forEach(function (input) {
-      var text = widgetText(input.value);
+    texts.forEach(function (text) {
       var card = document.createElement("span");
       if (text[0]) card.appendChild(document.createElement("b")).textContent = text[0];
       card.appendChild(document.createTextNode(text[1]));
@@ -1703,7 +1721,10 @@
     preview.classList.toggle("glass", !isPlain && isOn("glass"));
     preview.classList.toggle("wall", hasWall);
     preview.classList.toggle("sides", isOn("wallSides"));
-    byId("pWall").style.backgroundImage = hasWall ? 'url("' + wall.picture + '")' : "";
+    // A large picture is only set when it changes.
+    var wallUrl = hasWall ? wall.picture : "";
+    if (wallUrl !== drawnWall) byId("pWall").style.backgroundImage = wallUrl ? 'url("' + wallUrl + '")' : "";
+    drawnWall = wallUrl;
     byId("pWall").style.filter = "blur(" + byId("blur").value / 2 + "px)";
 
     var look = glassLook();
@@ -1737,7 +1758,7 @@
     drawDock();
     byId("pBadge").hidden = !isOn("badge");
     byId("pTray").hidden = !isOn("closeToTray");
-    byId("pClock").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    byId("pClock").textContent = regionTime({ minute: "2-digit" });
     byId("pCaption").textContent = !isPlain && wall.isPresent && !wall.picture
       ? "A preview of your choices. Your saved picture is kept, but not shown here."
       : "A preview of your choices";
@@ -1745,9 +1766,11 @@
 
   // ------------------------------------------------------------ pictures
 
+  // chrome.js has the same encodeCanvas and encodeCursor, and a test compares them.
   function encodeCanvas(canvas, quality) {
     return new Promise(function (resolve, reject) {
       canvas.toBlob(function (blob) {
+        canvas.width = canvas.height = 0;
         if (!blob) return reject(new Error("the picture could not be encoded"));
         var reader = new FileReader();
         reader.onload = function () { resolve(reader.result); };
@@ -1807,13 +1830,24 @@
     return encodeCanvas(canvas);
   }
 
+  // A data URL as a short address for the same picture.
+  function pictureUrl(dataUrl) {
+    var parts = dataUrl.split(",");
+    var bytes = Uint8Array.from(atob(parts[1]), function (character) { return character.charCodeAt(0); });
+    return URL.createObjectURL(new Blob([bytes], { type: parts[0].slice(5).split(";")[0] }));
+  }
+
   // `choice` stays undefined until the picture is changed, and is empty once it is removed.
+  // `loading` is done once no file is being read, and says whether the last one could be.
   function createPicture(id, options) {
-    var picture = { choice: undefined };
+    var picture = { choice: undefined, loading: Promise.resolve(true) };
     var isPresent = options.isPresent;
+    // Counts what was chosen, so a picture that loaded too late is dropped.
+    var change = 0;
 
     function sync(preview) {
       byId(id + "Choose").textContent = isPresent ? "Change picture" : "Choose picture";
+      byId(id + "Choose").setAttribute("aria-label", byId(id + "Choose").textContent + " for " + options.name);
       byId(id + "Remove").hidden = !isPresent;
       byId(id + "Preview").hidden = !preview;
       if (preview) byId(id + "Preview").src = preview;
@@ -1827,6 +1861,8 @@
 
     byId(id + "Choose").addEventListener("click", function () { byId(id + "File").click(); });
     byId(id + "Remove").addEventListener("click", function () {
+      change++;
+      picture.loading = Promise.resolve(true);
       picture.choice = "";
       isPresent = false;
       note(options.hint);
@@ -1837,31 +1873,43 @@
       var file = this.files[0];
       this.value = "";
       if (!file) return;
+      var number = ++change;
       note("Loading…");
-      createImageBitmap(file).then(function (bitmap) {
+      picture.loading = createImageBitmap(file).then(function (bitmap) {
         return options.encode ? options.encode(bitmap) : encodePicture(bitmap, options.maxSide, options.isSquare);
       }).then(function (dataUrl) {
+        if (number !== change) return true;
         picture.choice = dataUrl;
         isPresent = true;
         note(options.hint);
         sync(dataUrl);
-      }).catch(function () { note("Nebula cannot read that file as a picture.", true); });
+        return true;
+      }).catch(function () {
+        if (number !== change) return true;
+        // The one before it is kept.
+        picture.loading = Promise.resolve(true);
+        note("Nebula cannot read that file as a picture.", true);
+        return false;
+      });
     });
-    note(options.hint);
+    note(options.hint + (isPresent && !options.preview ? " Your saved picture is kept, but not shown here." : ""));
     sync(options.preview);
     return picture;
   }
 
   var background = createPicture("background", {
+    name: "the background",
     isPresent: config.hasBackground === true, maxSide: MAX_BACKGROUND_SIDE,
     hint: "Shown instead of a solid colour. Animated pictures stay still.",
     onChange: function (isPresent, picture) {
       byId("backgroundOptions").hidden = !isPresent;
-      wall = { isPresent: isPresent, picture: picture || "" };
+      if (wall.picture) URL.revokeObjectURL(wall.picture);
+      wall = { isPresent: isPresent, picture: picture ? pictureUrl(picture) : "" };
       drawPreview();
     }
   });
   var homePicture = createPicture("homePicture", {
+    name: "the home button",
     isPresent: !!saved.homePicture, preview: saved.homePicture, maxSide: HOME_PICTURE_SIDE, isSquare: true,
     hint: "Cut to a square, and shown instead of a logo.",
     onChange: function (isPresent, picture) {
@@ -1873,6 +1921,7 @@
 
   var ownCursorPick = byId("cursor").querySelector('input[value="own"]');
   var cursorPicture = createPicture("cursorPicture", {
+    name: "the cursor",
     isPresent: !!savedCursor, preview: savedCursor.slice(savedCursor.indexOf(";") + 1), encode: encodeCursor,
     hint: "Up to 32 pixels. Pictures with a see-through background work best.",
     onChange: function (isPresent, picture) {
@@ -1897,12 +1946,14 @@
   // ------------------------------------------------------------ places
 
   var searchSequence = 0;
-  var pendingSearch = null;
+  // The last search of each field that has not been answered.
+  var pendingSearches = {};
 
   function createPlace(id, automatic) {
     var place = { choice: saved[id] || null };
     var input = byId(id + "Search");
     var list = byId(id + "List");
+    var status = byId(id + "Status");
     var timer = 0;
 
     function sync() {
@@ -1912,16 +1963,22 @@
     }
 
     function choose(choice) {
+      clearTimeout(timer);
+      delete pendingSearches[id];
       place.choice = choice;
       drawPreview();
       input.value = "";
       list.textContent = "";
+      status.textContent = "";
       sync();
       input.focus();
     }
 
     function show(reply) {
-      list.textContent = reply.error || (reply.places.length ? "" : "No places found.");
+      var count = (reply.places || []).length;
+      list.textContent = "";
+      status.textContent = reply.error ||
+        (count ? count + (count === 1 ? " place found." : " places found.") : "No places found.");
       (reply.places || []).forEach(function (found) {
         var option = document.createElement("button");
         option.type = "button";
@@ -1934,12 +1991,13 @@
 
     input.addEventListener("input", function () {
       clearTimeout(timer);
-      pendingSearch = null;
+      delete pendingSearches[id];
       var query = input.value.trim();
-      list.textContent = query ? "Searching…" : "";
+      list.textContent = "";
+      status.textContent = query ? "Searching…" : "";
       if (!query) return;
       timer = setTimeout(function () {
-        pendingSearch = { id: ++searchSequence, show: show };
+        pendingSearches[id] = { id: ++searchSequence, show: show };
         send("place-search:" + JSON.stringify({ id: searchSequence, query: query }));
       }, PLACE_SEARCH_DELAY_MS);
     });
@@ -1950,10 +2008,12 @@
 
   window.__nebulaPlaces = function (reply) {
     // Answers to searches that have since changed are ignored.
-    if (!pendingSearch || pendingSearch.id !== reply.id) return;
-    var search = pendingSearch;
-    pendingSearch = null;
-    search.show(reply);
+    Object.keys(pendingSearches).forEach(function (field) {
+      var search = pendingSearches[field];
+      if (search.id !== reply.id) return;
+      delete pendingSearches[field];
+      search.show(reply);
+    });
   };
 
   var weatherPlace = createPlace("weatherPlace", "near you, automatically");
@@ -1963,12 +2023,22 @@
   drawPreview();
   // Every switch, slider and choice is inside the settings screen.
   byId("s2").addEventListener("input", drawPreview);
+  // The clocks in it change on the minute.
+  (function waitForMinute() {
+    setTimeout(function () {
+      drawPreview();
+      waitForMinute();
+    }, 60000 - Date.now() % 60000 + 20);
+  })();
 
   // ------------------------------------------------------------ install
 
   var finishButton = byId("finish");
 
-  if (config.dir) byId("customDir").placeholder = config.dir;
+  byId("desktopShortcut").checked = config.desktopShortcut !== false;
+  byId("startMenu").checked = config.startMenu !== false;
+  // Run again from the installed copy, there is no download.
+  byId("deleteDownload").hidden = config.isInstalled === true;
   if (config.location) byId("loc").value = config.location;
   byId("customDir").value = config.customDir || "";
   byId("customDir").hidden = byId("loc").value !== "custom";
@@ -1996,6 +2066,15 @@
   finishButton.addEventListener("click", function () {
     setInstalling(true);
     byId("err").textContent = "";
+    // A picture chosen just now may still be loading.
+    Promise.all([background, homePicture, cursorPicture].map(function (picture) { return picture.loading; }))
+      .then(function (loaded) {
+        if (loaded.indexOf(false) < 0) return install();
+        window.__nebulaSetupError("Nebula cannot read the picture you chose. Go back to choose another one, or install without it.");
+      });
+  });
+
+  function install() {
     var choicesMade = {
       theme: selectedTheme.id,
       desktopShortcut: byId("desktopShortcut").checked,
@@ -2022,7 +2101,11 @@
     };
     Object.keys(SWITCHES).forEach(function (id) { choicesMade[id] = byId(id).checked; });
     send("setup:finish:" + JSON.stringify(choicesMade));
-  });
+  }
+
+  window.__nebulaSetupClosing = function () {
+    byId("busy").textContent = "Installing… Nebula closes as soon as this is done.";
+  };
 
   window.__nebulaSetupDone = function (folder) {
     setInstalling(false);
@@ -2032,7 +2115,8 @@
   window.__nebulaSetupError = function (message) {
     showScreen(3);
     setInstalling(false);
-    byId("err").textContent = message;
+    // Some of Nebula's messages are also used inside longer ones.
+    byId("err").textContent = message.charAt(0).toUpperCase() + message.slice(1);
   };
   byId("closeSetup").addEventListener("click", function () { send("setup:close"); });
 

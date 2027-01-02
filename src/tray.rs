@@ -8,12 +8,13 @@ mod platform {
     use windows_sys::{
         w,
         Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+            Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
             System::LibraryLoader::GetModuleHandleW,
             UI::{
                 Shell::{
-                    DefSubclassProc, SetWindowSubclass, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE,
-                    NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+                    DefSubclassProc, SetWindowSubclass, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+                    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+                    NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
                 },
                 WindowsAndMessaging::{
                     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW,
@@ -99,7 +100,7 @@ mod platform {
         if message == ICON_MESSAGE {
             match lparam as u32 {
                 WM_LBUTTONUP => send(AppEvent::ShowWindow),
-                WM_RBUTTONUP => show_menu(),
+                WM_RBUTTONUP => show_menu(window),
                 _ => {}
             }
             return 0;
@@ -112,26 +113,59 @@ mod platform {
         DefSubclassProc(window, message, wparam, lparam)
     }
 
-    fn show_menu() {
+    /// Where to open the menu: at the mouse, or at the icon when it was opened by keyboard.
+    fn menu_position(window: HWND) -> POINT {
+        let icon = NOTIFYICONIDENTIFIER {
+            cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: window,
+            uID: ICON_ID,
+            ..Default::default()
+        };
+        let mut cursor = POINT::default();
+        let mut area = RECT::default();
+        // SAFETY: `icon` is complete, and all three outlive the calls.
+        let is_known = unsafe {
+            GetCursorPos(&mut cursor);
+            Shell_NotifyIconGetRect(&icon, &mut area) >= 0
+        };
+        if is_known {
+            place_menu(cursor, area)
+        } else {
+            cursor
+        }
+    }
+
+    fn place_menu(cursor: POINT, icon: RECT) -> POINT {
+        let is_on_icon = (icon.left..=icon.right).contains(&cursor.x)
+            && (icon.top..=icon.bottom).contains(&cursor.y);
+        if is_on_icon {
+            return cursor;
+        }
+        POINT {
+            x: (icon.left + icon.right) / 2,
+            y: (icon.top + icon.bottom) / 2,
+        }
+    }
+
+    fn show_menu(window: HWND) {
         let owner = MENU_OWNER.get();
         if owner.is_null() {
             return;
         }
+        let position = menu_position(window);
         // SAFETY: the menu is destroyed after use, and `owner` is only cleared on this thread.
         let choice = unsafe {
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, OPEN, w!("Open Nebula"));
             AppendMenuW(menu, MF_STRING, NEW_WINDOW, w!("New window"));
             AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"));
-            let mut cursor = POINT::default();
-            GetCursorPos(&mut cursor);
             // Without this and the empty message, clicking elsewhere does not close the menu.
             SetForegroundWindow(owner);
             let choice = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                cursor.x,
-                cursor.y,
+                position.x,
+                position.y,
                 0,
                 owner,
                 null(),
@@ -167,6 +201,17 @@ mod platform {
         }
     }
 
+    /// Writes as much of `text` as fits before the closing zero, without cutting a character.
+    fn write_tip(text: &str, tip: &mut [u16]) {
+        let mut at = 0;
+        for c in text.chars() {
+            if at + c.len_utf16() >= tip.len() {
+                break;
+            }
+            at += c.encode_utf16(&mut tip[at..]).len();
+        }
+    }
+
     /// The icon. It is there for as long as this is.
     pub struct Tray {
         window: HWND,
@@ -177,7 +222,7 @@ mod platform {
     }
 
     impl Tray {
-        /// Fails when there is no taskbar to put it on.
+        /// Fails when there is no taskbar to put it on, or its menu could not open.
         pub fn new(window: isize, tooltip: String) -> Option<Self> {
             // SAFETY: a plain hidden window of a class Windows provides.
             let menu_owner = unsafe {
@@ -196,6 +241,9 @@ mod platform {
                     null(),
                 )
             };
+            if menu_owner.is_null() {
+                return None;
+            }
             let tray = Self {
                 window: window as HWND,
                 menu_owner,
@@ -216,10 +264,7 @@ mod platform {
                 hIcon: self.icon,
                 ..Default::default()
             };
-            let end = data.szTip.len() - 1;
-            for (unit, slot) in self.tooltip.encode_utf16().zip(&mut data.szTip[..end]) {
-                *slot = unit;
-            }
+            write_tip(&self.tooltip, &mut data.szTip);
             data
         }
 
@@ -248,6 +293,42 @@ mod platform {
                 Shell_NotifyIconW(NIM_DELETE, &self.data());
                 DestroyWindow(self.menu_owner);
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_long_tooltip_is_cut_between_characters() {
+            let tip = |text: &str| {
+                let mut units = [0; 6];
+                write_tip(text, &mut units);
+                assert_eq!(units[5], 0);
+                let end = units.iter().position(|unit| *unit == 0).unwrap();
+                String::from_utf16(&units[..end]).unwrap()
+            };
+            assert_eq!(tip("abc"), "abc");
+            assert_eq!(tip("abcdefgh"), "abcde");
+            assert_eq!(tip("abcd\u{1f319}"), "abcd");
+            assert_eq!(tip("abc\u{1f319}"), "abc\u{1f319}");
+        }
+
+        #[test]
+        fn the_menu_opens_at_the_icon_without_a_mouse() {
+            let icon = RECT {
+                left: 100,
+                top: 200,
+                right: 120,
+                bottom: 240,
+            };
+            let place = |x, y| {
+                let at = place_menu(POINT { x, y }, icon);
+                (at.x, at.y)
+            };
+            assert_eq!(place(105, 230), (105, 230));
+            assert_eq!(place(5, 5), (110, 220));
         }
     }
 }

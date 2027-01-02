@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     UI::{
         Shell::{
             DefSubclassProc, SHAppBarMessage, SetWindowSubclass, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT,
-            ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA,
+            ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA,
         },
         WindowsAndMessaging::{
             GetClientRect, GetWindowRect, IsZoomed, NCCALCSIZE_PARAMS, WM_NCACTIVATE,
@@ -40,8 +40,9 @@ unsafe extern "system" fn on_message(
     if message == WM_NCCALCSIZE && wparam != 0 && IsZoomed(window) != 0 {
         // SAFETY: Windows passes this structure whenever `wparam` is not zero.
         let area = &mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0];
-        if let Some(work_area) = work_area(area) {
-            *area = inside_taskbar(work_area, hides_taskbar);
+        if let Some(screen) = screen(area) {
+            let hides_taskbar = |edge| hides_taskbar(edge, screen.rcMonitor);
+            *area = inside_taskbar(screen.rcWork, hides_taskbar);
             return 0;
         }
     }
@@ -52,8 +53,8 @@ unsafe extern "system" fn on_message(
     result
 }
 
-/// The part of the screen under `area` that is not taken by a taskbar.
-fn work_area(area: &RECT) -> Option<RECT> {
+/// The screen most of `area` is on. Its `rcWork` is the part no taskbar takes.
+pub fn screen(area: &RECT) -> Option<MONITORINFO> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -61,18 +62,20 @@ fn work_area(area: &RECT) -> Option<RECT> {
     // SAFETY: `info` says its own size and outlives the call.
     unsafe {
         let monitor = MonitorFromRect(area, MONITOR_DEFAULTTONULL);
-        (!monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0).then_some(info.rcWork)
+        (!monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0).then_some(info)
     }
 }
 
-fn hides_taskbar(edge: u32) -> bool {
+/// Whether a taskbar hides at this edge of the screen that covers `screen`.
+fn hides_taskbar(edge: u32, screen: RECT) -> bool {
     let mut data = APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
         uEdge: edge,
+        rc: screen,
         ..Default::default()
     };
     // SAFETY: `data` says its own size and outlives the call.
-    unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAR, &mut data) != 0 }
+    unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0 }
 }
 
 /// Leaves a pixel on the edges where a taskbar hides, or the mouse could not bring it back.

@@ -25,7 +25,8 @@ Nebula makes one of them worse, report it here too.
 
 - Anyone who can use your Windows account can get at your Nebula data. Saved accounts are encrypted,
   but only against other Windows users.
-- Nebula's copy of Vencord's data and the settings in an exported backup are not encrypted. Accounts
+- The app lock keeps out people at your keyboard. It does not encrypt Nebula's files.
+- Dock notes, Nebula's copy of Vencord's data and the settings in an exported backup are not encrypted. Accounts
   in a backup are encrypted with the password you choose.
 
-The [README](README.md#behaviour) describes what Nebula stores and where.
+The [README](README.md#privacy) describes what Nebula stores and where.

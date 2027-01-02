@@ -103,6 +103,7 @@ pub fn update(data_dir: &Path) -> Result<bool, String> {
     let _ = fs::remove_dir_all(&staging);
     let result = download_agent()
         .and_then(|agent| stage(&agent, &expected, &staging))
+        .and_then(|()| check(&staging))
         .and_then(|()| activate(&root, &staging, &version));
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
@@ -126,6 +127,12 @@ fn stage(agent: &ureq::Agent, expected: &[(&str, String)], staging: &Path) -> Re
     }
     let json = serde_json::to_vec(&Value::Object(digests)).map_err(|e| e.to_string())?;
     fs::write(staging.join("digests.json"), json).map_err(|e| format!("cannot write digests: {e}"))
+}
+
+/// A build Nebula cannot put into a page must not replace one that works.
+fn check(staging: &Path) -> Result<(), String> {
+    let js = fs::read_to_string(staging.join(JS)).map_err(|e| format!("cannot read {JS}: {e}"))?;
+    globalize(&js).map(|_| ())
 }
 
 fn activate(root: &Path, staging: &Path, version: &str) -> Result<(), String> {
@@ -173,6 +180,17 @@ pub fn spawn_update(data_dir: PathBuf) {
             eprintln!("Vencord update skipped: {e}");
         }
     });
+}
+
+/// The script that runs Vencord: the downloaded build, or the built-in one if that is unusable.
+pub fn script(data_dir: &Path) -> Result<String, String> {
+    if let Some(bundle) = load_cached(data_dir) {
+        match init_script(&bundle) {
+            Ok(script) => return Ok(script),
+            Err(e) => eprintln!("the downloaded Vencord cannot be used: {e}"),
+        }
+    }
+    init_script(&embedded())
 }
 
 pub fn init_script(bundle: &Bundle) -> Result<String, String> {
@@ -232,6 +250,37 @@ mod tests {
         assert!(globalize("no declaration here").is_err());
         assert!(globalize(&format!("{}{}", "x".repeat(600), BUNDLE_GLOBAL_DECL)).is_err());
         assert!(globalize("var Vencord=1;var Vencord=2;").is_err());
+    }
+
+    /// Puts a build where a download would end up.
+    fn install(data_dir: &Path, js: &str) {
+        let version = "ab12";
+        let dir = data_dir.join("vencord").join("versions").join(version);
+        let _ = fs::remove_dir_all(data_dir);
+        fs::create_dir_all(&dir).unwrap();
+        let digest = |text: &str| Value::from(sha256_hex(text.as_bytes()));
+        let digests = serde_json::json!({ JS: digest(js), CSS: digest("") });
+        fs::write(dir.join(JS), js).unwrap();
+        fs::write(dir.join(CSS), "").unwrap();
+        fs::write(dir.join("digests.json"), digests.to_string()).unwrap();
+        fs::write(data_dir.join("vencord").join("current.txt"), version).unwrap();
+    }
+
+    #[test]
+    fn a_download_with_another_layout_is_not_used() {
+        let dir = std::env::temp_dir().join(format!("nebula-vencord-{}", std::process::id()));
+        let built_in = init_script(&embedded());
+        install(&dir, "var Vencord=1;");
+        assert!(script(&dir).unwrap().contains("window.Vencord=1;"));
+        install(&dir, "let Vencord=1;");
+        assert!(load_cached(&dir).is_some());
+        assert_eq!(script(&dir), built_in);
+
+        fs::write(dir.join(JS), "let Vencord=1;").unwrap();
+        assert!(check(&dir).is_err());
+        fs::write(dir.join(JS), "var Vencord=1;").unwrap();
+        assert!(check(&dir).is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

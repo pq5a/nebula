@@ -151,7 +151,7 @@ impl InnerWebView {
     };
     let env = Self::create_environment(&attributes, pl_attrs.clone())?;
     let controller = Self::create_controller(hwnd, &env, attributes.incognito)?;
-    unfinished.controller = Some(controller.clone());
+    unfinished.controller = Some(controller.clone()); // NEBULA PATCH 2
     let webview = Self::init_webview(
       parent,
       hwnd,
@@ -852,7 +852,12 @@ impl InnerWebView {
 
         #[cfg(feature = "tracing")]
         let _span = tracing::info_span!(parent: None, "wry::ipc::handle").entered();
-        ipc_handler(Request::builder().uri(url).body(js).unwrap());
+        // NEBULA PATCH 5: a page can have an address `http::Uri` refuses, such as `blob:` or a very
+        // long one. Its message is ignored instead of ending the program.
+        let Ok(request) = Request::builder().uri(url).body(js) else {
+          return Ok(());
+        };
+        ipc_handler(request);
 
         Ok(())
       })),
@@ -1616,6 +1621,14 @@ impl InnerWebView {
   }
 
   pub fn clear_all_browsing_data(&self) -> Result<()> {
+    self.clear_all_browsing_data_then(Box::new(|_| ()))
+  }
+
+  // NEBULA PATCH 4: say when it is done. The result used to be ignored.
+  pub fn clear_all_browsing_data_then(
+    &self,
+    done: Box<dyn FnOnce(Result<()>) + 'static>,
+  ) -> Result<()> {
     unsafe {
       self
         .webview
@@ -1623,7 +1636,10 @@ impl InnerWebView {
         .Profile()?
         .cast::<ICoreWebView2Profile2>()?
         .ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(
-          move |_| Ok(()),
+          move |result| {
+            done(result.map_err(Into::into));
+            Ok(())
+          },
         )))
         .map_err(Into::into)
     }
@@ -1739,8 +1755,9 @@ unsafe fn set_theme(webview: &ICoreWebView2, theme: Theme) -> Result<()> {
     .map_err(Into::into)
 }
 
-// NEBULA PATCH 3: whether the site could not be reached. Cancelled navigations and downloads also
-// "fail", but leave the page as it was, so their statuses are not listed.
+// NEBULA PATCH 3: whether the browser shows its own error page, as the site could not be reached or
+// trusted. Cancelled navigations and downloads also "fail", but leave the page as it was. Those are
+// `OPERATION_CANCELED` and `CONNECTION_ABORTED`, so these two must not be listed.
 unsafe fn is_connection_error(
   args: &ICoreWebView2NavigationCompletedEventArgs,
 ) -> windows::core::Result<bool> {
@@ -1748,17 +1765,36 @@ unsafe fn is_connection_error(
   args.IsSuccess(&mut is_success)?;
   let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
   args.WebErrorStatus(&mut status)?;
+  if is_success.as_bool() {
+    return Ok(false);
+  }
+  if status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN {
+    // Also reported for pages the site sent with an error code, which are shown as they are.
+    let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() else {
+      return Ok(false);
+    };
+    let mut code = 0;
+    args.HttpStatusCode(&mut code)?;
+    return Ok(code == 0);
+  }
   Ok(
-    !is_success.as_bool()
-      && [
-        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE,
-        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET,
-        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
-        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
-        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
-      ]
-      .contains(&status),
+    [
+      COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT,
+      COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED,
+      COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS,
+      COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED,
+      COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
+      COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE,
+      COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
+      COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE,
+      COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET,
+      COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
+      COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
+      COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
+      COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED,
+      COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR,
+    ]
+    .contains(&status),
   )
 }
 

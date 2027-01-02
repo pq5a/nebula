@@ -1,4 +1,4 @@
-//! The unread count on Nebula's taskbar button.
+//! The count of unread mentions on Nebula's taskbar button.
 
 use crate::APP_NAME;
 
@@ -41,10 +41,10 @@ pub fn shown(unread: u32) -> u32 {
 }
 
 pub fn tooltip(unread: u32) -> String {
-    if unread == 0 {
-        APP_NAME.to_owned()
-    } else {
-        format!("{APP_NAME} ({unread} unread)")
+    match unread {
+        0 => APP_NAME.to_owned(),
+        1 => format!("{APP_NAME} (1 mention)"),
+        _ => format!("{APP_NAME} ({unread} mentions)"),
     }
 }
 
@@ -138,7 +138,8 @@ mod tests {
     #[test]
     fn the_tooltip_names_the_count() {
         assert_eq!(tooltip(0), "Nebula");
-        assert_eq!(tooltip(12), "Nebula (12 unread)");
+        assert_eq!(tooltip(1), "Nebula (1 mention)");
+        assert_eq!(tooltip(12), "Nebula (12 mentions)");
     }
 
     #[test]

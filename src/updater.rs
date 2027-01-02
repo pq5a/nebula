@@ -1,38 +1,59 @@
+//! Finds newer releases, puts them in place, and goes back if one cannot start.
+//!
+//! The running exe becomes `Nebula.old.exe` when a new one takes its place, and that copy watches
+//! the first start of the new one. If that fails, it goes back to its own name. It is only deleted
+//! once the new version has shown a page.
+
 use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
+    process::Command,
     sync::{
-        mpsc::{self, Receiver, Sender},
-        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Once,
     },
     thread,
     time::{Duration, Instant},
 };
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tao::event_loop::EventLoopProxy;
 
-use crate::{app::AppEvent, flavor};
+use crate::{app::AppEvent, flavor, instance, setup, userdata};
+
+// Other parts of Nebula know these by this path.
+pub use crate::{
+    dialogs::show_error,
+    net::{agent, download_agent, sha256_hex},
+};
 
 const RELEASE_API: &str = "https://api.github.com/repos/pq5a/nebula/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/pq5a/nebula/releases";
+/// Where GitHub's API says its files are.
+const DOWNLOAD_HOST: &str = "https://github.com/";
 const ASSET_NAME: &str = "Nebula.exe";
 const USER_AGENT: &str = "Nebula";
-const TIMEOUT: Duration = Duration::from_secs(60);
-/// Downloads have no limit on the whole request, only on connecting and on each silence.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+/// For a copy that stays open for weeks. Without this it would never hear of a new version.
+const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_NOTES_CHARS: usize = 4000;
 const MAX_JSON_BYTES: u64 = 1024 * 1024;
 const MAX_EXE_BYTES: u64 = 64 * 1024 * 1024;
-const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const STAGED_NAME: &str = "Nebula.exe";
-const DIGEST_NAME: &str = "Nebula.exe.sha256";
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const NEW_NAME: &str = "Nebula.new.exe";
 pub const OLD_NAME: &str = "Nebula.old.exe";
+
+/// Tells `Nebula.old.exe` which exe to start and watch, and which version that is.
+const WATCH_VARIABLE: &str = "NEBULA_WATCH";
+const WATCH_VERSION_VARIABLE: &str = "NEBULA_WATCH_VERSION";
+/// Names the event a watched copy signals once it works.
+const READY_VARIABLE: &str = "NEBULA_READY";
+/// The last version that could not start on this PC.
+const FAILED_KEY: &str = "failed-update";
+/// The previous version takes a moment to close, and a virus scanner may hold on to its file.
+const CLEAN_UP_TRIES: u32 = 20;
+const CLEAN_UP_EVERY: Duration = Duration::from_millis(500);
 
 /// Whether this build looks for updates at all. A copy built for testing must not be replaced.
 pub const IS_ENABLED: bool = flavor::CHECKS_FOR_UPDATES && !cfg!(debug_assertions);
@@ -46,10 +67,23 @@ pub struct Offer {
 
 #[derive(Debug, PartialEq)]
 pub enum Job {
-    /// `view` is the one whose user asked. The check at launch has none.
+    /// `view` is the one whose user asked. The checks Nebula does by itself have none.
     Check { view: Option<u64> },
     /// Downloads the release the last check found.
     Download,
+    /// Puts what was downloaded in place of the running exe.
+    Install,
+    /// Forgets what was downloaded, as the user no longer wants it.
+    Discard,
+}
+
+/// An update that is in place, and starts the next time Nebula does.
+#[derive(Clone, Debug)]
+pub struct Installed {
+    pub exe: PathBuf,
+    version: String,
+    /// The version that was running is beside it, and can watch it start.
+    has_backup: bool,
 }
 
 pub struct Release {
@@ -62,25 +96,6 @@ pub struct Release {
     pub size: u64,
 }
 
-fn builder() -> Result<ureq::AgentBuilder, String> {
-    let tls = native_tls::TlsConnector::new().map_err(|e| format!("TLS unavailable: {e}"))?;
-    Ok(ureq::AgentBuilder::new().tls_connector(Arc::new(tls)))
-}
-
-/// For small requests, which get a minute in all.
-pub fn agent() -> Result<ureq::Agent, String> {
-    Ok(builder()?.timeout(TIMEOUT).build())
-}
-
-/// For large files, which a slow connection may take many minutes over.
-pub fn download_agent() -> Result<ureq::Agent, String> {
-    Ok(builder()?
-        .timeout_connect(CONNECT_TIMEOUT)
-        .timeout_read(STALL_TIMEOUT)
-        .timeout_write(STALL_TIMEOUT)
-        .build())
-}
-
 fn get(agent: &ureq::Agent, url: &str, accept: &str) -> Result<ureq::Response, String> {
     agent
         .get(url)
@@ -90,15 +105,26 @@ fn get(agent: &ureq::Agent, url: &str, accept: &str) -> Result<ureq::Response, S
         .map_err(|e| format!("request failed ({url}): {e}"))
 }
 
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+pub type Version = (u64, u64, u64);
+
+fn numbers(text: &str) -> Option<Vec<u64>> {
     let text = text.trim();
     let text = text.strip_prefix('v').unwrap_or(text);
-    let parts: Vec<u64> = text
-        .split('.')
-        .map(|p| p.parse().ok())
-        .collect::<Option<_>>()?;
-    match parts[..] {
+    text.split('.').map(|part| part.parse().ok()).collect()
+}
+
+/// A release's version, which always has three parts.
+pub fn parse_version(text: &str) -> Option<Version> {
+    match numbers(text)?[..] {
         [major, minor, patch] => Some((major, minor, patch)),
+        _ => None,
+    }
+}
+
+/// The version in a program's file, where Windows may add a fourth part.
+pub fn parse_file_version(text: &str) -> Option<Version> {
+    match numbers(text)?[..] {
+        [major, minor, patch] | [major, minor, patch, _] => Some((major, minor, patch)),
         _ => None,
     }
 }
@@ -112,15 +138,26 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 pub fn latest_release() -> Result<Option<Release>, String> {
     let agent = agent()?;
-    let reply = match get(&agent, RELEASE_API, "application/vnd.github+json") {
-        Ok(reply) => reply,
-        // GitHub answers only 60 of these an hour for everyone behind one internet connection.
-        // Its website has no such limit.
-        Err(e) => return release_from_page(&agent, CURRENT_VERSION).map_err(|_| e),
-    };
+    // GitHub answers only 60 of these an hour for everyone behind one internet connection.
+    // Its website has no such limit.
+    either(release_from_api(&agent, CURRENT_VERSION), || {
+        release_from_page(&agent, CURRENT_VERSION)
+    })
+}
+
+/// The second way's answer if the first has none. If both fail, the error names both reasons.
+fn either<T>(
+    first: Result<T, String>,
+    second: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    first.or_else(|e| second().map_err(|also| format!("{e}; then {also}")))
+}
+
+fn release_from_api(agent: &ureq::Agent, current: &str) -> Result<Option<Release>, String> {
+    let reply = get(agent, RELEASE_API, "application/vnd.github+json")?;
     let release: Value = serde_json::from_reader(reply.into_reader().take(MAX_JSON_BYTES))
         .map_err(|e| format!("release lookup returned invalid JSON: {e}"))?;
-    parse_release(&release, CURRENT_VERSION)
+    parse_release(&release, current)
 }
 
 /// Finds the newest release on GitHub's website. The release notes and size are left out.
@@ -184,6 +221,9 @@ fn parse_release(release: &Value, current: &str) -> Result<Option<Release>, Stri
     let url = asset["browser_download_url"]
         .as_str()
         .ok_or("asset has no download URL")?;
+    if !url.starts_with(DOWNLOAD_HOST) {
+        return Err(format!("asset is not on GitHub: {url}"));
+    }
     let sha256 = asset["digest"]
         .as_str()
         .and_then(|d| d.strip_prefix("sha256:"))
@@ -207,7 +247,7 @@ fn read_with_progress(
     limit: u64,
     progress: &mut dyn FnMut(u8),
 ) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(total.min(limit) as usize);
     let mut chunk = vec![0u8; 64 * 1024];
     let mut reported: Option<(Instant, u8)> = None;
     let percent = |got: usize| {
@@ -243,11 +283,9 @@ fn read_with_progress(
     Ok(bytes)
 }
 
-fn download(
-    release: &Release,
-    data_dir: &Path,
-    progress: &mut dyn FnMut(u8),
-) -> Result<PathBuf, String> {
+/// Returns Nebula.exe once its digest is right. It stays in memory until it is installed, where
+/// no other program can change it.
+fn download(release: &Release, progress: &mut dyn FnMut(u8)) -> Result<Vec<u8>, String> {
     let reply = get(&download_agent()?, &release.url, "application/octet-stream")?;
     let size = match release.size {
         0 => reply
@@ -257,25 +295,18 @@ fn download(
         size => size,
     };
     let bytes = read_with_progress(reply.into_reader(), size, MAX_EXE_BYTES, progress)?;
-    stage(data_dir, &bytes, &release.sha256)
+    check_digest(&bytes, &release.sha256)?;
+    Ok(bytes)
 }
 
-/// Keeps a checked download, with its digest so that installing can check it again.
-fn stage(data_dir: &Path, bytes: &[u8], sha256: &str) -> Result<PathBuf, String> {
+fn check_digest(bytes: &[u8], sha256: &str) -> Result<(), String> {
     let got = sha256_hex(bytes);
-    if got != sha256 {
+    if !got.eq_ignore_ascii_case(sha256) {
         return Err(format!(
             "Nebula.exe failed digest check (expected {sha256}, got {got})"
         ));
     }
-    let dir = data_dir.join("update");
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create update folder: {e}"))?;
-    let part = dir.join("Nebula.exe.part");
-    let staged = dir.join(STAGED_NAME);
-    fs::write(&part, bytes).map_err(|e| format!("cannot write update: {e}"))?;
-    fs::write(dir.join(DIGEST_NAME), sha256).map_err(|e| format!("cannot write update: {e}"))?;
-    fs::rename(&part, &staged).map_err(|e| format!("cannot stage update: {e}"))?;
-    Ok(staged)
+    Ok(())
 }
 
 fn is_named(path: &Path, name: &str) -> bool {
@@ -283,18 +314,12 @@ fn is_named(path: &Path, name: &str) -> bool {
         .is_some_and(|own| own.eq_ignore_ascii_case(name))
 }
 
-/// Writes the file, flushes it to disk and reads it back.
-fn write_checked(path: &Path, bytes: &[u8], sha256: &str) -> Result<(), String> {
+/// Writes the file and waits until it is on the disk.
+fn write_to_disk(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let failed = |e| format!("cannot write the new Nebula.exe: {e}");
     let mut file = File::create(path).map_err(failed)?;
     file.write_all(bytes).map_err(failed)?;
-    file.sync_all().map_err(failed)?;
-    drop(file);
-    let written = fs::read(path).map_err(failed)?;
-    if sha256_hex(&written) != sha256 {
-        return Err("the new Nebula.exe failed its digest check".into());
-    }
-    Ok(())
+    file.sync_all().map_err(failed)
 }
 
 /// Moves `target` to `old` and `new` to `target`. Puts `target` back if that fails.
@@ -322,16 +347,22 @@ fn swap(new: &Path, target: &Path, old: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Held while the files beside Nebula.exe change, as every open copy uses the same names.
+pub fn lock(data_dir: &Path) -> Result<File, String> {
+    fs::create_dir_all(data_dir)
+        .and_then(|()| userdata::lock(&data_dir.join("update")))
+        .map_err(|e| format!("another Nebula window is busy updating: {e}"))
+}
+
 /// Replaces `target` with `bytes` without ever leaving it half written. The new copy is
-/// made beside it first, and the previous one stays as Nebula.old.exe.
-pub fn replace_exe(target: &Path, bytes: &[u8], sha256: &str) -> Result<(), String> {
+/// made beside it first, and the previous one stays as Nebula.old.exe. Hold `lock` meanwhile.
+pub fn replace_exe(target: &Path, bytes: &[u8]) -> Result<(), String> {
     if is_named(target, NEW_NAME) || is_named(target, OLD_NAME) {
         return Err("Rename this copy to Nebula.exe first".into());
     }
     let dir = target.parent().ok_or("Nebula.exe has no folder")?;
     let new = dir.join(NEW_NAME);
-    let result =
-        write_checked(&new, bytes, sha256).and_then(|()| swap(&new, target, &dir.join(OLD_NAME)));
+    let result = write_to_disk(&new, bytes).and_then(|()| swap(&new, target, &dir.join(OLD_NAME)));
     if result.is_err() {
         let _ = fs::remove_file(&new);
     }
@@ -362,63 +393,317 @@ pub fn rollback(exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn install(data_dir: &Path) -> Result<PathBuf, String> {
-    let current = std::env::current_exe().map_err(|e| format!("cannot find Nebula.exe: {e}"))?;
-    install_over(data_dir, &current)?;
-    Ok(current)
+/// Puts a downloaded update in place of `target`, which is the running exe. Returns whether
+/// that one was kept. If it was moved away meanwhile, any backup there is of an unknown age.
+fn install_over(data_dir: &Path, target: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let _lock = lock(data_dir)?;
+    let has_backup = target.is_file();
+    // Doing it twice would leave the new version as its own backup.
+    if fs::read(target).is_ok_and(|current| current == bytes) {
+        return Err(
+            "Another Nebula window already installed this update. Close Nebula and open it again"
+                .into(),
+        );
+    }
+    replace_exe(target, bytes)?;
+    Ok(has_backup)
 }
 
-fn install_over(data_dir: &Path, target: &Path) -> Result<(), String> {
+/// Starts a version that was just put in place. The previous one watches whether it works, and
+/// is put back if not.
+pub fn start_new(installed: &Installed) -> Result<(), String> {
+    instance::let_others_come_forward();
+    if !installed.has_backup {
+        return setup::launch(&installed.exe);
+    }
+    let old = installed.exe.with_file_name(OLD_NAME);
+    let mut command = setup::command_in_its_folder(&old);
+    command
+        .env(WATCH_VARIABLE, &installed.exe)
+        .env(WATCH_VERSION_VARIABLE, &installed.version);
+    match command.spawn() {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            eprintln!("the new version starts unwatched: {e}");
+            setup::launch(&installed.exe)
+        }
+    }
+}
+
+/// How the first start of a new version went.
+#[derive(Debug, PartialEq)]
+enum FirstStart {
+    /// Its page is there.
+    Ready,
+    /// It was closed before that, which says nothing about the version.
+    Closed,
+    Failed(String),
+}
+
+/// What a copy that closed before it was ready says about its version. Only an error counts:
+/// being slow, offline or closed by the user does not.
+fn judge(exit_code: Option<i32>, is_shutting_down: bool) -> FirstStart {
+    /// Windows ends programs with this when the user signs out.
+    const ENDED_BY_SIGN_OUT: i32 = 0x4001_0004;
+    match exit_code {
+        _ if is_shutting_down => FirstStart::Closed,
+        Some(0 | ENDED_BY_SIGN_OUT) => FirstStart::Closed,
+        Some(code) => FirstStart::Failed(format!("it closed with error {code:#x}")),
+        None => FirstStart::Failed("it closed with an error".into()),
+    }
+}
+
+/// Starts `command` and waits until it is ready or has closed, however long that takes.
+fn watch_first_start(command: &mut Command, ready: &instance::Ready) -> FirstStart {
+    command.env(READY_VARIABLE, ready.name());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => return FirstStart::Failed(e.to_string()),
+    };
+    if ready.comes_before_exit(&child) {
+        return FirstStart::Ready;
+    }
+    let code = child.wait().ok().and_then(|status| status.code());
+    judge(code, instance::is_windows_closing())
+}
+
+/// Puts the previous version back and returns what to tell the user. `version` is not offered
+/// again by itself, or the same failure would come back at every start.
+fn go_back(exe: &Path, data_dir: &Path, version: &str, reason: &str) -> Result<String, String> {
+    // Going back matters more than waiting for a window that is stuck.
+    let _lock = lock(data_dir);
+    let result = rollback(exe);
+    if let Err(e) = userdata::set(data_dir, FAILED_KEY, version) {
+        eprintln!("could not note the failed update: {e}");
+    }
+    let version = version.trim_start_matches('v');
+    match result {
+        Ok(()) => Ok(format!(
+            "Nebula {version} could not start on this PC, so the version before it was put back. \
+             It opens when you close this message.\n\nThe reason: {reason}"
+        )),
+        Err(e) => Err(format!(
+            "Nebula {version} could not start on this PC ({reason}), and {e}.\n\nDownload Nebula \
+             again from {RELEASE_PAGE}"
+        )),
+    }
+}
+
+/// `go_back`, and then starts the version that was put back. It is not watched, and has no older
+/// one to go back to, so this happens once at most.
+fn go_back_and_start(exe: &Path, data_dir: &Path, version: &str, reason: &str) {
+    match go_back(exe, data_dir, version, reason) {
+        Ok(text) => {
+            show_error(&text);
+            if let Err(e) = setup::launch(exe) {
+                show_error(&format!("Nebula {e}"));
+            }
+        }
+        Err(text) => show_error(&text),
+    }
+}
+
+/// The exe and version `me` is asked to watch. Only the backup beside that exe ever does this.
+fn watched(me: &Path, exe: Option<PathBuf>, version: Option<String>) -> Option<(PathBuf, String)> {
+    let (exe, version) = (exe?, version?);
+    let is_backup = is_named(me, OLD_NAME) && !is_named(&exe, OLD_NAME);
+    (is_backup && exe.parent() == me.parent()).then_some((exe, version))
+}
+
+/// How this copy was started, as far as updates are concerned.
+pub struct Launch {
+    /// It takes the place of a copy that closed, such as the version before it.
+    is_restart: bool,
+    is_watched: bool,
+}
+
+/// Watches the first start of a new version if that is up to this copy, and returns `None` when
+/// that is over. Call first, while there is only the main thread.
+pub fn begin(data_dir: &Path) -> Option<Launch> {
+    let take = |name: &str| {
+        let value = std::env::var_os(name);
+        // Programs started from here must not take it for their own.
+        std::env::remove_var(name);
+        value
+    };
+    let exe = take(WATCH_VARIABLE).map(PathBuf::from);
+    let version = take(WATCH_VERSION_VARIABLE).and_then(|text| text.into_string().ok());
+    let ready = take(READY_VARIABLE).and_then(|text| text.into_string().ok());
+    let launch = Launch {
+        is_restart: std::env::var_os(instance::RESTART_VARIABLE).is_some(),
+        is_watched: ready.is_some(),
+    };
+    if let Some(name) = ready {
+        instance::set_ready_name(name);
+    }
+    let me = std::env::current_exe().unwrap_or_default();
+    if let Some((exe, version)) = watched(&me, exe, version) {
+        watch(&exe, data_dir, &version, instance::Ready::new());
+        return None;
+    }
+    if can_go_back(&launch, &me) {
+        // A version that does not know how to watch, such as 2.3.0, started this one. So it
+        // starts itself once more, and this copy does nothing but watch.
+        if let Some(ready) = instance::Ready::new() {
+            watch(&me, data_dir, CURRENT_VERSION, Some(ready));
+            return None;
+        }
+    }
+    Some(launch)
+}
+
+/// Starts `exe` and puts the version before it back if it fails. Without `ready` nothing would
+/// tell a version that works from one that does not, so then only a failure to start counts.
+fn watch(exe: &Path, data_dir: &Path, version: &str, ready: Option<instance::Ready>) {
+    let mut command = setup::command_in_its_folder(exe);
+    command.env(instance::RESTART_VARIABLE, "1");
+    let start = match ready {
+        Some(ready) => watch_first_start(&mut command, &ready),
+        None => command
+            .spawn()
+            .map_or_else(|e| FirstStart::Failed(e.to_string()), |_| FirstStart::Ready),
+    };
+    if let FirstStart::Failed(reason) = start {
+        go_back_and_start(exe, data_dir, version, &reason);
+    }
+}
+
+/// Call when Nebula could not open. Right after an update the previous version is put back.
+pub fn on_failed_start(launch: &Launch, data_dir: &Path, error: &str) {
+    match std::env::current_exe() {
+        Ok(exe) if can_go_back(launch, &exe) => {
+            go_back_and_start(&exe, data_dir, CURRENT_VERSION, error);
+        }
+        // If this copy is watched, the one that watches sees it close and does the rest.
+        _ => show_error(error),
+    }
+}
+
+/// Whether nobody watches this new version, and the one before it is still there. It is, until the
+/// new one has shown its page once.
+fn can_go_back(launch: &Launch, exe: &Path) -> bool {
+    launch.is_restart
+        && !launch.is_watched
+        && !is_named(exe, OLD_NAME)
+        && !is_named(exe, NEW_NAME)
+        && exe.with_file_name(OLD_NAME).is_file()
+}
+
+/// Call when a page is ready, which shows that this version works. Only then are the previous
+/// one and anything else an update left deleted.
+pub fn on_page_ready(data_dir: &Path) {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        instance::say_ready();
+        let data_dir = data_dir.to_path_buf();
+        thread::spawn(move || {
+            remove_old_downloads(&data_dir);
+            if let Ok(exe) = std::env::current_exe() {
+                keep_trying(&mut || remove_leftover_beside(&exe, &data_dir));
+            }
+            setup::remove_moved(&data_dir, keep_trying);
+        });
+    });
+}
+
+/// Files that were just in use can take a while to become free.
+fn keep_trying(is_done: &mut dyn FnMut() -> bool) -> bool {
+    for _ in 0..CLEAN_UP_TRIES {
+        if is_done() {
+            return true;
+        }
+        thread::sleep(CLEAN_UP_EVERY);
+    }
+    false
+}
+
+/// Up to 2.3.0, downloads were kept in this folder.
+fn remove_old_downloads(data_dir: &Path) {
     let dir = data_dir.join("update");
-    let staged = dir.join(STAGED_NAME);
-    let missing = |_| "the downloaded update is missing".to_string();
-    let bytes = fs::read(&staged).map_err(missing)?;
-    let sha256 = fs::read_to_string(dir.join(DIGEST_NAME)).map_err(missing)?;
-    if sha256_hex(&bytes) != sha256 {
-        return Err("the downloaded update is damaged".into());
+    for name in ["Nebula.exe", "Nebula.exe.sha256", "Nebula.exe.part"] {
+        let _ = fs::remove_file(dir.join(name));
     }
-    replace_exe(target, &bytes, &sha256)?;
-    let _ = fs::remove_file(&staged);
-    let _ = fs::remove_file(dir.join(DIGEST_NAME));
-    Ok(())
+    // Only works if nothing else is in it.
+    let _ = fs::remove_dir(dir);
 }
 
-pub fn remove_leftover() {
-    if let Ok(exe) = std::env::current_exe() {
-        remove_leftover_beside(&exe);
-    }
-}
-
-/// Deletes what an update left next to the running copy, which is known to work. A copy
-/// running under one of the leftover names deletes nothing.
-fn remove_leftover_beside(running: &Path) {
+/// Deletes what an update left next to the running copy, which is known to work, and returns
+/// whether all of it is gone. A copy running under one of the leftover names deletes nothing.
+fn remove_leftover_beside(running: &Path, data_dir: &Path) -> bool {
     if is_named(running, NEW_NAME) || is_named(running, OLD_NAME) || !running.is_file() {
-        return;
+        return true;
     }
-    if let Some(dir) = running.parent() {
-        let _ = fs::remove_file(dir.join(OLD_NAME));
-        let _ = fs::remove_file(dir.join(NEW_NAME));
+    let leftovers = [OLD_NAME, NEW_NAME].map(|name| running.with_file_name(name));
+    if leftovers.iter().all(|file| !file.exists()) {
+        return true;
     }
+    // Another window may be putting the next update in place.
+    let Ok(_lock) = lock(data_dir) else {
+        return false;
+    };
+    for file in &leftovers {
+        let _ = fs::remove_file(file);
+    }
+    leftovers.iter().all(|file| !file.exists())
 }
 
-/// Starts the thread that does every check and download, one at a time and in the order they
-/// were asked for. `checks_now` makes its first job a check, which only one window has to do.
-pub fn start(data_dir: PathBuf, proxy: EventLoopProxy<AppEvent>, checks_now: bool) -> Sender<Job> {
+/// Starts the thread that does every check, download and installation, one at a time and in the
+/// order they were asked for. With `checks_itself` it also checks now and once a day, which only
+/// one window has to do.
+pub fn start(
+    data_dir: PathBuf,
+    proxy: EventLoopProxy<AppEvent>,
+    checks_itself: bool,
+) -> Sender<Job> {
     let (jobs, queue) = mpsc::channel();
     if IS_ENABLED {
-        if checks_now {
-            let _ = jobs.send(Job::Check { view: None });
-        }
-        thread::spawn(move || run(queue, &data_dir, &proxy));
+        thread::spawn(move || run(queue, &data_dir, &proxy, checks_itself));
     }
     jobs
 }
 
-fn run(queue: Receiver<Job>, data_dir: &Path, proxy: &EventLoopProxy<AppEvent>) {
+/// The next job, or a check of Nebula's own when `due` has come. `None` once Nebula closes.
+fn next_job(queue: &Receiver<Job>, due: &mut Option<Instant>) -> Option<Job> {
+    let Some(at) = *due else {
+        return queue.recv().ok();
+    };
+    match queue.recv_timeout(at.saturating_duration_since(Instant::now())) {
+        Ok(job) => Some(job),
+        Err(RecvTimeoutError::Timeout) => {
+            *due = Some(Instant::now() + CHECK_EVERY);
+            Some(Job::Check { view: None })
+        }
+        Err(RecvTimeoutError::Disconnected) => None,
+    }
+}
+
+/// Whether Nebula offers `version` without being asked: not twice while it is open, and not one
+/// that already failed to start here. "Check for updates" still offers both.
+fn is_worth_offering(version: &str, told: Option<&str>, failed: Option<&str>) -> bool {
+    let is = |other: Option<&str>| {
+        other.is_some_and(|other| {
+            other == version
+                || (parse_version(other).is_some()
+                    && parse_version(other) == parse_version(version))
+        })
+    };
+    !is(told) && !is(failed)
+}
+
+fn run(
+    queue: Receiver<Job>,
+    data_dir: &Path,
+    proxy: &EventLoopProxy<AppEvent>,
+    checks_itself: bool,
+) {
+    let mut due = checks_itself.then(Instant::now);
     let mut found: Option<Release> = None;
-    for job in queue {
-        let event = match (job, &found) {
-            (Job::Check { view }, _) => {
+    // The release's version, and its exe.
+    let mut downloaded: Option<(String, Vec<u8>)> = None;
+    let mut told: Option<String> = None;
+    while let Some(job) = next_job(&queue, &mut due) {
+        let event = match job {
+            Job::Check { view } => {
                 let result = latest_release().map(|release| {
                     found = release;
                     found.as_ref().map(|release| Offer {
@@ -426,19 +711,53 @@ fn run(queue: Receiver<Job>, data_dir: &Path, proxy: &EventLoopProxy<AppEvent>) 
                         notes: release.notes.clone(),
                     })
                 });
+                if let Ok(Some(offer)) = &result {
+                    let failed = userdata::get(data_dir, FAILED_KEY);
+                    let is_wanted =
+                        is_worth_offering(&offer.version, told.as_deref(), failed.as_deref());
+                    if view.is_none() && !is_wanted {
+                        continue;
+                    }
+                    told = Some(offer.version.clone());
+                }
                 AppEvent::UpdateChecked { view, result }
             }
-            (Job::Download, Some(release)) => {
-                let mut report = |percent| {
-                    let _ = proxy.send_event(AppEvent::UpdateProgress(percent));
-                };
-                match download(release, data_dir, &mut report) {
-                    Ok(_) => AppEvent::UpdateDownloaded,
+            Job::Download => match &found {
+                Some(release) => {
+                    let mut report = |percent| {
+                        let _ = proxy.send_event(AppEvent::UpdateProgress(percent));
+                    };
+                    match download(release, &mut report) {
+                        Ok(bytes) => {
+                            downloaded = Some((release.version.clone(), bytes));
+                            AppEvent::UpdateDownloaded
+                        }
+                        Err(e) => AppEvent::UpdateFailed(e),
+                    }
+                }
+                None => AppEvent::UpdateFailed("the new version is no longer offered".into()),
+            },
+            Job::Install => {
+                let result = downloaded
+                    .take()
+                    .ok_or_else(|| "the downloaded update is missing".to_string())
+                    .and_then(|(version, bytes)| {
+                        let exe = setup::current_exe()?;
+                        let has_backup = install_over(data_dir, &exe, &bytes)?;
+                        Ok(Installed {
+                            exe,
+                            version,
+                            has_backup,
+                        })
+                    });
+                match result {
+                    Ok(installed) => AppEvent::UpdateInstalled(installed),
                     Err(e) => AppEvent::UpdateFailed(e),
                 }
             }
-            (Job::Download, None) => {
-                AppEvent::UpdateFailed("the new version is no longer offered".into())
+            Job::Discard => {
+                downloaded = None;
+                continue;
             }
         };
         if proxy.send_event(event).is_err() {
@@ -447,50 +766,35 @@ fn run(queue: Receiver<Job>, data_dir: &Path, proxy: &EventLoopProxy<AppEvent>) 
     }
 }
 
-#[cfg(target_os = "windows")]
-pub fn show_error(text: &str) {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST,
-    };
-
-    let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let title: Vec<u16> = "Nebula".encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe {
-        MessageBoxW(
-            null_mut(),
-            text.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_TOPMOST,
-        )
-    };
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn show_error(text: &str) {
-    eprintln!("{text}");
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A folder of one test's own, removed afterwards.
+    struct Folder(PathBuf);
+
+    impl std::ops::Deref for Folder {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// A fresh folder holding the given files.
-    fn folder(test: &str, files: &[(&str, &str)]) -> PathBuf {
+    fn folder(test: &str, files: &[(&str, &str)]) -> Folder {
         let dir = std::env::temp_dir().join(format!("nebula-upd-{}-{test}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         for (name, text) in files {
             fs::write(dir.join(name), text).unwrap();
         }
-        dir
+        Folder(dir)
     }
 
     fn text(dir: &Path, name: &str) -> Option<String> {
@@ -498,27 +802,202 @@ mod tests {
     }
 
     #[test]
-    fn a_staged_update_replaces_the_exe_and_keeps_the_old_one() {
+    fn an_update_replaces_the_exe_and_keeps_the_old_one() {
         let dir = folder("install", &[("Nebula.exe", "one"), (OLD_NAME, "zero")]);
-        stage(&dir, b"two", &sha256_hex(b"two")).unwrap();
-        install_over(&dir, &dir.join("Nebula.exe")).unwrap();
+        let exe = dir.join("Nebula.exe");
+        assert_eq!(install_over(&dir, &exe, b"two"), Ok(true));
         assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("two"));
         assert_eq!(text(&dir, OLD_NAME).as_deref(), Some("one"));
         assert_eq!(text(&dir, NEW_NAME), None);
-        let _ = fs::remove_dir_all(&dir);
+
+        // Another window doing the same must not lose the previous version.
+        assert!(install_over(&dir, &exe, b"two").is_err());
+        assert_eq!(text(&dir, OLD_NAME).as_deref(), Some("one"));
+
+        // A backup that was there before is not the version that runs.
+        fs::remove_file(&exe).unwrap();
+        assert_eq!(install_over(&dir, &exe, b"three"), Ok(false));
     }
 
     #[test]
-    fn a_damaged_download_changes_nothing() {
-        let dir = folder("damaged", &[("Nebula.exe", "one")]);
-        assert!(stage(&dir, b"two", &sha256_hex(b"other")).is_err());
-        stage(&dir, b"two", &sha256_hex(b"two")).unwrap();
-        fs::write(dir.join("update").join(STAGED_NAME), "tw").unwrap();
-        assert!(install_over(&dir, &dir.join("Nebula.exe")).is_err());
-        assert!(replace_exe(&dir.join("Nebula.exe"), b"two", "wrong").is_err());
+    fn a_damaged_download_is_refused() {
+        assert!(check_digest(b"two", &sha256_hex(b"two")).is_ok());
+        assert!(check_digest(b"two", &sha256_hex(b"two").to_uppercase()).is_ok());
+        assert!(check_digest(b"tw", &sha256_hex(b"two")).is_err());
+        assert!(check_digest(b"two", "").is_err());
+    }
+
+    #[test]
+    fn a_download_must_be_on_github_over_https() {
+        for url in [
+            "http://github.com/pq5a/nebula/releases/download/v9.0.0/Nebula.exe",
+            "https://github.com.example.org/Nebula.exe",
+            "Nebula.exe",
+        ] {
+            let release = serde_json::json!({
+                "tag_name": "v9.0.0",
+                "assets": [{ "name": "Nebula.exe", "browser_download_url": url,
+                             "digest": "sha256:ab" }],
+            });
+            assert!(parse_release(&release, "0.1.0").is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_website_is_asked_if_the_api_fails_and_both_errors_are_kept() {
+        let bad = || Err::<u8, _>("api".to_string());
+        assert_eq!(either(Ok(1), || panic!("not needed")), Ok(1));
+        assert_eq!(either(bad(), || Ok(2)), Ok(2));
+        let error = either(bad(), || Err("page".into())).unwrap_err();
+        assert!(error.contains("api") && error.contains("page"), "{error}");
+    }
+
+    #[cfg(windows)]
+    fn cmd(line: &str) -> Command {
+        let mut command = Command::new(setup::system_exe("cmd.exe"));
+        command.args(["/d", "/c", line]);
+        command
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_first_start_is_judged_by_its_signal_and_how_it_closes() {
+        let ready = || instance::Ready::new().unwrap();
+        assert_eq!(
+            watch_first_start(&mut cmd("exit 0"), &ready()),
+            FirstStart::Closed
+        );
+        for line in ["exit 1", "exit -1073741819"] {
+            let start = watch_first_start(&mut cmd(line), &ready());
+            assert!(matches!(start, FirstStart::Failed(_)), "{line}: {start:?}");
+        }
+        let missing = &mut Command::new(std::env::temp_dir().join("nebula-gone.exe"));
+        assert!(matches!(
+            watch_first_start(missing, &ready()),
+            FirstStart::Failed(_)
+        ));
+
+        // It is given the name of its event, and is not waited for once it has signalled.
+        let ready = ready();
+        let name = ready.name().to_owned();
+        let signal = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            instance::signal(&name);
+        });
+        let started = Instant::now();
+        let line = format!(
+            "(if not %{READY_VARIABLE}%=={} exit 1) & ping -n 9 127.0.0.1 >nul",
+            ready.name()
+        );
+        assert_eq!(
+            watch_first_start(&mut cmd(&line), &ready),
+            FirstStart::Ready
+        );
+        assert!(started.elapsed() < Duration::from_secs(6));
+        signal.join().unwrap();
+    }
+
+    #[test]
+    fn signing_out_of_windows_says_nothing_about_a_version() {
+        assert_eq!(judge(Some(1), true), FirstStart::Closed);
+        assert_eq!(judge(Some(0x4001_0004), false), FirstStart::Closed);
+        assert_eq!(
+            judge(Some(-1_073_741_819), false),
+            FirstStart::Failed("it closed with error 0xc0000005".into())
+        );
+    }
+
+    #[test]
+    fn going_back_restores_the_old_version_and_happens_once() {
+        let dir = folder("back", &[("Nebula.exe", "bad"), (OLD_NAME, "one")]);
+        let exe = dir.join("Nebula.exe");
+        let after_update = Launch {
+            is_restart: true,
+            is_watched: false,
+        };
+        assert!(can_go_back(&after_update, &exe));
+        let message = go_back(&exe, &dir, "v9.0.0", "it broke").unwrap();
+        assert!(message.contains("Nebula 9.0.0 could not start") && message.contains("it broke"));
         assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
-        assert_eq!(text(&dir, NEW_NAME), None);
-        let _ = fs::remove_dir_all(&dir);
+        assert!(!dir.join(OLD_NAME).exists() && !dir.join(NEW_NAME).exists());
+
+        // The version that was put back has nothing to go back to, even if it fails as well.
+        assert!(!can_go_back(&after_update, &exe));
+        assert!(go_back(&exe, &dir, "v9.0.0", "x").is_err());
+        assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
+
+        // Nor is the one that failed offered by itself.
+        let failed = userdata::get(&dir, FAILED_KEY);
+        assert!(!is_worth_offering("v9.0.0", None, failed.as_deref()));
+        assert!(is_worth_offering("v9.0.1", None, failed.as_deref()));
+    }
+
+    #[test]
+    fn only_an_unwatched_restart_with_a_backup_can_go_back() {
+        let dir = folder("normal", &[("Nebula.exe", "two"), (OLD_NAME, "one")]);
+        let launch = |is_restart| Launch {
+            is_restart,
+            is_watched: false,
+        };
+        let exe = dir.join("Nebula.exe");
+        assert!(!can_go_back(&launch(false), &exe));
+        assert!(can_go_back(&launch(true), &exe));
+        // A watched copy must not watch itself in turn.
+        let is_watched = Launch {
+            is_restart: true,
+            is_watched: true,
+        };
+        assert!(!can_go_back(&is_watched, &exe));
+        assert!(!can_go_back(&launch(true), &dir.join(OLD_NAME)));
+        assert!(!can_go_back(&launch(true), &dir.join(NEW_NAME)));
+    }
+
+    #[test]
+    fn only_the_backup_beside_an_exe_watches_it() {
+        let (dir, version) = (Path::new(r"C:\app"), || Some("v9".to_string()));
+        let (old, exe) = (dir.join(OLD_NAME), dir.join("Nebula.exe"));
+        assert!(watched(&old, Some(exe.clone()), version()).is_some());
+        assert!(watched(&old, Some(exe.clone()), None).is_none());
+        assert!(watched(&old, None, version()).is_none());
+        assert!(watched(&old, Some(old.clone()), version()).is_none());
+        assert!(watched(&exe, Some(exe.clone()), version()).is_none());
+        assert!(watched(&old, Some(r"C:\other\Nebula.exe".into()), version()).is_none());
+    }
+
+    #[test]
+    fn nothing_is_offered_twice_by_itself() {
+        assert!(is_worth_offering("v2.0.0", None, None));
+        assert!(!is_worth_offering("v2.0.0", Some("v2.0.0"), None));
+        assert!(!is_worth_offering("v2.0.0", None, Some("2.0.0")));
+        assert!(is_worth_offering("v2.0.1", Some("v2.0.0"), Some("x")));
+    }
+
+    #[test]
+    fn a_check_is_due_at_once_and_then_daily() {
+        let (jobs, queue) = mpsc::channel();
+        let mut due = Some(Instant::now());
+        assert_eq!(next_job(&queue, &mut due), Some(Job::Check { view: None }));
+        assert!(due.unwrap() > Instant::now() + CHECK_EVERY / 2);
+        jobs.send(Job::Download).unwrap();
+        assert_eq!(next_job(&queue, &mut due), Some(Job::Download));
+        drop(jobs);
+        assert_eq!(next_job(&queue, &mut due), None);
+        assert_eq!(next_job(&queue, &mut None), None);
+    }
+
+    #[test]
+    fn only_old_downloads_are_cleared() {
+        let dir = folder("downloads", &[]);
+        let update = dir.join("update");
+        fs::create_dir_all(&update).unwrap();
+        for name in ["Nebula.exe", "Nebula.exe.sha256", "mine.txt"] {
+            fs::write(update.join(name), "x").unwrap();
+        }
+        remove_old_downloads(&dir);
+        assert!(!update.join("Nebula.exe").exists() && update.join("mine.txt").is_file());
+        fs::remove_file(update.join("mine.txt")).unwrap();
+        remove_old_downloads(&dir);
+        assert!(!update.exists());
     }
 
     #[test]
@@ -527,17 +1006,15 @@ mod tests {
         let target = dir.join("Nebula.exe");
         assert!(swap(&dir.join("missing"), &target, &dir.join(OLD_NAME)).is_err());
         assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_lone_old_copy_survives_a_replacement() {
         let dir = folder("lone", &[(OLD_NAME, "zero")]);
-        replace_exe(&dir.join("Nebula.exe"), b"two", &sha256_hex(b"two")).unwrap();
+        replace_exe(&dir.join("Nebula.exe"), b"two").unwrap();
         assert_eq!(text(&dir, OLD_NAME).as_deref(), Some("zero"));
         assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("two"));
-        assert!(replace_exe(&dir.join(OLD_NAME), b"two", &sha256_hex(b"two")).is_err());
-        let _ = fs::remove_dir_all(&dir);
+        assert!(replace_exe(&dir.join(OLD_NAME), b"two").is_err());
     }
 
     #[test]
@@ -550,21 +1027,19 @@ mod tests {
         assert_eq!(text(&dir, NEW_NAME), None);
         assert!(rollback(&exe).is_err());
         assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn leftovers_go_only_while_another_copy_runs() {
         let files = [("Nebula.exe", "a"), (OLD_NAME, "b"), (NEW_NAME, "c")];
         let dir = folder("leftover", &files);
-        remove_leftover_beside(&dir.join(OLD_NAME));
-        remove_leftover_beside(&dir.join(NEW_NAME));
-        remove_leftover_beside(&dir.join("gone.exe"));
+        assert!(remove_leftover_beside(&dir.join(OLD_NAME), &dir));
+        assert!(remove_leftover_beside(&dir.join(NEW_NAME), &dir));
+        assert!(remove_leftover_beside(&dir.join("gone.exe"), &dir));
         assert!(files.iter().all(|(name, _)| dir.join(name).is_file()));
-        remove_leftover_beside(&dir.join("Nebula.exe"));
+        assert!(remove_leftover_beside(&dir.join("Nebula.exe"), &dir));
         assert!(dir.join("Nebula.exe").is_file());
         assert!(!dir.join(OLD_NAME).exists() && !dir.join(NEW_NAME).exists());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -595,7 +1070,7 @@ mod tests {
         let release = serde_json::json!({
             "tag_name": "v9.0.0",
             "body": "é".repeat(5000),
-            "assets": [{ "name": "Nebula.exe", "browser_download_url": "u",
+            "assets": [{ "name": "Nebula.exe", "browser_download_url": "https://github.com/u",
                          "digest": "sha256:ab", "size": 7 }],
         });
         let found = parse_release(&release, "0.1.0").unwrap().unwrap();
@@ -633,14 +1108,12 @@ mod tests {
         assert!(release_from_page(&agent, &release.version)
             .unwrap()
             .is_none());
-        let dir = folder("website", &[]);
         let mut last = 0;
-        download(&release, &dir, &mut |percent| last = percent).unwrap();
+        download(&release, &mut |percent| last = percent).unwrap();
         assert_eq!(last, 100);
         // Whatever the API says, the check finds its answer.
         latest_release().unwrap();
         println!("found {}", release.version);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -650,6 +1123,17 @@ mod tests {
         assert_eq!(parse_version("0.2"), None);
         assert_eq!(parse_version("0.2.0-beta"), None);
         assert_eq!(parse_version(""), None);
+        assert_eq!(parse_version("0.2.0.0"), None);
+    }
+
+    #[test]
+    fn the_version_in_a_file_may_have_a_fourth_part() {
+        assert_eq!(parse_file_version("0.9.0"), Some((0, 9, 0)));
+        assert_eq!(parse_file_version("0.9.0.7"), Some((0, 9, 0)));
+        assert!(parse_file_version("0.10.0") > parse_file_version("0.9.0"));
+        for bad in ["", "0.9", "1.2.3.4.5", "1.2.3.x"] {
+            assert_eq!(parse_file_version(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -659,14 +1143,6 @@ mod tests {
         assert!(!is_newer("v0.2.0", "0.2.0"));
         assert!(!is_newer("v0.1.0", "0.2.0"));
         assert!(!is_newer("nightly", "0.2.0"));
-    }
-
-    #[test]
-    fn sha256_matches_known_value() {
-        assert_eq!(
-            super::sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
     }
 
     /// Opens a file so that nothing else can read, move or delete it.
@@ -688,19 +1164,14 @@ mod tests {
             ("locked-old", OLD_NAME, "remove Nebula.old.exe"),
         ] {
             let dir = folder(test, &[("Nebula.exe", "one"), (OLD_NAME, "zero")]);
-            stage(&dir, b"two", &sha256_hex(b"two")).unwrap();
             let held = hold(&dir.join(locked));
-            let error = install_over(&dir, &dir.join("Nebula.exe")).unwrap_err();
+            let error = install_over(&dir, &dir.join("Nebula.exe"), b"two").unwrap_err();
             drop(held);
             assert!(error.contains(message), "{error}");
             assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
             assert_eq!(text(&dir, NEW_NAME), None);
-            // The download is still there for another try.
-            install_over(&dir, &dir.join("Nebula.exe")).unwrap();
+            install_over(&dir, &dir.join("Nebula.exe"), b"two").unwrap();
             assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("two"));
-            assert!(!dir.join("update").join(STAGED_NAME).exists());
-            assert!(!dir.join("update").join(DIGEST_NAME).exists());
-            let _ = fs::remove_dir_all(&dir);
         }
     }
 
@@ -715,7 +1186,6 @@ mod tests {
             assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("new"));
             assert_eq!(text(&dir, OLD_NAME).as_deref(), Some("one"));
             assert_eq!(text(&dir, NEW_NAME), None);
-            let _ = fs::remove_dir_all(&dir);
         }
     }
 
@@ -728,29 +1198,15 @@ mod tests {
         fs::create_dir(dir.join(OLD_NAME)).unwrap();
         assert!(rollback(&exe).is_err());
         assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_copy_under_a_leftover_name_is_never_replaced() {
         let dir = folder("names", &[("nebula.NEW.exe", "one")]);
         for name in ["nebula.NEW.exe", "NEBULA.OLD.EXE"] {
-            assert!(replace_exe(&dir.join(name), b"two", &sha256_hex(b"two")).is_err());
+            assert!(replace_exe(&dir.join(name), b"two").is_err());
         }
         assert_eq!(text(&dir, "nebula.NEW.exe").as_deref(), Some("one"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_download_without_its_digest_is_not_installed() {
-        let dir = folder("nodigest", &[("Nebula.exe", "one")]);
-        let exe = dir.join("Nebula.exe");
-        assert!(install_over(&dir, &exe).unwrap_err().contains("missing"));
-        stage(&dir, b"two", &sha256_hex(b"two")).unwrap();
-        fs::remove_file(dir.join("update").join(DIGEST_NAME)).unwrap();
-        assert!(install_over(&dir, &exe).unwrap_err().contains("missing"));
-        assert_eq!(text(&dir, "Nebula.exe").as_deref(), Some("one"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -784,7 +1240,7 @@ mod tests {
             serde_json::json!({
                 "tag_name": "v9.0.0",
                 "body": body,
-                "assets": [{ "name": "Nebula.exe", "browser_download_url": "u",
+                "assets": [{ "name": "Nebula.exe", "browser_download_url": "https://github.com/u",
                              "digest": "sha256:ab" }],
             })
         };
@@ -808,8 +1264,8 @@ mod tests {
             serde_json::json!([]),
             serde_json::json!([{ "name": "nebula.zip" }]),
             serde_json::json!([{ "name": "Nebula.exe", "digest": "sha256:ab" }]),
-            serde_json::json!([{ "name": "Nebula.exe", "browser_download_url": "u" }]),
-            serde_json::json!([{ "name": "Nebula.exe", "browser_download_url": "u",
+            serde_json::json!([{ "name": "Nebula.exe", "browser_download_url": "https://github.com/u" }]),
+            serde_json::json!([{ "name": "Nebula.exe", "browser_download_url": "https://github.com/u",
                                  "digest": "md5:ab" }]),
         ] {
             let release = serde_json::json!({ "tag_name": "v9.0.0", "assets": assets });

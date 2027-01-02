@@ -6,10 +6,14 @@
 //! A copy has two parts, each with a stamp of its own: the settings (`stamp`), and the themes and
 //! plugin data (`storesStamp`). The page sends the parts that changed. Several windows can share
 //! one profile, so each part only ever replaces an older one.
+//!
+//! `leftOut` names the themes and plugin data the page could not save, so that putting the copy
+//! back does not take them for deleted ones. Copies from older versions do not have it.
 
 use std::{
     collections::BTreeMap,
     fs, io,
+    ops::Bound,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard},
     thread,
@@ -37,14 +41,27 @@ const READ_RETRIES: u32 = 10;
 const READ_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 const SETTINGS_PART: [&str; 2] = ["stamp", "settings"];
-const STORES_PART: [&str; 3] = ["storesStamp", "themes", "data"];
+const STORES_PART: [&str; 4] = ["storesStamp", "themes", "data", "leftOut"];
 
 /// What is still to be written for each profile, oldest first.
 #[derive(Default)]
 struct Queue {
     waiting: BTreeMap<PathBuf, Vec<String>>,
+    /// The profile that was written last. The ones after it go first, so that a profile that
+    /// cannot be written does not hold up the others.
+    last: PathBuf,
     is_writing: bool,
     is_closed: bool,
+}
+
+impl Queue {
+    fn take_next(&mut self) -> Option<(PathBuf, Vec<String>)> {
+        let after = (Bound::Excluded(&self.last), Bound::Unbounded);
+        let next = self.waiting.range::<PathBuf, _>(after).next();
+        let (profile_dir, _) = next.or_else(|| self.waiting.iter().next())?;
+        self.last = profile_dir.clone();
+        self.waiting.remove_entry(&self.last)
+    }
 }
 
 #[derive(Default)]
@@ -65,7 +82,7 @@ impl Shared {
                     .changed
                     .wait_while(self.lock(), |queue| queue.waiting.is_empty())
                     .unwrap_or_else(|e| e.into_inner());
-                let Some(next) = queue.waiting.pop_first() else {
+                let Some(next) = queue.take_next() else {
                     continue;
                 };
                 queue.is_writing = true;
@@ -94,6 +111,7 @@ impl Shared {
 }
 
 /// Saves copies on one thread of its own, as checking and writing megabytes takes a while.
+#[derive(Clone)]
 pub struct Writer(Arc<Shared>);
 
 impl Writer {
@@ -242,16 +260,20 @@ fn back_up(profile_dir: &Path) -> io::Result<()> {
     }
 }
 
-/// The script that puts the copy back and keeps it current. Must run before Vencord.
-pub fn script(profile_dir: &Path) -> String {
+/// The copy as a JSON string for a page, or `null` if there is none.
+pub fn for_page(profile_dir: &Path) -> Value {
     let saved = load(profile_dir).unwrap_or_else(|e| {
         eprintln!("could not read Vencord's data: {e}");
         read(&profile_dir.join(BACKUP_NAME)).ok().flatten()
     });
-    let text = saved.map(|copy| copy.to_string());
+    Value::from(saved.map(|copy| copy.to_string()))
+}
+
+/// The script that puts the copy back and keeps it current. Must run before Vencord.
+pub fn script(profile_dir: &Path) -> String {
     format!(
         "window.__nebulaVencordSaved = {};\n{SCRIPT}",
-        Value::from(text)
+        for_page(profile_dir)
     )
 }
 
@@ -390,6 +412,38 @@ mod tests {
         assert_eq!(saved(&left)["settings"], settings(50)["settings"]);
         assert_eq!(saved(&left)["data"], whole(1)["data"]);
         assert_eq!(saved(&right), whole(7));
+    }
+
+    #[test]
+    fn names_of_what_was_left_out_belong_to_their_stores() {
+        let dir = scratch("left-out");
+        let mut copy = whole(5);
+        copy["leftOut"] = json!({ "stamp": 5, "themes": ["big.css"], "data": [] });
+        save(&dir, &copy).unwrap();
+        save(&dir, &settings(6)).unwrap();
+        assert_eq!(saved(&dir)["leftOut"], copy["leftOut"]);
+        let mut newer = whole(7);
+        newer["leftOut"] = json!({ "stamp": 7, "themes": [], "data": [] });
+        save(&dir, &newer).unwrap();
+        assert_eq!(saved(&dir), newer);
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_written_does_not_hold_up_the_others() {
+        let (stuck, fine) = (scratch("rotate-a"), scratch("rotate-b"));
+        // A file where the folder belongs makes every write fail.
+        fs::write(&stuck, "").unwrap();
+        let writer = Writer::start();
+        writer.save(stuck.clone(), whole(1).to_string());
+        writer.save(fine.clone(), whole(2).to_string());
+        let is_written = (0..40).any(|_| {
+            thread::sleep(Duration::from_millis(50));
+            fine.join(FILE_NAME).exists()
+        });
+        assert!(is_written);
+        fs::remove_file(&stuck).unwrap();
+        writer.flush();
+        assert_eq!(saved(&stuck), whole(1));
     }
 
     #[test]

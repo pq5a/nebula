@@ -6,10 +6,12 @@ use std::path::Path;
 use tao::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event_loop::EventLoop,
+    monitor::MonitorHandle,
     window::{Window, WindowBuilder},
 };
+use windows_sys::Win32::Foundation::RECT;
 
-use crate::{app::AppEvent, userdata};
+use crate::{app::AppEvent, frame, userdata};
 
 /// About this PC's screens, so it stays out of backups.
 pub const KEY: &str = "window";
@@ -21,6 +23,8 @@ const REACHABLE_WIDTH: i32 = 120;
 const REACHABLE_HEIGHT: i32 = 16;
 /// How far each extra window is from the one before.
 const CASCADE_STEP: i32 = 40;
+/// How many fit that way from the middle of a screen.
+const CASCADE_MOST: i32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
@@ -93,20 +97,29 @@ impl WindowState {
     }
 }
 
-/// Keeps the area if its title bar can be reached on one of the monitors. Otherwise it is
-/// centred on the first one, such as after a second screen was unplugged.
-fn reachable(area: Area, monitors: &[Area]) -> Area {
+/// Whether the title bar can be reached on one of the monitors.
+fn is_reachable(area: Area, monitors: &[Area]) -> bool {
     let title = Area {
         height: TITLE_HEIGHT,
         ..area
     };
-    let is_reachable = monitors.iter().any(|monitor| {
+    monitors.iter().any(|monitor| {
         let (width, height) = title.overlap(monitor);
         width >= REACHABLE_WIDTH && height >= REACHABLE_HEIGHT
-    });
-    let Some(main) = monitors.first().filter(|_| !is_reachable) else {
-        return area;
-    };
+    })
+}
+
+/// Keeps the area if it can be reached. Otherwise it is centred on the first monitor, such as
+/// after a second screen was unplugged.
+fn reachable(area: Area, monitors: &[Area]) -> Area {
+    match monitors.first() {
+        Some(main) if !is_reachable(area, monitors) => centred(area, *main),
+        _ => area,
+    }
+}
+
+/// Puts the area in the middle of a monitor, no larger than that.
+fn centred(area: Area, main: Area) -> Area {
     let width = area.width.min(main.width);
     let height = area.height.min(main.height);
     Area {
@@ -117,19 +130,47 @@ fn reachable(area: Area, monitors: &[Area]) -> Area {
     }
 }
 
+/// The part of a monitor that no taskbar takes.
+fn work_area(monitor: &MonitorHandle) -> Area {
+    let (position, size) = (monitor.position(), monitor.size());
+    let whole = RECT {
+        left: position.x,
+        top: position.y,
+        right: position.x + size.width as i32,
+        bottom: position.y + size.height as i32,
+    };
+    let rect = frame::screen(&whole).map_or(whole, |screen| screen.rcWork);
+    Area {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    }
+}
+
 /// The main monitor comes first.
 fn monitors(event_loop: &EventLoop<AppEvent>) -> Vec<Area> {
     event_loop
         .primary_monitor()
         .into_iter()
         .chain(event_loop.available_monitors())
-        .map(|monitor| Area {
-            x: monitor.position().x,
-            y: monitor.position().y,
-            width: monitor.size().width as i32,
-            height: monitor.size().height as i32,
-        })
+        .map(|monitor| work_area(&monitor))
         .collect()
+}
+
+/// The place of a window that was never open before, on a monitor with this scale.
+fn first_place(main: Area, scale: f64) -> WindowState {
+    let size = DEFAULT_SIZE.to_physical::<i32>(scale);
+    let area = Area {
+        x: 0,
+        y: 0,
+        width: size.width,
+        height: size.height,
+    };
+    WindowState {
+        area: centred(area, main),
+        is_maximized: false,
+    }
 }
 
 /// Moves extra window `number` down and right of the saved place, so it does not hide the others.
@@ -147,13 +188,35 @@ fn cascaded(state: WindowState, number: i32) -> WindowState {
     }
 }
 
+/// Where window `number` goes, given the place that was saved.
+fn placed(saved: WindowState, number: i32, monitors: &[Area]) -> WindowState {
+    let first = WindowState {
+        area: reachable(saved.area, monitors),
+        ..saved
+    };
+    let state = cascaded(first, number);
+    match monitors.first() {
+        // Starts again from the middle, where these also must not cover each other.
+        Some(main) if !is_reachable(state.area, monitors) => {
+            let middle = WindowState {
+                area: centred(state.area, *main),
+                ..state
+            };
+            cascaded(middle, number % CASCADE_MOST)
+        }
+        _ => state,
+    }
+}
+
 /// `number` is zero for the first window.
 pub fn load(data_dir: &Path, event_loop: &EventLoop<AppEvent>, number: i32) -> Option<WindowState> {
-    let state = cascaded(WindowState::parse(&userdata::get(data_dir, KEY)?)?, number);
-    Some(WindowState {
-        area: reachable(state.area, &monitors(event_loop)),
-        ..state
-    })
+    let monitors = monitors(event_loop);
+    let saved = userdata::get(data_dir, KEY).and_then(|text| WindowState::parse(&text));
+    let saved = saved.or_else(|| {
+        let scale = event_loop.primary_monitor()?.scale_factor();
+        Some(first_place(*monitors.first()?, scale))
+    })?;
+    Some(placed(saved, number, &monitors))
 }
 
 /// Builds the window hidden and in its place, so it never jumps there while it can be seen.
@@ -178,7 +241,6 @@ pub fn build(
 
 pub use platform::{current, is_normal, show};
 
-#[cfg(target_os = "windows")]
 mod platform {
     use std::ptr::null_mut;
 
@@ -253,28 +315,6 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-mod platform {
-    use tao::window::Window;
-
-    use super::{Area, WindowState};
-
-    pub fn place(_: &Window, _: &Area) {}
-
-    pub fn show(window: &Window, is_maximized: bool) {
-        window.set_visible(true);
-        window.set_maximized(is_maximized);
-    }
-
-    pub fn is_normal(_: &Window) -> bool {
-        false
-    }
-
-    pub fn current(_: &Window) -> Option<WindowState> {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +331,34 @@ mod tests {
         let second = cascaded(saved, 2);
         assert_eq!(second.area, area(180, 130, 1280, 800));
         assert!(!second.is_maximized);
+    }
+
+    #[test]
+    fn extra_windows_out_of_reach_do_not_cover_each_other() {
+        let saved = WindowState {
+            area: area(1700, 900, 1280, 800),
+            is_maximized: false,
+        };
+        let places: Vec<Area> = (0..8).map(|n| placed(saved, n, &[MAIN]).area).collect();
+        assert_eq!(places[0], saved.area);
+        for (index, place) in places.iter().enumerate() {
+            assert!(is_reachable(*place, &[MAIN]), "{place:?}");
+            assert!(!places[..index].contains(place), "{places:?}");
+        }
+        // The saved place is on a screen that is gone.
+        let lost = WindowState {
+            area: area(5000, 0, 1280, 800),
+            is_maximized: false,
+        };
+        assert_eq!(placed(lost, 1, &[MAIN]).area, area(360, 180, 1280, 800));
+    }
+
+    #[test]
+    fn the_first_window_fits_the_screen() {
+        // 1920 by 1080 with a taskbar.
+        let main = area(0, 0, 1920, 1032);
+        assert_eq!(first_place(main, 1.0).area, area(320, 116, 1280, 800));
+        assert_eq!(first_place(main, 1.5).area, main);
     }
 
     const fn area(x: i32, y: i32, width: i32, height: i32) -> Area {
